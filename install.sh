@@ -32,7 +32,7 @@ fi
 case "$OS" in Linux | Darwin) ;; *) die "this script is for macOS and Linux. On Windows use install.ps1." ;; esac
 
 # ---- what must already be there: git, Node 20+, Python 3.9+ (a Mac with Homebrew gets them added) ----
-have_node() { command -v node >/dev/null 2>&1 && node -e 'process.exit(+process.versions.node.split(".")[0] < 20)'; }
+have_node() { command -v node >/dev/null 2>&1 && node -e 'process.exit(process.versions.node.split(".")[0] < 20 ? 1 : 0)'; }
 have_py() { command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'; }
 missing=""
 command -v git >/dev/null 2>&1 || missing="$missing git"
