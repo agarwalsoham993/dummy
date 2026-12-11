@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'">
+<title>Clawd</title>
+<link rel="stylesheet" href="setup.css">
+<link rel="stylesheet" href="home.css">
+</head>
+<body>
+<main class="home">
+  <img src="tray-on@2x.png" alt="" width="64" height="64">
+  <h1>Clawd</h1>
+  <p id="state" class="muted" aria-live="polite">Loading…</p>
+  <button id="power" class="power" role="switch" aria-checked="false" aria-label="Clawd on or off"><span class="knob"></span></button>
+  <p id="power-label" class="muted">Off</p>
+  <label class="row line"><input id="autostart" type="checkbox"> <span>Start when I sign in</span></label>
+  <div class="btns">
+    <button id="chat" type="button" class="primary">Open Clawd</button>
+    <button id="settings" type="button">Settings</button>
+    <button id="quit" type="button">Quit</button>
+  </div>
+  <small id="keys" class="muted"></small>
+</main>
+<script src="home.js"></script>
+</body>
+</html>

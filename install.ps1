@@ -1,0 +1,90 @@
+# Installs Clawd on Windows. One line in PowerShell, no terminal needed afterwards:
+#   irm https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.ps1 | iex
+# Remove it again:  $env:CLAWD_UNINSTALL = 1; irm <same address> | iex
+#
+# It gets the code into %LOCALAPPDATA%\Clawd, installs its packages there, builds it and adds Clawd to the Start menu.
+# Nothing needs administrator rights. It does not start with Windows until you switch "Start when I sign in" on in
+# the app's own panel. Settings for testing and forks: CLAWD_REPO, CLAWD_REF, CLAWD_HOME.
+$ErrorActionPreference = 'Stop'
+$Repo = if ($env:CLAWD_REPO) { $env:CLAWD_REPO } else { 'https://github.com/agarwalsoham993/dummy.git' }
+$Ref = if ($env:CLAWD_REF) { $env:CLAWD_REF } else { 'companion-cross-platform' }
+$Base = if ($env:CLAWD_HOME) { $env:CLAWD_HOME } else { Join-Path $env:LOCALAPPDATA 'Clawd' }
+$App = Join-Path $Base 'app'
+$El = Join-Path $App 'electron'
+$Lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Clawd.lnk'
+
+function Fail($msg) { Write-Host "Clawd install: $msg" -ForegroundColor Red; throw $msg }
+function Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+# a real Python: "python" on a fresh Windows can be the Microsoft Store stub, which prints nothing useful
+function Find-Python {
+  foreach ($try in @(@{ c = 'python'; a = @() }, @{ c = 'py'; a = @('-3') })) {
+    try {
+      $exe = & $try.c @($try.a) '-c' "import sys; print(sys.executable if sys.version_info >= (3, 9) else '')" 2>$null
+      if ($exe -and (Test-Path $exe)) { return $exe }
+    } catch { }
+  }
+  return $null
+}
+function Have-Node { try { [int](node -e "console.log(process.versions.node.split('.')[0])") -ge 20 } catch { $false } }
+
+if ($env:CLAWD_UNINSTALL) {
+  Remove-Item -Force $Lnk -ErrorAction SilentlyContinue
+  Remove-Item -Recurse -Force $App -ErrorAction SilentlyContinue
+  Write-Host 'Clawd is removed. Your chats, notes and settings are kept (in %USERPROFILE%\.local\share\claude-companion and %APPDATA%\clawd).'
+  return
+}
+
+# ---- what must already be there: git, Node 20+, Python 3.9+ (winget adds them when missing) ----
+$need = @()
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) { $need += @{ id = 'Git.Git'; name = 'git' } }
+if (-not (Have-Node)) { $need += @{ id = 'OpenJS.NodeJS.LTS'; name = 'Node.js' } }
+if (-not (Find-Python)) { $need += @{ id = 'Python.Python.3.12'; name = 'Python' } }
+if ($need.Count -gt 0) {
+  if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { Fail ('Please install ' + (($need | ForEach-Object { $_.name }) -join ', ') + ' first (Node must be version 20 or newer), then run this line again.') }
+  foreach ($n in $need) {
+    Write-Host "Adding $($n.name) with winget…"
+    winget install -e --id $n.id --silent --accept-package-agreements --accept-source-agreements | Out-Null
+  }
+  Refresh-Path
+}
+$Python = Find-Python
+if (-not $Python) { Fail 'Python 3.9 or newer was not found. Close this window, open a new PowerShell and run the line again.' }
+if (-not (Get-Command git -ErrorAction SilentlyContinue) -or -not (Have-Node)) { Fail 'git or Node.js is not ready yet. Close this window, open a new PowerShell and run the line again.' }
+
+# ---- code and packages ----
+New-Item -ItemType Directory -Force $Base | Out-Null
+if (Test-Path (Join-Path $App '.git')) {
+  Write-Host 'Updating Clawd…'
+  git -C $App fetch --quiet --depth 1 origin $Ref; git -C $App checkout --quiet --force FETCH_HEAD
+} else {
+  Write-Host 'Getting Clawd…'
+  if (Test-Path $App) { Remove-Item -Recurse -Force $App }
+  git clone --quiet --depth 1 --branch $Ref $Repo $App
+}
+if ($LASTEXITCODE -ne 0) { Fail 'could not get the code.' }
+Write-Host 'Installing packages (a few minutes the first time)…'
+Push-Location $El
+try {
+  npm ci --ignore-scripts --no-audit --no-fund --prefer-offline --loglevel=error   # scripts off: the terminal feature's native module is not needed here
+  if ($LASTEXITCODE -ne 0) { Fail 'npm could not install the packages.' }
+  node node_modules/electron/install.js                                            # Electron itself needs its one download step
+  npm run --silent build
+  if ($LASTEXITCODE -ne 0) { Fail 'the build failed.' }
+} finally { Pop-Location }
+Set-Content -Path (Join-Path $El '.python') -Value $Python -NoNewline
+
+# ---- Clawd as an app: an icon and a Start menu entry ----
+$ElectronExe = Join-Path $El 'node_modules\electron\dist\electron.exe'
+$Icons = Join-Path $Base 'icons'
+Start-Process -Wait -WindowStyle Hidden $ElectronExe -ArgumentList @("`"$(Join-Path $El 'scripts\make-icons.mjs')`"", "`"$(Join-Path $App 'renderer\public\app-icon.png')`"", "`"$Icons`"") -ErrorAction SilentlyContinue
+$shell = New-Object -ComObject WScript.Shell
+$link = $shell.CreateShortcut($Lnk)
+$link.TargetPath = $ElectronExe
+$link.Arguments = "`"$(Join-Path $El 'dist\companion.js')`""
+$link.WorkingDirectory = $El
+$link.Description = 'Your desktop companion'
+if (Test-Path (Join-Path $Icons 'clawd.ico')) { $link.IconLocation = Join-Path $Icons 'clawd.ico' }
+$link.Save()
+Write-Host ''
+Write-Host 'Clawd is installed. Opening it now; its icon is next to the clock (click the ^ if it is hidden). Find it later in the Start menu.'
+Start-Process $Lnk

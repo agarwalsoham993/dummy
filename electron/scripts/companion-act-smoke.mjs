@@ -483,6 +483,40 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     check("a reminder's text loses $ and backticks (and is only ever an argument, never a shell command)", rem?.kind === "timer" && !/[$`]/.test(rem.note) && rem.seconds === 300, JSON.stringify(rem));
   }
 
+  // macOS and Windows: which command each local action would run (a fake `run` records them; nothing is executed)
+  {
+    const { runLocal } = await import("../dist/companion-local.js");
+    const { launchPlan } = await import("../dist/companion-act.js");
+    const { pythonCmd, features } = await import("../dist/platform.js");
+    const calls = [];
+    const fake = (out = "") => async (cmd, args) => (calls.push([cmd, ...args]), out);
+    const go = async (os, a, out, extra = {}) => { calls.length = 0; const r = await runLocal(a, { os, run: fake(out), ...extra }); return { r, c: calls.map((x) => x.join(" ")) }; };
+    let t = await go("darwin", { kind: "volume", op: "set", pct: 30 }, "30");
+    check("mac volume: osascript sets it, with a number only", t.c[0] === "osascript -e set volume output volume 30", t.c.join("|"));
+    t = await go("darwin", { kind: "media", op: "Next" }, "true");
+    check("mac media: the running player gets the AppleScript verb", t.c.at(-1) === 'osascript -e tell application "Spotify" to next track', t.c.join("|"));
+    t = await go("darwin", { kind: "theme", dark: true });
+    check("mac dark mode: System Events appearance", /set dark mode to true$/.test(t.c[0]), t.c[0]);
+    t = await go("darwin", { kind: "status", what: "battery" }, " -InternalBattery-0 (id=1)\t87%; discharging; 3:10 remaining present: true");
+    check("mac battery is read from pmset", t.r.say === "Battery 87%, discharging.", t.r.say);
+    t = await go("win32", { kind: "media", op: "PlayPause" });
+    check("windows media: one media key press through PowerShell", t.c[0].startsWith("powershell.exe -NoProfile") && t.c[0].includes("keybd_event(179,0,0") && t.c[0].includes("keybd_event(179,0,2"), t.c[0]);
+    t = await go("win32", { kind: "volume", op: "set", pct: 20 });
+    check("windows volume set: 50 down presses then 10 up presses (2% each)", (t.c[0].match(/keybd_event\(174,0,0/g) ?? []).length === 50 && (t.c[0].match(/keybd_event\(175,0,0/g) ?? []).length === 10);
+    t = await go("win32", { kind: "theme", dark: false });
+    check("windows light mode: both registry values set to 1", /AppsUseLightTheme -Value 1.*SystemUsesLightTheme -Value 1/.test(t.c[0]), t.c[0]);
+    let reminded = null;
+    t = await go("win32", { kind: "timer", seconds: 600, note: "stretch" }, "", { remind: (sec, note) => (reminded = [sec, note]) });
+    check("a reminder off Linux runs inside Clawd (no scheduler command)", t.c.length === 0 && reminded?.[0] === 600 && /10 min/.test(t.r.say), JSON.stringify(reminded));
+    const opened = [];
+    await go("darwin", { kind: "open", target: "https://example.com", label: "a link" }, "", { open: async (x) => opened.push(x) });
+    check("open goes through Electron's shell, not a command", opened[0] === "https://example.com");
+    check("launch plan per OS", JSON.stringify([launchPlan("spotify.desktop", "linux"), launchPlan("Spotify.app", "darwin"), launchPlan("../x.lnk", "win32"), launchPlan("a;b.app", "darwin"), launchPlan("-x.app", "darwin")]) ===
+      JSON.stringify([{ cmd: "gtk-launch", args: ["spotify"] }, { cmd: "open", args: ["-a", "Spotify.app"] }, null, null, null]));
+    check("python lookup: the installer's .python file wins, then the OS name", pythonCmd("win32", "/nonexistent") === "python" && pythonCmd("darwin", "/nonexistent") === "python3");
+    check("Linux-only features are off elsewhere", !features("win32").agyBackend && !features("darwin").screenControl && features("linux").wakeWord);
+  }
+
   // Enter and Search judged by what they do: a search runs without a card, a message or a POST does not
   {
     const { returnVerdict, safeSearch, setPermission } = await import("../dist/companion-act.js");

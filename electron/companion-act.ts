@@ -2,10 +2,11 @@
 // The model plans once, from placeholders only (pii/brain.py fills the values locally). Every step is then
 // shown on a card in the mascot window and runs only after the user clicks Approve for that exact step.
 // A deny or a 2-minute silence stops the whole plan. Nothing that happens afterwards goes back to the model.
-import { BrowserWindow, ipcMain, screen } from "electron";
+import { PY, OS, type OS as Os } from "./platform.js";
+import { BrowserWindow, ipcMain, screen, shell } from "electron";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -206,11 +207,22 @@ export function returnVerdict(request: string, fieldLabel: string | undefined, t
 
 // tests only: the app ids "launched" instead of started
 export const fakeLaunched: string[] = [];
+/** What starting an installed app means on each OS. The id comes from pii/desk_apps.py's own list; it is checked again here. */
+export function launchPlan(id: string, os: Os = OS): { cmd: string; args: string[] } | { open: string } | null {
+  if (os === "linux") return /^[\w.+-]{1,120}\.desktop$/.test(id) ? { cmd: "gtk-launch", args: [id.replace(/\.desktop$/, "")] } : null;
+  if (os === "darwin") return /^\w[\w .+&'()-]{0,118}\.app$/u.test(id) ? { cmd: "open", args: ["-a", id] } : null;
+  if (!/^[\w .+&'()\-/]{1,200}\.lnk$/u.test(id) || id.includes("..") || id.startsWith("/")) return null;
+  const menu = ["PROGRAMDATA", "APPDATA"].map((v) => process.env[v]).filter(Boolean).map((d) => join(d!, "Microsoft", "Windows", "Start Menu", "Programs", id));
+  const found = menu.find((p) => existsSync(p));
+  return found ? { open: found } : null;
+}
 export function launchApp(id: string): Promise<void> {
-  if (!/^[\w.+-]{1,120}\.desktop$/.test(id)) return Promise.reject(new Error("not an application id"));
+  const plan = launchPlan(id);
+  if (!plan) return Promise.reject(new Error("not an application id"));
   if (FAKE_SCREEN) return Promise.resolve(void fakeLaunched.push(id));
+  if ("open" in plan) return shell.openPath(plan.open).then((e) => { if (e) throw new Error("could not open it"); });
   return new Promise((resolve, reject) => {
-    execFile("gtk-launch", [id.replace(/\.desktop$/, "")], { timeout: 20_000 }, (err) => (err ? reject(new Error("could not open it")) : resolve()));
+    execFile(plan.cmd, plan.args, { timeout: 20_000 }, (err) => (err ? reject(new Error("could not open it")) : resolve()));
   });
 }
 
@@ -237,7 +249,7 @@ function startRemote(onExit?: () => void) {
       kill: () => { fakeStats.kills++; settle({ error: "screen control stopped" }); }, // a killed helper ends its prompt
       close: () => { fakeStats.closes++; onExit?.(); } };
   }
-  const proc = spawn("python3", ["-I", join(scripts, "remote.py")], { stdio: ["pipe", "pipe", "ignore"] });
+  const proc = spawn(PY, ["-I", join(scripts, "remote.py")], { stdio: ["pipe", "pipe", "ignore"] });
   const handle = { cancel: () => { try { proc.stdin.write('{"cancel": true}\n'); } catch {} } };
   // the helper reads no commands while GNOME's permission prompt is open: only ending it dismisses the prompt
   const kill = () => { try { proc.kill(); } catch {} };
@@ -274,7 +286,7 @@ function fullScreenshot(mascot: BrowserWindow | null): Promise<{ mime: string; d
   }
   mascot?.hide(); // not in the picture
   return new Promise((resolve, reject) =>
-    execFile("python3", ["-I", join(scripts, "screenshot.py"), "--full"], { timeout: 60_000 }, (err, out) => {
+    execFile(PY, ["-I", join(scripts, "screenshot.py"), "--full"], { timeout: 60_000 }, (err, out) => {
       if (mascot && !mascot.isDestroyed()) mascot.showInactive(); // it may have been destroyed meanwhile (Sleep)
       const path = out.trim();
       if (err || !path) return reject(new Error("Screenshot failed or was refused."));

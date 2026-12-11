@@ -6,6 +6,8 @@ import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statfsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { OS, type OS as Os } from "./platform.js";
+import { runOther, type Opts } from "./companion-local-os.js";
 
 export type Local =
   | { kind: "media"; op: "Play" | "Pause" | "PlayPause" | "Next" | "Previous" | "Stop" | "Now" }
@@ -87,7 +89,9 @@ const prop = (dest: string, name: string) =>
   run("gdbus", ["call", "--session", "--dest", dest, "--object-path", "/org/mpris/MediaPlayer2", "--method", "org.freedesktop.DBus.Properties.Get", MPRIS + ".Player", name]);
 
 /** Does it, and says what happened in one sentence. Throws only for a tool that is missing. */
-export async function runLocal(a: Local, opts: { clipboard?: () => string | Promise<string> } = {}): Promise<{ say: string; ai?: string }> {
+export async function runLocal(a: Local, opts: Opts & { os?: Os } = {}): Promise<{ say: string; ai?: string }> {
+  const os = opts.os ?? OS;
+  if (os !== "linux") { const r = await runOther(os, a, { ...opts, run: opts.run ?? run }); if (r) return r; } // clipboard is the same everywhere
   switch (a.kind) {
     case "media": {
       const found = await players().catch(() => []);

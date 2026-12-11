@@ -1,5 +1,6 @@
 // Companion settings (plain JSON) and secrets (encrypted with the OS keyring via safeStorage).
 // A secret goes in from the setup page and out only to brain.py's stdin; it is never sent back to a page.
+import { OS } from "./platform.js";
 import { app, safeStorage } from "electron";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -26,7 +27,7 @@ export interface Settings {
 }
 
 const DEFAULTS: Settings = {
-  backend: "agy",
+  backend: OS === "linux" ? "agy" : "gemini-api", // agy and Claude Code need Linux pieces
   model: "",
   vault: join(homedir(), "Obsidian", "Main"),
   useNotes: true,

@@ -1,5 +1,6 @@
 // The wake-word listener (pii/listen.py): its own process, started only when "Listen for my name" is on and the
 // local recogniser is installed. Audio never leaves the computer; the only thing that comes back is the name heard.
+import { PY } from "./platform.js";
 import { execFile, spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { existsSync, readdirSync } from "node:fs";
@@ -34,7 +35,7 @@ export function usableNames(names: string[]): Promise<string[]> {
   const model = modelDir();
   if (!names.length || !model) return Promise.resolve([]);
   return new Promise((resolve) => {
-    execFile("python3", ["-B", script, "names", "--libs", libs, "--model", model, ...names], { timeout: 30_000 }, (err, out) => {
+    execFile(PY, ["-B", script, "names", "--libs", libs, "--model", model, ...names], { timeout: 30_000 }, (err, out) => {
       try { resolve(err ? [] : (JSON.parse(out) as string[]).filter((n) => names.includes(n))); } catch { resolve([]); }
     });
   });
@@ -60,7 +61,7 @@ function spawnListener() {
   const model = modelDir();
   if (!want.length || !model) return set("missing");
   set("starting");
-  const child = spawn("python3", ["-B", script, "serve", "--names", want.join(","), "--libs", libs, "--model", model], { stdio: ["pipe", "pipe", "ignore"] });
+  const child = spawn(PY, ["-B", script, "serve", "--names", want.join(","), "--libs", libs, "--model", model], { stdio: ["pipe", "pipe", "ignore"] });
   proc = child;
   child.stdin.on("error", () => {});
   child.on("error", () => { // python3 could not start: "exit" never comes

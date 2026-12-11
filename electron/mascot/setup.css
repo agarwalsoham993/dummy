@@ -44,3 +44,4 @@ kbd { background: #f0ebe3; border: 1px solid #ddd6cb; border-radius: 4px; paddin
 .order-add select { flex: 1; min-width: 140px; }
 #keys-empty, #order-empty { margin: 6px 0; }
 button:disabled, select:disabled { opacity: 0.55; cursor: default; }
+[hidden] { display: none !important; }

@@ -1,5 +1,6 @@
 // Floating mascot + tray + setup. Talks only to pii/brain.py, which does the redaction and the sandboxing.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, screen, shell, Tray, type NativeImage } from "electron";
+import { OS, PY, features } from "./platform.js";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, nativeTheme, powerMonitor, globalShortcut, screen, shell, systemPreferences, desktopCapturer, Tray, type NativeImage } from "electron";
 import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -164,13 +165,13 @@ function sendAnchor() {
 let unplugged = false;
 const saving = () => settings.batterySaver && unplugged;
 setInterval(() => {
-  const now = onBattery();
+  const now = onBatteryNow();
   if (now === unplugged) return;
   unplugged = now;
   writeLog("main", "power", { battery: now, saver: settings.batterySaver });
   sendPrefs();
 }, 60_000).unref();
-unplugged = onBattery();
+unplugged = onBatteryNow();
 
 function sendPrefs() {
   win?.webContents.send("prefs", { activity: effectiveActivity(settings.activity, saving()), battery: saving(), climb: settings.roam, screen: screenModeOn(), permission: settings.permission,
@@ -404,7 +405,7 @@ function send(msg: object) {
 }
 
 function startBrain() {
-  const child = spawn("python3", ["-B", brain, "serve"]);
+  const child = spawn(PY, ["-B", brain, "serve"]);
   brainProc = child;
   child.stderr.resume();
   child.stdin.on("error", () => {}); // a brain that already exited: no uncaught EPIPE ("exit" below reports it)
@@ -488,7 +489,11 @@ async function tryLocal(text: string): Promise<{ say: string; ai?: string; desc:
   const desc = describeLocal(a), rid = newRid();
   if (settings.permission === "manual" && (await askApproval(win, desc)) === "no") return { say: "Cancelled.", desc };
   try {
-    const r = await runLocal(a, { clipboard: () => clipboard.readText() });
+    const r = await runLocal(a, {
+      clipboard: () => clipboard.readText(),
+      open: async (t) => (/^https?:\/\//.test(t) ? shell.openExternal(t) : shell.openPath(t)), // a link or a folder, never a program (macOS, Windows)
+      remind: (sec, note) => { setTimeout(() => new Notification({ title: "Clawd", body: note }).show(), sec * 1000).unref(); }, // macOS, Windows
+    });
     writeLog("main", "local", { kind: a.kind, ok: true }, rid);
     return { ...r, desc };
   } catch (e) {
@@ -511,13 +516,37 @@ function ask(question: string): Promise<unknown> {
 // GNOME's own picker via the screenshot portal. The mascot hides meanwhile so it is not in the picture;
 // the file the portal saved is read and deleted, so no screenshot is left on disk.
 let screenshotting = false; // one picker at a time
+// macOS and Windows: the whole primary screen, taken by Electron itself (macOS asks for Screen Recording once).
+async function grabScreen(origin: BrowserWindow | null): Promise<{ ok?: true; error?: string }> {
+  try {
+    if (OS === "darwin" && systemPreferences.getMediaAccessStatus("screen") !== "granted") {
+      void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
+      return { error: "Allow Screen Recording for Clawd in System Settings, then try again." };
+    }
+    await new Promise((r) => setTimeout(r, 250)); // the mascot has finished hiding
+    const size = screen.getPrimaryDisplay().size;
+    const [src] = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: size });
+    if (!src || src.thumbnail.isEmpty()) return { error: "Screenshot failed." };
+    if (!origin || origin.isDestroyed() || win !== origin) return { error: "Screenshot cancelled." };
+    const small = shrinkImage(src.thumbnail.toPNG());
+    shot = small.data;
+    shotMime = small.mime;
+    return { ok: true };
+  } catch {
+    return { error: "Screenshot failed." };
+  } finally {
+    screenshotting = false;
+    if (on) win?.showInactive();
+  }
+}
 function takeScreenshot(): Promise<{ ok?: true; error?: string }> {
   if (screenshotting) return Promise.resolve({ error: "A screenshot is already being taken." });
   screenshotting = true;
   const origin = win; // the page this capture belongs to
   win?.hide();
+  if (OS !== "linux") return grabScreen(origin);
   return new Promise((resolve) => {
-    execFile("python3", ["-I", screenshotScript], { timeout: 130_000 }, (err, stdout) => {
+    execFile(PY, ["-I", screenshotScript], { timeout: 130_000 }, (err, stdout) => {
       screenshotting = false;
       if (on) win?.showInactive();
       const path = stdout.trim();
@@ -539,16 +568,21 @@ function takeScreenshot(): Promise<{ ok?: true; error?: string }> {
   });
 }
 
+// Speech: each OS has its own voice. The text goes in on stdin, never argv: an answer can hold filled-in personal details.
+const VOICE = {
+  linux: { cmd: "spd-say", args: ["-w", "-e"], stop: ["-C"] },
+  darwin: { cmd: "say", args: [], stop: null },
+  win32: { cmd: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak([Console]::In.ReadToEnd())"], stop: null },
+}[OS];
 function speak(text: string) {
   if (speaker) {
     speaker.kill();
     speaker = null;
-    spawn("spd-say", ["-C"]).on("error", () => {});
+    if (VOICE.stop) spawn(VOICE.cmd, VOICE.stop).on("error", () => {});
     return false;
   }
   if (!text) return false;
-  // text on stdin, never argv: an answer can hold filled-in personal details, and argv is visible to all
-  const p = spawn("spd-say", ["-w", "-e"], { stdio: ["pipe", "ignore", "ignore"] });
+  const p = spawn(VOICE.cmd, VOICE.args, { stdio: ["pipe", "ignore", "ignore"] });
   speaker = p;
   p.on("error", () => {});
   p.on("exit", () => {
@@ -619,16 +653,22 @@ function applySettings(next: Settings) {
   syncListener();
 }
 
+// Linux has no power events in Electron, so its power supply is read directly; macOS and Windows tell us
+function onBatteryNow() { return OS === "linux" ? onBattery() : powerMonitor.isOnBatteryPower(); }
+
 // ---------- start at login: a standard XDG autostart entry, written or removed from the tray ----------
 const autostartFile = join(homedir(), ".config", "autostart", "desktop-companion.desktop");
+const autostartOn = () => (OS === "linux" ? existsSync(autostartFile) : app.getLoginItemSettings({ args: loginArgs() }).openAtLogin);
+const loginArgs = () => [...(app.isPackaged ? [] : [join(import.meta.dirname, "companion.js")]), "--background"]; // a development run starts electron with the script
 function setAutostart(enable: boolean) {
+  if (OS !== "linux") return app.setLoginItemSettings({ openAtLogin: enable, path: process.execPath, args: loginArgs() }); // macOS login item, Windows Run key
   try {
     if (!enable) return existsSync(autostartFile) && unlinkSync(autostartFile);
     mkdirSync(join(homedir(), ".config", "autostart"), { recursive: true });
     const script = join(import.meta.dirname, "..", "scripts", "companion.sh");
     writeFileSync(autostartFile, [
       "[Desktop Entry]", "Type=Application", "Name=Desktop Companion", "Comment=Clawd, the desktop companion",
-      `Exec=sh "${script.replace(/(["`$\\])/g, "\\$1")}"`, "X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-Delay=5", "",
+      `Exec=sh "${script.replace(/(["`$\\])/g, "\\$1")}" --background`, "X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-Delay=5", "",
     ].join("\n"));
   } catch (e) {
     dialog.showErrorBox("Start at login", (e as Error).message);
@@ -639,7 +679,7 @@ function setAutostart(enable: boolean) {
 
 function setOn(next: boolean) {
   on = next;
-  tray?.setImage(nativeImage.createFromPath(join(assets, on ? "tray-on.png" : "tray-off.png")));
+  tray?.setImage(trayIcon(on));
   if (on) {
     if (!brainProc) startBrain();
     if (win) win.showInactive();
@@ -664,23 +704,60 @@ function setOn(next: boolean) {
 const SHORTCUTS = "Super+Shift+C open · V speak · S screenshot · X control screen";
 
 async function toggleScreenMode(want = !screenModeOn()) {
+  if (!features().screenControl) return void win?.webContents.send("notice", "Control screen works on Linux only for now. Form filling in Clawd's own browser works everywhere.");
   const r = await setScreenMode(want, () => { sendPrefs(); buildMenu(); }); // GNOME asks when it turns on
   if (r.error) win?.webContents.send("notice", "Control screen was not allowed: " + r.error);
   sendPrefs();
   buildMenu();
 }
 
+// The tray picture is dark on transparent: macOS recolours a "template" image itself; a dark Windows taskbar needs it white.
+function trayIcon(isOn: boolean): NativeImage {
+  const name = isOn ? "tray-on" : "tray-off";
+  if (OS === "win32" && nativeTheme.shouldUseDarkColors) {
+    const big = nativeImage.createFromPath(join(assets, name + "@2x.png")), { width, height } = big.getSize(), bmp = big.toBitmap();
+    for (let i = 0; i < bmp.length; i += 4) { bmp[i] = bmp[i + 1] = bmp[i + 2] = 255; } // colour only: the alpha stays the picture
+    return nativeImage.createFromBitmap(bmp, { width, height });
+  }
+  const img = nativeImage.createFromPath(join(assets, name + ".png"));
+  if (OS === "darwin") img.setTemplateImage(true);
+  return img;
+}
+nativeTheme.on("updated", () => tray?.setImage(trayIcon(on)));
+
+const stateWord = () => (!on ? "asleep" : !brainProc ? "brain stopped" : busy ? "working…" : "ready");
+
+// ---------- the home panel: what opening the app (or clicking its tray icon) shows, like a VPN client ----------
+let homeWin: BrowserWindow | null = null;
+const homeState = () => ({
+  on, text: `Clawd · ${BACKEND_NAMES[settings.backend]} · ${stateWord()}`, autostart: autostartOn(),
+  shortcuts: features().gnomeShortcuts ? SHORTCUTS : "Ctrl/Cmd+Alt+C open · V speak · S screenshot",
+});
+function openHome() {
+  if (homeWin) { homeWin.show(); return homeWin.focus(); }
+  homeWin = new BrowserWindow({
+    width: 340, height: 400, useContentSize: true, title: "Clawd", resizable: false, maximizable: false, autoHideMenuBar: true,
+    webPreferences: { preload: join(assets, "home-preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
+  });
+  homeWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  homeWin.webContents.on("will-navigate", (e) => e.preventDefault());
+  homeWin.loadFile(join(assets, "home.html"));
+  homeWin.on("closed", () => { homeWin = null; });
+}
+function pushHome() { if (homeWin && !homeWin.isDestroyed()) homeWin.webContents.send("home:state", homeState()); }
+
 function buildMenu() {
   if (!tray) return;
-  const state = !on ? "asleep" : !brainProc ? "brain stopped" : busy ? "working…" : "ready";
+  pushHome();
+  const state = stateWord();
   tray.setToolTip(`Clawd: ${BACKEND_NAMES[settings.backend]}, ${state}`);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: `Clawd · ${BACKEND_NAMES[settings.backend]} · ${state}`, enabled: false },
     { label: "Open Clawd", enabled: on, click: openInput },
     { label: "New chat", enabled: on && !busy, click: () => { newChat(); win?.webContents.send("new-chat"); } },
     { label: "Speak", enabled: on, click: () => sendCommand("speak") },
-    { label: "Control screen", type: "checkbox", checked: screenModeOn(), enabled: on, click: (i) => toggleScreenMode(i.checked) },
-    { label: `Listen for “${cleanNames(settings.wakeNames)[0] ?? "…"}”`, type: "checkbox", checked: settings.wake && listenState() !== "off" && listenState() !== "missing",
+    { label: "Control screen", visible: features().screenControl, type: "checkbox", checked: screenModeOn(), enabled: on, click: (i) => toggleScreenMode(i.checked) },
+    { visible: features().wakeWord, label: `Listen for “${cleanNames(settings.wakeNames)[0] ?? "…"}”`, type: "checkbox", checked: settings.wake && listenState() !== "off" && listenState() !== "missing",
       enabled: on && listenInstalled(), click: (i) => applySettings({ ...settings, wake: i.checked }) },
     { type: "separator" },
     { label: on ? "Sleep (keep only this icon)" : "Wake up", click: () => setOn(!on) },
@@ -733,10 +810,21 @@ function openInput() {
   win.webContents.send("command", "toggle");
 }
 
+// Started by the system at login (no panel, no fuss) or by the user (the panel shows)? Linux and Windows pass --background;
+// macOS tells us itself.
+const atLogin = () => process.argv.includes("--background") || (OS === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
+
 function startCompanion() {
-  if (!tray) tray = new Tray(nativeImage.createFromPath(join(assets, "tray-on.png")));
+  if (OS === "darwin") app.dock?.hide(); // menu-bar app: no Dock icon
+  if (!tray) tray = new Tray(trayIcon(true));
+  if (OS !== "linux") { // an AppIndicator on GNOME has no click event; the launcher opens the panel there
+    tray.on("click", openHome);
+    const keys: [string, () => void][] = [["C", openInput], ["V", () => sendCommand("speak")], ["S", () => sendCommand("screenshot")]];
+    for (const [k, fn] of keys) globalShortcut.register(`CommandOrControl+Alt+${k}`, () => (on ? fn() : void 0));
+  }
   setOn(true);
   win?.webContents.once("did-finish-load", () => runFlagsAtStart(process.argv));
+  if (!atLogin() && !process.argv.some((a) => /^--(toggle-talk|speak|screen|control)$/.test(a))) openHome();
 }
 let runFlagsAtStart = (_argv: string[]) => {}; // set once the flag handler exists (below)
 
@@ -744,7 +832,7 @@ let runFlagsAtStart = (_argv: string[]) => {}; // set once the flag handler exis
 
 function brainStatus(): Promise<unknown> {
   return new Promise((resolve) =>
-    execFile("python3", ["-B", brain, "status"], { timeout: 20000, env: { ...process.env, COMPANION_VAULT: settings.vault } },
+    execFile(PY, ["-B", brain, "status"], { timeout: 20000, env: { ...process.env, COMPANION_VAULT: settings.vault } },
       (err, out) => {
         try {
           resolve(JSON.parse(out));
@@ -973,9 +1061,18 @@ function registerIpc() {
       listen: { installed: listenInstalled(), state: listenState() },
       status: await brainStatus(),
       firstRun: isFirstRun(),
-      autostart: existsSync(autostartFile),
+      autostart: autostartOn(),
+      features: features(),
       paths: { chats: CHATS_DIR, logs: join(CACHE_DIR, "logs"), cache: CACHE_DIR },
     };
+  });
+  const fromHome = (event: Electron.IpcMainInvokeEvent) => homeWin && event.sender === homeWin.webContents;
+  ipcMain.handle("home:get", (event) => (fromHome(event) ? homeState() : null));
+  ipcMain.handle("home:power", (event, want: unknown) => { if (fromHome(event) && typeof want === "boolean") setOn(want); });
+  ipcMain.handle("home:autostart", (event, want: unknown) => { if (fromHome(event) && typeof want === "boolean") { setAutostart(want); pushHome(); } });
+  ipcMain.handle("home:go", (event, what: unknown) => {
+    if (!fromHome(event)) return;
+    if (what === "chat") { if (!on) setOn(true); openInput(); } else if (what === "settings") openSetup(); else if (what === "quit") app.quit();
   });
   ipcMain.handle("setup:action", async (event, name: unknown) => {
     if (!fromSetup(event)) return null;
@@ -1065,7 +1162,7 @@ function registerIpc() {
       dailyLimit: Math.max(0, Math.min(1_000_000, Math.floor(Number(r.dailyLimit)) || 0)),
     });
     const auto = (raw as { autostart?: unknown }).autostart;
-    if (typeof auto === "boolean" && auto !== existsSync(autostartFile)) setAutostart(auto);
+    if (typeof auto === "boolean" && auto !== autostartOn()) setAutostart(auto);
     return { ok: true, note };
   });
   ipcMain.handle("setup:test", async (event) => {
@@ -1089,12 +1186,13 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   // companion.sh flags (the GNOME shortcuts run these): --toggle-talk, --speak, --screen, --control, --setup
   runFlagsAtStart = (argv) => argv.some((a) => /^--(toggle-talk|speak|screen|control)$/.test(a)) && runFlags(argv);
+  if (OS === "win32" && !app.isPackaged) app.setAppUserModelId(process.execPath); // lets notifications show when started from a shortcut
   const runFlags = (argv: string[]) => {
     if (argv.includes("--control")) toggleScreenMode();
     else if (argv.includes("--speak")) sendCommand("speak");
     else if (argv.includes("--screen")) sendCommand("screenshot");
     else if (argv.includes("--toggle-talk")) openInput();
-    else win?.showInactive();
+    else openHome();
   };
   app.on("second-instance", (_event, argv) => {
     if (argv.includes("--setup")) return openSetup();
@@ -1105,6 +1203,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => {}); // the tray keeps the app alive
   app.on("before-quit", () => (quitting = true));
   app.on("will-quit", () => {
+    globalShortcut.unregisterAll();
     if (settings.chatDays === -1) send({ forget_at_exit: true });
     forgetChats();
     stopListening();
@@ -1119,7 +1218,7 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     if (isFirstRun() || process.argv.includes("--setup")) {
       if (!tray) {
-        tray = new Tray(nativeImage.createFromPath(join(assets, "tray-on.png")));
+        tray = new Tray(trayIcon(true));
         buildMenu();
       }
       openSetup(); // the mascot starts when setup closes

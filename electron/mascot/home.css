@@ -1,0 +1,11 @@
+.home { text-align: center; padding-top: 22px; }
+.home h1 { margin: 6px 0 0; }
+.power { position: relative; width: 84px; height: 46px; border-radius: 23px; border: 0; background: #b9b2a6; margin: 14px auto 4px; padding: 0; cursor: pointer; transition: background .2s; }
+.power .knob { position: absolute; top: 5px; left: 5px; width: 36px; height: 36px; border-radius: 50%; background: #fff; transition: transform .2s; box-shadow: 0 1px 3px #0003; }
+.power[aria-checked="true"] { background: #c96442; }
+.power[aria-checked="true"] .knob { transform: translateX(38px); }
+.power:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid #1d6fd8; outline-offset: 2px; }
+.home .line { justify-content: center; margin: 14px 0; }
+.home .btns { justify-content: center; }
+@media (prefers-reduced-motion: reduce) { .power, .power .knob { transition: none; } }
+body { overflow: hidden; }

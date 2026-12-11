@@ -1,4 +1,4 @@
-"""Discover and resolve installed GNOME desktop applications."""
+"""Discover and resolve installed desktop applications: .desktop files on Linux, .app bundles on macOS, Start Menu shortcuts on Windows."""
 
 import os
 import re
@@ -51,8 +51,40 @@ def _desktop_fields(path):
     return fields
 
 
-def installed_apps(dirs=None):
+def other_roots(kind):
+    if kind == "darwin":
+        return ["/Applications", "~/Applications", "/System/Applications", "/System/Applications/Utilities"]
+    menu = os.path.join("Microsoft", "Windows", "Start Menu", "Programs")
+    return [os.path.join(os.environ.get(v) or "", menu) for v in ("PROGRAMDATA", "APPDATA") if os.environ.get(v)]
+
+
+def scan_other(roots, kind):
+    """macOS: id is the bundle name ("Spotify.app"). Windows: id is the shortcut's path under the Start Menu, with
+    forward slashes ("Spotify.lnk", "Office/Word.lnk"). The desktop turns the id back into a real path itself."""
+    found = {}
+    for root in roots:
+        root = os.path.expanduser(os.fspath(root))
+        if kind == "darwin":  # a bundle is a folder: list it, do not look inside
+            try:
+                hits = [(root, d) for d in sorted(os.listdir(root)) if d.endswith(".app")]
+            except OSError:
+                continue
+        else:
+            hits = [(base, f) for base, _, files in os.walk(root) for f in sorted(files) if f.endswith(".lnk")]
+        for base, name in hits:
+            stem = name.rsplit(".", 1)[0]
+            if re.search(r"uninstall|readme|license", stem, re.I):
+                continue
+            rel = os.path.relpath(os.path.join(base, name), root).replace(os.sep, "/")
+            found.setdefault(rel.lower(), {"id": rel, "name": stem, "generic": ""})  # an earlier root wins
+    return sorted(found.values(), key=lambda app: (app["name"].casefold(), app["id"].casefold()))
+
+
+def installed_apps(dirs=None, kind=None):
     """Return visible application entries, with higher-priority dirs first."""
+    kind = kind or sys.platform
+    if kind in ("darwin", "win32"):
+        return scan_other(other_roots(kind) if dirs is None else dirs, kind)
     roots = app_dirs() if dirs is None else dirs
     found, seen = {}, set()  # seen: an earlier directory's entry hides a later one with the same id, even a hidden one
     for root in roots:
@@ -193,6 +225,20 @@ def selftest():
         assert resolve("code", apps) is None
         assert resolve("x", apps) is None
         assert names_for_prompt(apps, 2) == ["Alpha Player", "Base Name"]
+    with tempfile.TemporaryDirectory() as tmp:  # macOS bundles and Windows shortcuts
+        mac, win = Path(tmp, "mac"), Path(tmp, "win")
+        for d in ("Spotify.app/Contents", "Utilities", "Visual Studio Code.app"):
+            (mac / d).mkdir(parents=True)
+        (mac / "notes.txt").write_text("x")
+        (win / "Office").mkdir(parents=True)
+        for f in ("Spotify.lnk", "Office/Word.lnk", "Uninstall Spotify.lnk", "readme.txt"):
+            (win / f).write_text("x")
+        got = installed_apps([mac], "darwin")
+        assert [a["id"] for a in got] == ["Spotify.app", "Visual Studio Code.app"], got
+        assert resolve("spotify", got)["id"] == "Spotify.app"
+        got = installed_apps([win], "win32")
+        assert [a["id"] for a in got] == ["Spotify.lnk", "Office/Word.lnk"], got
+        assert resolve("word", got)["id"] == "Office/Word.lnk"
     print("selftest ok")
 
 

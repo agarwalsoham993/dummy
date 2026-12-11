@@ -341,6 +341,11 @@ async function load() {
   }
   const { settings, status } = data;
   saved = data.saved ?? {};
+  if (data.features && !data.features.agyBackend) { // macOS and Windows: only what works there is shown
+    document.querySelectorAll(".linux-only").forEach((n) => (n.hidden = true));
+    document.querySelectorAll(".other-os").forEach((n) => (n.hidden = false));
+    if (["agy", "claude"].includes(data.settings.backend)) data.settings.backend = "gemini-api";
+  }
   keys = Array.isArray(data.keys) ? data.keys : [];
   order = Array.isArray(settings.models) ? settings.models.map((m) => ({ keyId: m.keyId, model: m.model })) : [];
   if (data.firstRun) $("intro").textContent = "Welcome. Choose what answers your questions and what it may use, then Save. You can change this later from the tray icon (Setup…).";
