@@ -210,8 +210,8 @@ export const fakeLaunched: string[] = [];
 /** What starting an installed app means on each OS. The id comes from pii/desk_apps.py's own list; it is checked again here. */
 export function launchPlan(id: string, os: Os = OS): { cmd: string; args: string[] } | { open: string } | null {
   if (os === "linux") return /^[\w.+-]{1,120}\.desktop$/.test(id) ? { cmd: "gtk-launch", args: [id.replace(/\.desktop$/, "")] } : null;
-  if (os === "darwin") return /^\w[\w .+&'()-]{0,118}\.app$/u.test(id) ? { cmd: "open", args: ["-a", id] } : null;
-  if (!/^[\w .+&'()\-/]{1,200}\.lnk$/u.test(id) || id.includes("..") || id.startsWith("/")) return null;
+  if (os === "darwin") return /^[^\-/\\\x00-\x1f][^/\\\x00-\x1f]{0,118}\.app$/u.test(id) ? { cmd: "open", args: ["-a", id] } : null;
+  if (!/^[^\\\x00-\x1f:*?"<>|]{1,200}\.lnk$/u.test(id) || id.includes("..") || id.startsWith("/")) return null;
   const menu = ["PROGRAMDATA", "APPDATA"].map((v) => process.env[v]).filter(Boolean).map((d) => join(d!, "Microsoft", "Windows", "Start Menu", "Programs", id));
   const found = menu.find((p) => existsSync(p));
   return found ? { open: found } : null;

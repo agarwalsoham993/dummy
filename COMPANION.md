@@ -1,4 +1,40 @@
-# Desktop companion (Linux)
+# Desktop companion (Linux, macOS, Windows)
+
+## Install (one line, then it is an app)
+
+| System | Paste this |
+|---|---|
+| Linux, macOS (Terminal) | `curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.sh \| sh` |
+| Windows (PowerShell) | `irm https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.ps1 \| iex` |
+
+It needs git, Node 20+ and Python 3.9+ (a Mac with Homebrew and a Windows with winget get them added; on Linux it tells you what to install).
+It puts everything in `~/.clawd` (Windows: `%LOCALAPPDATA%\Clawd`), builds the app there, and adds **Clawd** to your apps: Applications on a Mac,
+the Start menu on Windows, the app grid on Linux. Nothing is installed system-wide and nothing needs sudo, except one optional step on Ubuntu 24.04+
+(the installer asks first). Run the same line again to update. To remove it: `... | sh -s -- --uninstall` (Windows: `$env:CLAWD_UNINSTALL=1` before the line); your chats and settings stay.
+Change the branch name in the address to `main` once this is merged.
+
+**Using it like a background app.** Open Clawd from your apps: a small panel shows with an On/Off switch (Off = only the tray or menu-bar icon runs, nothing else),
+**Start when I sign in**, Settings and Quit. Starting at sign-in is off until you switch it on, and then it starts quietly with no panel.
+Click the tray or menu-bar icon (Windows, macOS) or open Clawd again (Linux) to bring the panel back. On a Mac there is no Dock icon.
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Chat with Gemini API keys, model order, usage dial | yes | yes | yes |
+| agy and Claude Code brains (sandboxed) | yes | no | no |
+| Screenshot for the next question | yes | yes (asks for Screen Recording once) | yes |
+| Form filling in Clawd's own browser | yes | yes | yes |
+| Control screen (mouse and keyboard on any app) | yes | no | no |
+| Wake word ("Hey Claude") | yes | no | no |
+| Open apps by name | yes | yes | yes |
+| Pause / next / what's playing | any MPRIS player | Spotify, Music | pause, play, next, previous (no "what's playing") |
+| Volume, mute | yes | yes | steps of 2% by key press; mute toggles |
+| Dark / light mode | GNOME | yes | yes |
+| Timers and reminders | work even if Clawd is closed | only while Clawd runs (it can start at sign-in) | same as Mac |
+| Speak answers | speech-dispatcher | `say` | built-in Windows voice |
+| Global keys | GNOME shortcuts | Cmd+Alt+C / V / S | Ctrl+Alt+C / V / S |
+
+macOS and Windows were written against their documented commands and are checked by tests that assert exactly which command would run; they have not been run on a real Mac or PC yet. Feedback from there is welcome (use the Feedback button).
+
 
 A small mascot that floats on the desktop and answers questions from your Obsidian vault.
 The model reads a copy of the notes outside `Confidential/`, with the values from your details file replaced by placeholders.

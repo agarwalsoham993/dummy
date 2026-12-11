@@ -85,7 +85,7 @@ StartupNotify=false
 DESK
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$(dirname "$DESKTOP")" 2>/dev/null || true
   # Ubuntu 24.04+ keeps Chromium's sandbox off until one AppArmor rule allows this copy of Electron (it stays ON: no --no-sandbox)
-  if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ] && [ ! -e /etc/apparmor.d/desktop-companion ]; then
+  if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ] && [ ! -e "/etc/apparmor.d/desktop-companion-$(printf %s "$(realpath "$EL/node_modules/electron/dist/electron")" | cksum | cut -d' ' -f1)" ]; then
     say ""
     say "One more step (Ubuntu blocks the app's sandbox until you allow it, needs your password):"
     if [ -r /dev/tty ] && command -v sudo >/dev/null 2>&1; then
@@ -107,7 +107,7 @@ else
   cp -R "$ELECTRON_APP" "$BUNDLE"
   P=$BUNDLE/Contents/Info.plist
   # set the key, or add it when this Electron version lacks it
-  pb() { /usr/libexec/PlistBuddy -c "Set :$1 $2" "$P" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$1 $3 $2" "$P"; }
+  pb() { /usr/libexec/PlistBuddy -c "Set :$1 \"$2\"" "$P" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$1 $3 \"$2\"" "$P"; }
   pb CFBundleName Clawd string
   pb CFBundleDisplayName Clawd string
   pb CFBundleIdentifier com.clawd.companion string

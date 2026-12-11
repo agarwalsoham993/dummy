@@ -4,6 +4,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+// Python on Windows writes pipes in the local code page unless told otherwise; the brain talks JSON with any language in it
+process.env.PYTHONUTF8 = "1";
+
 export type OS = "linux" | "darwin" | "win32";
 export const OS: OS = process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
 

@@ -511,8 +511,8 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const opened = [];
     await go("darwin", { kind: "open", target: "https://example.com", label: "a link" }, "", { open: async (x) => opened.push(x) });
     check("open goes through Electron's shell, not a command", opened[0] === "https://example.com");
-    check("launch plan per OS", JSON.stringify([launchPlan("spotify.desktop", "linux"), launchPlan("Spotify.app", "darwin"), launchPlan("../x.lnk", "win32"), launchPlan("a;b.app", "darwin"), launchPlan("-x.app", "darwin")]) ===
-      JSON.stringify([{ cmd: "gtk-launch", args: ["spotify"] }, { cmd: "open", args: ["-a", "Spotify.app"] }, null, null, null]));
+    check("launch plan per OS", JSON.stringify([launchPlan("spotify.desktop", "linux"), launchPlan("Spotify.app", "darwin"), launchPlan("../x.lnk", "win32"), launchPlan("a/b.app", "darwin"), launchPlan("-x.app", "darwin"), launchPlan("Café.app", "darwin")?.args[1]]) ===
+      JSON.stringify([{ cmd: "gtk-launch", args: ["spotify"] }, { cmd: "open", args: ["-a", "Spotify.app"] }, null, null, null, "Café.app"]));
     check("python lookup: the installer's .python file wins, then the OS name", pythonCmd("win32", "/nonexistent") === "python" && pythonCmd("darwin", "/nonexistent") === "python3");
     check("Linux-only features are off elsewhere", !features("win32").agyBackend && !features("darwin").screenControl && features("linux").wakeWord);
   }

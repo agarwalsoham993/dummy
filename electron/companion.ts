@@ -624,7 +624,7 @@ function forgetChats(cutoff = Date.now()) {
 // ---------- listening for the name: only while it is switched on, the companion is awake and the recogniser is installed ----------
 let wakeTimer: NodeJS.Timeout | null = null;
 function syncListener() {
-  if (settings.wake && on && listenInstalled()) startListening(cleanNames(settings.wakeNames));
+  if (settings.wake && on && features().wakeWord && listenInstalled()) startListening(cleanNames(settings.wakeNames));
   else stopListening();
 }
 listenHooks(
