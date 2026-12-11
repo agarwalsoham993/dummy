@@ -55,7 +55,8 @@ fi
 mkdir -p "$BASE"
 if [ -d "$APP/.git" ]; then
   say "Updating Clawd…"
-  git -C "$APP" fetch --quiet --depth 1 origin "$REF" && git -C "$APP" checkout --quiet --force FETCH_HEAD
+  git -C "$APP" fetch --quiet --depth 1 origin "$REF" || die "could not fetch $REF"
+  git -C "$APP" checkout --quiet --force FETCH_HEAD
 else
   say "Getting Clawd…"
   rm -rf "$APP"
@@ -116,7 +117,7 @@ else
   pb NSAppleEventsUsageDescription "Clawd controls Spotify or Music and the dark mode switch when you ask." string
   if [ -f "$BASE/icons/clawd.icns" ]; then cp "$BASE/icons/clawd.icns" "$BUNDLE/Contents/Resources/clawd.icns"; pb CFBundleIconFile clawd.icns string; fi
   mkdir -p "$BUNDLE/Contents/Resources/app"
-  printf '{"name":"clawd","productName":"Clawd","version":"1.0.0","main":"%s"}\n' "$EL/dist/companion.js" > "$BUNDLE/Contents/Resources/app/package.json"
+  node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ name: "clawd", productName: "Clawd", version: "1.0.0", main: process.argv[2] }) + "\n")' "$BUNDLE/Contents/Resources/app/package.json" "$EL/dist/companion.js"
   xattr -cr "$BUNDLE" 2>/dev/null || true
   codesign --force --deep --sign - "$BUNDLE" >/dev/null 2>&1 || say "(could not sign the app; if macOS refuses to open it, right-click it and choose Open)"
   say ""

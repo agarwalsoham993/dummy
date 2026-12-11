@@ -491,7 +491,7 @@ async function tryLocal(text: string): Promise<{ say: string; ai?: string; desc:
   try {
     const r = await runLocal(a, {
       clipboard: () => clipboard.readText(),
-      open: async (t) => (/^https?:\/\//.test(t) ? shell.openExternal(t) : shell.openPath(t)), // a link or a folder, never a program (macOS, Windows)
+      open: async (t) => { if (/^https?:\/\//.test(t)) return shell.openExternal(t); const e = await shell.openPath(t); if (e) throw new Error(e); }, // a link or a folder, never a program (macOS, Windows)
       remind: (sec, note) => { setTimeout(() => new Notification({ title: "Clawd", body: note }).show(), sec * 1000).unref(); }, // macOS, Windows
     });
     writeLog("main", "local", { kind: a.kind, ok: true }, rid);
@@ -519,7 +519,7 @@ let screenshotting = false; // one picker at a time
 // macOS and Windows: the whole primary screen, taken by Electron itself (macOS asks for Screen Recording once).
 async function grabScreen(origin: BrowserWindow | null): Promise<{ ok?: true; error?: string }> {
   try {
-    if (OS === "darwin" && systemPreferences.getMediaAccessStatus("screen") !== "granted") {
+    if (OS === "darwin" && ["denied", "restricted"].includes(systemPreferences.getMediaAccessStatus("screen"))) { // not-determined: the capture below makes macOS ask
       void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
       return { error: "Allow Screen Recording for Clawd in System Settings, then try again." };
     }

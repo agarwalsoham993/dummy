@@ -21,7 +21,7 @@ export const features = (os: OS = OS) => ({
 const root = join(import.meta.dirname, "..");
 /** The Python that runs pii/*.py: the installer writes the full path to `.python`; otherwise the usual name for the OS. */
 export function pythonCmd(os: OS = OS, file = join(root, ".python")): string {
-  try { const p = readFileSync(file, "utf8").trim(); if (p && existsSync(p)) return p; } catch { /* not installed by the installer */ }
+  try { const p = readFileSync(file, "utf8").replace(/^\uFEFF/, "").trim(); if (p && existsSync(p)) return p; } catch { /* not installed by the installer */ }
   return process.env.COMPANION_PYTHON || (os === "win32" ? "python" : "python3");
 }
 export const PY = pythonCmd();

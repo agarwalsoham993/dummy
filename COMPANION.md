@@ -26,7 +26,7 @@ Click the tray or menu-bar icon (Windows, macOS) or open Clawd again (Linux) to 
 | Control screen (mouse and keyboard on any app) | yes | no | no |
 | Wake word ("Hey Claude") | yes | no | no |
 | Open apps by name | yes | yes | yes |
-| Pause / next / what's playing | any MPRIS player | Spotify, Music | pause, play, next, previous (no "what's playing") |
+| Pause / next / what's playing | any MPRIS player | Spotify, Music | one play/pause key (it toggles), next, previous; no "what's playing" |
 | Volume, mute | yes | yes | steps of 2% by key press; mute toggles |
 | Dark / light mode | GNOME | yes | yes |
 | Timers and reminders | work even if Clawd is closed | only while Clawd runs (it can start at sign-in) | same as Mac |

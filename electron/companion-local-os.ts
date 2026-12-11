@@ -30,7 +30,7 @@ export async function runOther(os: OS, a: Local, o: Opts): Promise<{ say: string
       if (!mac) {
         if (a.op === "Now") return { say: "Windows does not tell me what is playing, but I can pause, play and skip." };
         await ps(run, winKeys([KEYS[a.op]]));
-        return { say: a.op === "Next" ? "Next track." : a.op === "Previous" ? "Previous track." : "Sent play/pause." };
+        return { say: a.op === "Next" ? "Next track." : a.op === "Previous" ? "Previous track." : "Toggled play/pause (Windows has one key for both, so tell me if it went the wrong way)." };
       }
       let app = "";
       for (const p of MAC_PLAYERS) { // the first one that is running

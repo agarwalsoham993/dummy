@@ -65,13 +65,14 @@ if ($LASTEXITCODE -ne 0) { Fail 'could not get the code.' }
 Write-Host 'Installing packages (a few minutes the first time)…'
 Push-Location $El
 try {
-  npm ci --ignore-scripts --no-audit --no-fund --prefer-offline --loglevel=error   # scripts off: the terminal feature's native module is not needed here
+  npm.cmd ci --ignore-scripts --no-audit --no-fund --prefer-offline --loglevel=error   # scripts off: the terminal feature's native module is not needed here
   if ($LASTEXITCODE -ne 0) { Fail 'npm could not install the packages.' }
   node node_modules/electron/install.js                                            # Electron itself needs its one download step
-  npm run --silent build
+  if ($LASTEXITCODE -ne 0) { Fail 'Electron could not be downloaded. Check your connection and run the line again.' }
+  npm.cmd run --silent build
   if ($LASTEXITCODE -ne 0) { Fail 'the build failed.' }
 } finally { Pop-Location }
-Set-Content -Path (Join-Path $El '.python') -Value $Python -NoNewline
+[IO.File]::WriteAllText((Join-Path $El '.python'), $Python, (New-Object Text.UTF8Encoding $false))  # UTF-8 without a BOM: the app reads it as UTF-8
 
 # ---- Clawd as an app: an icon and a Start menu entry ----
 $ElectronExe = Join-Path $El 'node_modules\electron\dist\electron.exe'

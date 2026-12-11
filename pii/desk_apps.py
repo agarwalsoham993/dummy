@@ -66,11 +66,11 @@ def scan_other(roots, kind):
         root = os.path.expanduser(os.fspath(root))
         if kind == "darwin":  # a bundle is a folder: list it, do not look inside
             try:
-                hits = [(root, d) for d in sorted(os.listdir(root)) if d.endswith(".app")]
+                hits = [(root, d) for d in sorted(os.listdir(root)) if d.lower().endswith(".app")]
             except OSError:
                 continue
         else:
-            hits = [(base, f) for base, _, files in os.walk(root) for f in sorted(files) if f.endswith(".lnk")]
+            hits = [(base, f) for base, _, files in os.walk(root) for f in sorted(files) if f.lower().endswith(".lnk")]
         for base, name in hits:
             stem = name.rsplit(".", 1)[0]
             if re.search(r"uninstall|readme|license", stem, re.I):
@@ -205,7 +205,7 @@ def selftest():
         (second / "same.desktop").write_text(
             "[Desktop Entry]\nType=Application\nName=Second Loser\n", encoding="utf-8")
 
-        apps = installed_apps([first, second])
+        apps = installed_apps([first, second], "linux")
         by_id = {app["id"]: app for app in apps}
         assert "normal.desktop" in by_id
         assert "nodisplay.desktop" not in by_id
