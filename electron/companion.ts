@@ -177,7 +177,7 @@ unplugged = onBatteryNow();
 
 function sendPrefs() {
   win?.webContents.send("prefs", { activity: effectiveActivity(settings.activity, saving()), battery: saving(), climb: settings.roam, screen: screenModeOn(), permission: settings.permission,
-    listening: listenState() === "listening", name: settings.name }); // the ear mark: only while the microphone is open for the name
+    listening: listenState() === "listening", name: settings.name, screenControl: features().screenControl }); // the ear mark: only while the microphone is open for the name
 }
 
 function fit(width: number, height: number, open: boolean, form: boolean) {
@@ -1033,7 +1033,7 @@ function registerIpc() {
   // feedback: what you typed, the chat so far (redacted by the brain) and the app's own recent events go to the brain,
   // which saves the raw record first and then has the model write up what happened (pii/brain.py, Brain.feedback)
   handleMascot("companion:feedback", async (_event, raw: unknown) => {
-    const r = (raw ?? {}) as { category?: unknown; text?: unknown };
+    const r = (raw ?? {}) as { category?: unknown; text?: unknown; quick?: unknown };
     const text = typeof r.text === "string" ? r.text.trim() : "";
     if (!text) return { error: "Write a few words first." };
     if (text.length > 1500) return { error: "Too long: 1500 characters at most." };
@@ -1041,7 +1041,7 @@ function registerIpc() {
     writeLog("main", "feedback-request", { category, chars: text.length }, lastRid || undefined);
     const settingsView = { backend: settings.backend, permission: settings.permission, activity: settings.activity, chatDays: settings.chatDays,
       useNotes: settings.useNotes, wake: settings.wake, models: settings.models.length, roam: settings.roam };
-    return request({ feedback: { category, text, chat: chatId, rid: lastRid, events: recentEvents(100), settings: settingsView, version: appVersion } });
+    return request({ feedback: { category, text, quick: r.quick === true, chat: chatId, rid: lastRid, events: recentEvents(100), settings: settingsView, version: appVersion } });
   });
   onMascot("companion:listen-resume", () => {
     if (wakeTimer) clearTimeout(wakeTimer);

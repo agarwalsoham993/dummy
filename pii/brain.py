@@ -1155,6 +1155,8 @@ class Brain:
 
         save()
         log("feedback", id=rec["id"], category=category, events=len(events), turns=len(rec["turns"]))
+        if p.get("quick"):  # a thumbs-up: kept with its context, no model call spent on it
+            return {"id": rec["id"], "saved": True, "analysis": None}
         lines = "\n".join(json.dumps(e, separators=(",", ":"))[:300] for e in events)
         convo = "\n".join(f"User: {t['q']}\n{NAME}: {t['a']}" for t in rec["turns"])
         prompt = ("You triage feedback about a desktop assistant bot called " + NAME + ". Below: the user's feedback, the last turns "

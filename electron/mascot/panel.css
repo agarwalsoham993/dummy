@@ -207,3 +207,11 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .chip:focus-
 .fb-row { display: flex; gap: 6px; align-items: center; }
 #fb-state { color: var(--muted); font-size: 11.5px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* header: screenshot and control next to the name; mic inside the composer; thumbs under an answer */
+#head .title { flex: none; }
+.head-left { margin-right: auto; margin-left: 8px; }
+.icon[aria-pressed="true"] { background: var(--btn); color: #fff; }
+.composer .mic { flex: none; width: 28px; height: 28px; padding: 0; justify-content: center; border-radius: 8px; }
+.composer .mic svg { width: 16px; height: 16px; }
+.tools:has(#shot-chip[hidden]) { display: none; }

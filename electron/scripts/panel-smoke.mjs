@@ -23,8 +23,13 @@ app.whenReady().then(async () => {
   await js(`const s = document.getElementById('perm'); s.value = 'auto'; s.dispatchEvent(new Event('change'))`);
   await wait(200);
   check("choosing a permission mode tells the main process", sent.join() === "auto", sent.join());
-  await js(`document.getElementById('fb').click()`);
-  check("the feedback form opens", (await js(`!document.getElementById('fb-box').hidden`)) && (await js(`document.getElementById('fb').getAttribute('aria-expanded')`)) === "true");
+  check("screenshot and control sit in the header next to the name; the mic is inside the composer; thumbs are with the answer actions",
+    await js(`(() => { const q = (id) => document.getElementById(id); return q('shot').closest('#head') && q('control').closest('#head') && q('mic').closest('.composer') && q('fb-up').closest('#actions') && q('fb-down').closest('#actions') && !q('fb'); })()`));
+  await js(`document.getElementById('fb-up').click()`);
+  await new Promise((r) => setTimeout(r, 150));
+  check("a thumbs-up is sent as quick feedback (no write-up)", fbSeen.at(-1)?.quick === true && fbSeen.at(-1)?.category === "answer");
+  await js(`document.getElementById('fb-down').click()`);
+  check("the feedback form opens", (await js(`!document.getElementById('fb-box').hidden`)) && (await js(`document.getElementById('fb-down').getAttribute('aria-expanded')`)) === "true");
   await js(`document.getElementById('fb-send').click()`);
   await wait(200);
   check("an empty feedback is refused with a message", (await js(`document.getElementById('fb-state').textContent`)).includes("few words"), await js(`document.getElementById('fb-state').textContent`));

@@ -6,7 +6,7 @@ const dialText = document.getElementById("usage-text");
 const usagePop = document.getElementById("usage-pop");
 
 // ---------- feedback: written here, saved with its context by the main process and the brain ----------
-const fbBtn = document.getElementById("fb"), fbBox = document.getElementById("fb-box"), fbText = document.getElementById("fb-text");
+const fbBtn = document.getElementById("fb-down"), fbBox = document.getElementById("fb-box"), fbText = document.getElementById("fb-text");
 const fbState = document.getElementById("fb-state"), fbSend = document.getElementById("fb-send");
 function fbToggle(open) {
   fbBox.hidden = !open;
@@ -14,6 +14,15 @@ function fbToggle(open) {
   if (open) { fbState.textContent = ""; fbText.focus(); } else fbBtn.focus();
 }
 fbBtn.addEventListener("click", () => fbToggle(fbBox.hidden));
+// a thumbs-up is one click: saved with its context, no write-up asked for (so it costs no AI request)
+const fbUp = document.getElementById("fb-up");
+fbUp.addEventListener("click", async () => {
+  fbUp.disabled = true;
+  let r;
+  try { r = await window.companion.feedback({ category: "answer", text: "good answer", quick: true }); } catch { r = { error: "x" }; }
+  fbUp.textContent = r?.error ? "👍 not saved" : "👍 thanks";
+  setTimeout(() => { fbUp.textContent = "👍"; fbUp.disabled = false; }, 2500);
+});
 document.getElementById("fb-cancel").addEventListener("click", () => fbToggle(false));
 fbText.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); fbToggle(false); } });
 fbSend.addEventListener("click", async () => {
@@ -32,6 +41,7 @@ fbSend.addEventListener("click", async () => {
 permSel.addEventListener("change", () => window.companion.setPermission(permSel.value));
 const ear = document.getElementById("ear");
 window.companion.onPrefs((p) => {
+  if ("screenControl" in p) document.getElementById("control").hidden = !p.screenControl; // not on macOS and Windows yet
   if (p.name) { window.__name = p.name; document.querySelectorAll(".nm").forEach((n) => (n.textContent = p.name)); }
   if (p.permission) permSel.value = p.permission;
   if ("listening" in p) {
