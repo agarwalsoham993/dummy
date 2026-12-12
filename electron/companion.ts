@@ -88,6 +88,7 @@ function createWindow() {
     transparent: true,
     resizable: true, // Linux refuses setBounds on fixed windows
     skipTaskbar: true,
+    icon: join(assets, "dom-icon.png"),
     alwaysOnTop: true,
     show: false,
     webPreferences: { preload: join(assets, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
@@ -669,7 +670,7 @@ function setAutostart(enable: boolean) {
     mkdirSync(join(homedir(), ".config", "autostart"), { recursive: true });
     const script = join(import.meta.dirname, "..", "scripts", "companion.sh");
     writeFileSync(autostartFile, [
-      "[Desktop Entry]", "Type=Application", "Name=Desktop Companion", "Comment=Dom, the desktop companion",
+      "[Desktop Entry]", "Type=Application", "Name=Dom", "Comment=Dom, your desktop companion",
       `Exec=sh "${script.replace(/(["`$\\])/g, "\\$1")}" --background`, "X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-Delay=5", "",
     ].join("\n"));
   } catch (e) {
