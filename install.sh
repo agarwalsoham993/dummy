@@ -89,7 +89,7 @@ DESK
   if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ] && [ ! -e "/etc/apparmor.d/desktop-companion-$(printf %s "$(realpath "$EL/node_modules/electron/dist/electron")" | cksum | cut -d' ' -f1)" ]; then
     say ""
     say "One more step (Ubuntu blocks the app's sandbox until you allow it, needs your password):"
-    if [ -r /dev/tty ] && command -v sudo >/dev/null 2>&1; then
+    if (: < /dev/tty) 2>/dev/null && command -v sudo >/dev/null 2>&1; then
       printf 'Allow it now with sudo? [y/N] '
       read -r answer < /dev/tty || answer=n
       case "$answer" in y | Y | yes) sudo sh "$EL/scripts/allow-sandbox.sh" ;; *) say "Later, run:  sudo sh $EL/scripts/allow-sandbox.sh" ;; esac
