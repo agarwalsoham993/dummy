@@ -1,0 +1,19 @@
+.mascot { display:inline-block; width:96px; height:96px; }
+.claude-art { display:block; width:100%; height:100%; overflow:hidden; }
+.claude-art rect { fill:#DE886D; shape-rendering:crispEdges; }
+.claude-art .eye { fill:#000; }
+.claude-art .shadow { fill:#000; opacity:.5; }
+.claude-art .confetti rect { fill:#F4B942; }
+.claude-art .confetti rect:nth-child(2n) { fill:#F08A5D; }
+.claude-art .confetti rect:nth-child(3n) { fill:#7CB9A8; }
+.claude-art .confetti { display:none; pointer-events:none; }
+.claude-art [class^="leg"] { transform-box:fill-box; transform-origin:50% 0%; }
+.mascot-button { width:96px; height:96px; padding:0; border:0; background:transparent; }
+@media (prefers-reduced-motion:reduce) { .claude-art * { animation:none!important; transition:none!important; } }
+.claude-art .cup { fill:#6FB7E9; }
+.claude-art .ball { fill:#7CB9A8; }
+.claude-art .laptop .lid { fill:#5b5d63; } .claude-art .laptop .base { fill:#8a8d93; } .claude-art .laptop .logo { fill:#DE886D; }
+.claude-art .broom .stick, .claude-art .baton rect { fill:#8a5a3b; } .claude-art .broom .bristles { fill:#E7C95B; }
+.claude-art .book .page-l, .claude-art .book .page-r { fill:#f3efe4; } .claude-art .book .spine { fill:#8a5a3b; } .claude-art .book .flip { fill:#e6dfcd; }
+
+.claude-art .bball { fill:#E8833A; } .claude-art .rope-t rect, .claude-art .rope-b rect { fill:#4a3426; }

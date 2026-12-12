@@ -1,4 +1,4 @@
-// Local actions: short, unambiguous commands that Clawd does itself with a system tool, with no model and no screenshot
+// Local actions: short, unambiguous commands that Dom does itself with a system tool, with no model and no screenshot
 // ("pause", "volume 30", "dark mode", "timer 10 min", "remind me in 20 minutes to stretch", "open my downloads",
 // "battery"). Cheaper, faster and more reliable than clicking, and nothing leaves the computer. Anything that does not
 // match exactly goes to the model as before. Arguments are validated and passed to the tool as a list, never to a shell.
@@ -22,8 +22,8 @@ const UNIT = (u: string) => (/^h/.test(u) ? 3600 : /^m/.test(u) ? 60 : 1);
 const FOLDERS: Record<string, string> = { downloads: "Downloads", documents: "Documents", pictures: "Pictures", music: "Music", videos: "Videos", desktop: "Desktop" };
 
 /** What a sentence means as a local action, or null (then it is a question for the model). No side effects. */
-export function parseLocal(raw: string): Local | null {
-  const t = raw.toLowerCase().replace(/[.!?]+$/g, "").replace(/\b(please|can you|could you|would you|hey|clawd|claude)\b/g, "").replace(/\s+/g, " ").trim();
+export function parseLocal(raw: string, name = ""): Local | null {
+  const t = raw.toLowerCase().replace(/[.!?]+$/g, "").replace(new RegExp(`\\b(please|can you|could you|would you|hey|clawd|claude${/^[\p{L}\p{N}]{2,20}$/u.test(name) ? "|" + name.toLowerCase() : ""})\\b`, "g"), "").replace(/\s+/g, " ").trim();
   if (!t || t.length > 200) return null;
   let m: RegExpMatchArray | null;
   // "pause" and "play" alone are clear enough; "stop", "resume", "continue" (a follow-up to the model) need a music word
@@ -121,8 +121,8 @@ export async function runLocal(a: Local, opts: Opts & { os?: Os } = {}): Promise
       await run("gsettings", ["set", "org.gnome.desktop.interface", "color-scheme", a.dark ? "prefer-dark" : "default"]);
       return { say: a.dark ? "Dark mode is on." : "Light mode is on." };
     case "timer": {
-      // a one-shot systemd user timer: it fires even if Clawd is closed, and costs nothing while waiting
-      await run("systemd-run", ["--user", "--quiet", `--on-active=${a.seconds}s`, "--description=Clawd reminder", "notify-send", "Clawd", a.note]);
+      // a one-shot systemd user timer: it fires even if Dom is closed, and costs nothing while waiting
+      await run("systemd-run", ["--user", "--quiet", `--on-active=${a.seconds}s`, "--description=Dom reminder", "notify-send", "Dom", a.note]);
       const mins = a.seconds >= 3600 ? `${Math.round(a.seconds / 360) / 10} h` : a.seconds >= 60 ? `${Math.round(a.seconds / 6) / 10} min` : `${a.seconds} s`;
       return { say: `I'll tell you in ${mins}: ${a.note}` };
     }

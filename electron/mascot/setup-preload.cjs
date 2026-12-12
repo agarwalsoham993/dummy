@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld("setup", {
   get: () => ipcRenderer.invoke("setup:get"),
   browse: () => ipcRenderer.invoke("setup:browse"),
   save: (settings, secret) => ipcRenderer.invoke("setup:save", settings, secret),
+  calibrate: (names) => ipcRenderer.invoke("setup:calibrate", names),
   test: () => ipcRenderer.invoke("setup:test"),
   action: (name) => ipcRenderer.invoke("setup:action", name),
   // named Gemini keys: ops "add" (name, key), "rename" (id, name), "update" (id, key), "remove" (id), "models" (id)

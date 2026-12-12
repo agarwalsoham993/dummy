@@ -1,4 +1,4 @@
-// "Do it": form filling in Clawd's own browser window, and screen control through the RemoteDesktop portal.
+// "Do it": form filling in Dom's own browser window, and screen control through the RemoteDesktop portal.
 // The model plans once, from placeholders only (pii/brain.py fills the values locally). Every step is then
 // shown on a card in the mascot window and runs only after the user clicks Approve for that exact step.
 // A deny or a 2-minute silence stops the whole plan. Nothing that happens afterwards goes back to the model.
@@ -92,7 +92,7 @@ export function abortAct() {
   for (const r of activeRemotes) r.cancel();
 }
 
-// ---------- Clawd's browser: dummy's embedded browser, hosted in a window of its own ----------
+// ---------- Dom's browser: dummy's embedded browser, hosted in a window of its own ----------
 
 let pageWin: BrowserWindow | null = null;
 export function closePageWindow(): Promise<void> { // tests: back to "no page open"
@@ -102,7 +102,7 @@ export function closePageWindow(): Promise<void> { // tests: back to "no page op
 
 function browserWindow() {
   if (pageWin) return pageWin;
-  const w = new BrowserWindow({ width: 1100, height: 800, title: "Clawd's browser", autoHideMenuBar: true });
+  const w = new BrowserWindow({ width: 1100, height: 800, title: "Dom's browser", autoHideMenuBar: true });
   pageWin = w;
   browser.setHostWindow(w);
   const fit = () => {
@@ -376,7 +376,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
     await browser.open(url); // opening a page writes nothing: no card (as in dummy)
     log("page-open", { secs: secs(t0) });
     fakeHooks.afterOpen?.();
-    if (gone()) return { say: "", done: [], skipped: ["Stopped: Clawd went to sleep."] };
+    if (gone()) return { say: "", done: [], skipped: ["Stopped: Dom went to sleep."] };
   }
   // control-screen mode acts on the screen unless the request names a web address
   const onPage = !(screenSession && !url) &&
@@ -520,7 +520,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
       let stop = false;
       for (const step of steps) {
         if (gone()) {
-          skipped.push("Stopped: Clawd went to sleep.");
+          skipped.push("Stopped: Dom went to sleep.");
           stop = true;
           break;
         }
@@ -575,7 +575,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
           }
         }
         if (gone()) { // Sleep while a card was open or an earlier step ran
-          skipped.push("Stopped: Clawd went to sleep.");
+          skipped.push("Stopped: Dom went to sleep.");
           stop = true;
           break;
         }
@@ -593,7 +593,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             }
             await fakeHooks.beforePageEffect?.(step);
             if (gone()) { // Sleep while the page was being asked: no effect after that
-              skipped.push("Stopped: Clawd went to sleep.");
+              skipped.push("Stopped: Dom went to sleep.");
               stop = true;
               break;
             }
@@ -625,7 +625,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
                 }
                 if (gone()) { // Sleep while the click ran: no card for the old plan on a new mascot
                   if (held === "submit-blocked") await browser.resumeBlockedSubmit(false).catch(() => "discarded");
-                  skipped.push("Stopped: Clawd went to sleep.");
+                  skipped.push("Stopped: Dom went to sleep.");
                   stop = true;
                   break;
                 }
@@ -643,7 +643,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
                   await fakeHooks.beforeResume?.();
                   const res = await browser.resumeBlockedSubmit(true, abortCheck);
                   if (res !== "submitted") { // gone to sleep meanwhile, or the held button is no longer a valid submitter
-                    skipped.push(gone() ? "Stopped: Clawd went to sleep."
+                    skipped.push(gone() ? "Stopped: Dom went to sleep."
                       : res === "invalid" ? `${describe(step)}: the page changed while waiting, so the held submission was not sent`
                       : res === "refused" ? `${describe(step)}: the page's own checks stopped the submission (a required field may be empty); nothing was sent`
                       : `${describe(step)}: the held submission is no longer available (the page changed); ask again for a new plan`);
@@ -671,7 +671,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             } else {
               const r = await browser.callRef<string>(step.ref!, SET_VALUE, [step.value], abortCheck);
               if (r === "type" && gone()) { // Sleep between clearing the field and typing into it
-                skipped.push("Stopped: Clawd went to sleep.");
+                skipped.push("Stopped: Dom went to sleep.");
                 stop = true;
                 break;
               }
@@ -683,7 +683,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             }
           } catch (e) { // a page-side error is a skipped field, not a filled one
             if (gone()) { // the helper stopped because Sleep came during its own wait
-              skipped.push("Stopped: Clawd went to sleep.");
+              skipped.push("Stopped: Dom went to sleep.");
               stop = true;
               break;
             }
@@ -713,7 +713,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             await wait(300);
           }
           if (gone()) { // Sleep while the helper started or the mascot was hiding: nothing is sent
-            skipped.push("Stopped: Clawd went to sleep.");
+            skipped.push("Stopped: Dom went to sleep.");
             stop = true;
             break;
           }

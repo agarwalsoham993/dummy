@@ -1,5 +1,7 @@
 const $ = (id) => document.getElementById(id);
 function show(s) {
+  $("title").textContent = $("power").ariaLabel = s.name;
+  document.title = s.name;
   $("power").setAttribute("aria-checked", String(s.on));
   $("power-label").textContent = s.on ? "On" : "Asleep: only the tray icon is running";
   $("state").textContent = s.text;

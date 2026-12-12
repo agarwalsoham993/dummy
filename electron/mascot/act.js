@@ -16,7 +16,7 @@ window.companion.onActCard((id, text, opts) => {
   if (!id) return;
   actAll.hidden = !opts.overview;
   actBox.classList.toggle("overview", Boolean(opts.overview));
-  actLabel.textContent = opts.overview ? "Clawd plans to:" : "Clawd wants to:";
+  actLabel.textContent = `${window.__name ?? "Dom"} ${opts.overview ? "plans to:" : "wants to:"}`;
   actYes.textContent = opts.overview ? "Step by step" : "Approve";
   actYes.classList.toggle("accent", !opts.overview);
   actNo.textContent = opts.overview ? "Cancel" : "Deny (stop)";
@@ -47,7 +47,7 @@ document.getElementById("act-yes").addEventListener("click", () => decide(true))
 document.getElementById("act-no").addEventListener("click", () => decide(false));
 actAll.addEventListener("click", () => decide("all"));
 
-// Control screen mode sends every request here (mascot.js); a web address in it uses Clawd's own browser
+// Control screen mode sends every request here (mascot.js); a web address in it uses Dom's own browser
 async function doIt() {
   if (busy) return;
   const text = input.value.trim();

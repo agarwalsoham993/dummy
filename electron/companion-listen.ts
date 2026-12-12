@@ -89,6 +89,34 @@ function spawnListener() {
   });
 }
 
+/** The name test in Settings: listens for up to `ms` for any of `names` with a throwaway listener, then lets go of the microphone. */
+export function calibrate(names: string[], ms = 10_000): Promise<{ heard?: string; error?: string }> {
+  const model = modelDir();
+  if (!model || !listenInstalled()) return Promise.resolve({ error: "The local listener is not installed yet." });
+  return new Promise((resolve) => {
+    const child = spawn(PY, ["-B", script, "serve", "--names", names.join(","), "--libs", libs, "--model", model], { stdio: ["pipe", "pipe", "ignore"] });
+    let done = false;
+    const end = (r: { heard?: string; error?: string }) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { child.stdin.write('{"quit": true}\n'); child.stdin.end(); } catch {}
+      setTimeout(() => child.kill(), 500).unref();
+      resolve(r);
+    };
+    const timer = setTimeout(() => end({}), ms);
+    child.stdin.on("error", () => {});
+    child.on("error", () => end({ error: "The listener could not start." }));
+    child.on("exit", () => end({ error: "The listener stopped (is the microphone free?)." }));
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      try {
+        const m = JSON.parse(line) as { wake?: string; error?: string };
+        if (m.wake) end({ heard: m.wake }); else if (m.error) end({ error: m.error });
+      } catch {}
+    });
+  });
+}
+
 export function startListening(names: string[]) {
   if (proc && names.join() === want.join()) return;
   stopListening();

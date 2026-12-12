@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'">
-<title>Companion setup</title>
+<title>Dom settings</title>
 <link rel="stylesheet" href="setup.css">
 </head>
 <body>
 <main>
-  <h1>Companion setup</h1>
+  <h1>Dom settings</h1>
   <p id="intro" class="muted">Choose what answers your questions and what it may use. You can change this any time from the tray icon (Settings…).</p>
 
   <fieldset>
@@ -49,10 +49,10 @@
   <fieldset id="model-order-box" hidden>
     <legend>Model order</legend>
     <small class="muted">If a model is busy or out of quota, the next one in this list answers.</small>
-    <p id="order-empty" class="muted" hidden>No order set: Clawd uses Flash-Lite, then Flash.</p>
+    <p id="order-empty" class="muted" hidden>No order set: Dom uses Flash-Lite, then Flash.</p>
     <ol id="model-order-list" class="order-list"></ol>
     <label class="row"><span>Requests per day (optional)</span><input id="dailyLimit" type="number" min="0" max="1000000" step="1" placeholder="0 = unknown"></label>
-    <small class="muted">Only for the usage dial under the chat: Google does not report your remaining quota, so Clawd counts requests on this computer and uses this figure (or the limit Google names when a request is refused). The count resets at midnight Pacific time.</small>
+    <small class="muted">Only for the usage dial under the chat: Google does not report your remaining quota, so Dom counts requests on this computer and uses this figure (or the limit Google names when a request is refused). The count resets at midnight Pacific time.</small>
     <div class="row order-add">
       <select id="model-select" aria-label="Model to add" disabled>
         <option value="">Load models from a key first…</option>
@@ -82,7 +82,7 @@
     <label class="row"><input id="reactClaude" type="checkbox"> <span><b>React to Claude Code</b> <small>(confetti when a turn finishes, waves while Claude waits for you)</small><br>
       <small>It reads only the tool name from Claude Code's own log files on this computer; nothing is sent anywhere.</small></span></label>
     <label class="row"><input id="water" type="checkbox"> <span><b>Drink-water reminder, hourly</b></span></label>
-    <div class="btns"><button type="button" data-action="corner">Put Clawd back in the corner</button></div>
+    <div class="btns"><button type="button" data-action="corner">Put Dom back in the corner</button></div>
   </fieldset>
 
   <fieldset>
@@ -90,10 +90,18 @@
     <label><input type="checkbox" id="batterySaver"> Be calmer on battery power (less play, slower eye-following, fewer frames)</label>
   </fieldset>
 
+  <fieldset>
+    <legend>Name</legend>
+    <label class="row"><span>Call me</span><input id="name" maxlength="20" placeholder="Dom" autocomplete="off" spellcheck="false"></label>
+    <small class="muted">Shown on the panel, the tray and in answers. With the wake word on, this is also the word it listens for.</small>
+  </fieldset>
+
   <fieldset class="linux-only">
     <legend>Hands-free</legend>
     <label><input type="checkbox" id="wake"> Listen for my name, then take a spoken request</label>
-    <label class="row"><span>Name(s) to answer to</span><input id="wakeNames" maxlength="80" placeholder="claude, clawed" autocomplete="off" spellcheck="false"></label>
+    <label class="row"><span>Also answer to</span><input id="wakeNames" maxlength="80" placeholder="other spellings, e.g. dum, dome" autocomplete="off" spellcheck="false"></label>
+    <div class="btns"><button type="button" id="calibrate">Test the name: say it now</button></div>
+    <small id="calibrate-state" class="muted" aria-live="polite"></small>
     <small id="wake-state" class="muted"></small>
     <small class="muted">The sound is checked on this computer by a small speech model: nothing is recorded or sent while it waits,
       and the microphone indicator stays on while this is on. After the name, wait for the ear, then speak; what you said is shown
@@ -110,9 +118,9 @@
         <option value="90">90 days</option>
         <option value="365">1 year</option>
         <option value="0">Never</option>
-        <option value="-1">When Clawd quits or sleeps</option>
+        <option value="-1">When Dom quits or sleeps</option>
       </select></label>
-    <small class="muted">Starred chats are never deleted. "When Clawd quits or sleeps" keeps nothing between sessions.</small>
+    <small class="muted">Starred chats are never deleted. "When Dom quits or sleeps" keeps nothing between sessions.</small>
     <div class="btns">
       <button type="button" data-action="open-chats">Open saved chats</button>
       <button type="button" data-action="open-logs">Open logs</button>

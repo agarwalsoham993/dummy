@@ -1,4 +1,4 @@
-# Desktop companion (Linux, macOS, Windows)
+# Dom, the desktop companion (Linux, macOS, Windows)
 
 ## Install (one line, then it is an app)
 
@@ -8,28 +8,28 @@
 | Windows (PowerShell) | `irm https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.ps1 \| iex` |
 
 It needs git, Node 20+ and Python 3.9+ (a Mac with Homebrew and a Windows with winget get them added; on Linux it tells you what to install).
-It puts everything in `~/.clawd` (Windows: `%LOCALAPPDATA%\Clawd`), builds the app there, and adds **Clawd** to your apps: Applications on a Mac,
+It puts everything in `~/.clawd` (Windows: `%LOCALAPPDATA%\Dom`), builds the app there, and adds **Dom** to your apps: Applications on a Mac,
 the Start menu on Windows, the app grid on Linux. Nothing is installed system-wide and nothing needs sudo, except one optional step on Ubuntu 24.04+
 (the installer asks first). Run the same line again to update. To remove it: `... | sh -s -- --uninstall` (Windows: `$env:CLAWD_UNINSTALL=1` before the line); your chats and settings stay.
 Change the branch name in the address to `main` once this is merged.
 
-**Using it like a background app.** Open Clawd from your apps: a small panel shows with an On/Off switch (Off = only the tray or menu-bar icon runs, nothing else),
+**Using it like a background app.** Open Dom from your apps: a small panel shows with an On/Off switch (Off = only the tray or menu-bar icon runs, nothing else),
 **Start when I sign in**, Settings and Quit. Starting at sign-in is off until you switch it on, and then it starts quietly with no panel.
-Click the tray or menu-bar icon (Windows, macOS) or open Clawd again (Linux) to bring the panel back. On a Mac there is no Dock icon.
+Click the tray or menu-bar icon (Windows, macOS) or open Dom again (Linux) to bring the panel back. On a Mac there is no Dock icon.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | Chat with Gemini API keys, model order, usage dial | yes | yes | yes |
 | agy and Claude Code brains (sandboxed) | yes | no | no |
 | Screenshot for the next question | yes | yes (asks for Screen Recording once) | yes |
-| Form filling in Clawd's own browser | yes | yes | yes |
+| Form filling in Dom's own browser | yes | yes | yes |
 | Control screen (mouse and keyboard on any app) | yes | no | no |
 | Wake word ("Hey Claude") | yes | no | no |
 | Open apps by name | yes | yes | yes |
 | Pause / next / what's playing | any MPRIS player | Spotify, Music | one play/pause key (it toggles), next, previous; no "what's playing" |
 | Volume, mute | yes | yes | steps of 2% by key press; mute toggles |
 | Dark / light mode | GNOME | yes | yes |
-| Timers and reminders | work even if Clawd is closed | only while Clawd runs (it can start at sign-in) | same as Mac |
+| Timers and reminders | work even if Dom is closed | only while Dom runs (it can start at sign-in) | same as Mac |
 | Speak answers | speech-dispatcher | `say` | built-in Windows voice |
 | Global keys | GNOME shortcuts | Cmd+Alt+C / V / S | Ctrl+Alt+C / V / S |
 
@@ -60,9 +60,9 @@ Sprout, an original character (`electron/mascot/art.js`, `art.css`). Open `elect
 - Endless motion only while thinking or talking: in a transparent window it cost ~35% CPU, idle is now ~4%.
 - Pet it: double-click, or stroke it (move the pointer back and forth over it). Pixel hearts float up and it does a
   happy double-jump; three pets within 3 s make it annoyed (after malzinger/clawd-pet, MIT).
-- While Clawd itself works on your request it sits at its laptop and types. Claude Code: confetti when a turn
+- While Dom itself works on your request it sits at its laptop and types. Claude Code: confetti when a turn
   finishes, waving while it waits for you.
-- Drag Clawd itself to move it (a click still opens the panel).
+- Drag Dom itself to move it (a click still opens the panel).
 - While you use the laptop it plays (Normal: every 6-12 s): sports (dribble, jump rope, kick, push-ups, juggling)
   and time pass (sweep, conduct, read, stretch); it walks, often to a screen edge, and climbs the wall there. Asleep after 10 minutes without you; moving the mouse wakes it.
 - `prefers-reduced-motion` turns all motion off.
@@ -136,7 +136,7 @@ Turn it on with the panel's **Control** button, the tray or Super+Shift+X. GNOME
 interaction** and click **Share**); the session stays until you turn Control off or click "Stop sharing" in the top bar.
 While it is on, whatever you type is done on your screen:
 
-1. Clawd takes a screenshot and plans **every field it can see** that it has a value for (unknown ones are skipped
+1. Dom takes a screenshot and plans **every field it can see** that it has a value for (unknown ones are skipped
    and listed), plus a scroll if the form continues below.
 2. One card shows the whole plan with the exact values: **Approve all**, **Step by step** or **Cancel**.
 3. It clicks and types, scrolls, looks again and plans the next part, up to 8 times. After **Approve all** the later
@@ -146,10 +146,10 @@ While it is on, whatever you type is done on your screen:
 4. The bubble lists what was filled ("Email: …") and what was skipped.
 
 **Opening apps and several steps.** A request can need more than one screen: "open Spotify and play Diljit Dosanjh".
-Clawd may plan a **launch** step: it names an app, `pii/brain.py` matches the name against your installed `.desktop`
+Dom may plan a **launch** step: it names an app, `pii/brain.py` matches the name against your installed `.desktop`
 files (one clear match, else the step is dropped) and the app is started with `gtk-launch` and that file's id only;
 text from the model is never run as a command. A launch **always gets its own card**, in every permission mode. Because
-the app's window is not there yet, the rest of that plan is dropped and Clawd looks again (new screenshot), then searches,
+the app's window is not there yet, the rest of that plan is dropped and Dom looks again (new screenshot), then searches,
 presses Return (its own card: it may submit) and clicks Play, up to 8 looks in all. Each look is told what was already
 done so it does not repeat it. It works through what is visible, so an app that needs a login or a dialog stops there.
 
@@ -163,19 +163,19 @@ A request can run on over several pages or screens by itself ("fill the form and
 and says whether more follows (up to 8 looks); the submit is planned last and is the one card you answer.
 
 Put a full address in the request ("fill the form at https://…"; a bare "example.com" is not recognised) to use
-**Clawd's browser** instead: a window of its
+**Dom's browser** instead: a window of its
 own (separate logins, no file or camera access) where fields are filled directly, not by clicking.
 
 - Values come from your details file through `{{key}}` placeholders, filled on this computer. Screenshots go to the
   model as they are: anything already on screen (including values typed earlier) is visible to it.
 - Never typed, whatever the plan says: password fields, card numbers, CVV, bank details, PINs, one-time codes. On
-  the screen this is checked on the label of the field Clawd clicks ("Password", "One-time code", "OTP", "Card
+  the screen this is checked on the label of the field Dom clicks ("Password", "One-time code", "OTP", "Card
   expiry"…): after such a click nothing is typed until a click on another field, even a literal like 123456 that
   carries no placeholder name.
 - **Sleep** (or Quit) stops a running plan at once, even after Approve all, and ends control mode. It also stops a
   text that is being typed (the helper checks between keys), drops requests still waiting for the brain, and forgets a
   pending screenshot.
-- Typing on the screen only goes into a field Clawd itself just clicked, and Clawd hides while it acts so the keys
+- Typing on the screen only goes into a field Dom itself just clicked, and Dom hides while it acts so the keys
   reach the app underneath. It assumes one monitor.
 - How the screen is controlled: the xdg RemoteDesktop portal (`electron/scripts/remote.py`), which GNOME provides on
   Wayland: no root, no daemon, nothing installed.
@@ -186,21 +186,21 @@ list and model order in the Setup page) and `npm run test:panel` (the permission
 
 ## Idle life and reminders
 
-- When nobody is using it, every 20-40 s Clawd either strolls along the bottom of the screen (the window slides at
+- When nobody is using it, every 20-40 s Dom either strolls along the bottom of the screen (the window slides at
   ~70 px/s; sometimes all the way to an edge, where it juggles a ball, stretches, celebrates or looks around) or
   fidgets in place (look around, sway, hop, juggle, stretch, wave). After 10 minutes without use it falls asleep:
   no walking, no eye-follow. Tray: **Walk around and play**.
-- **Drink-water reminder**, hourly (tray toggle): Clawd waves to call you and shows a card. **Done** → it drinks,
+- **Drink-water reminder**, hourly (tray toggle): Dom waves to call you and shows a card. **Done** → it drinks,
   then confetti; **In 10 min** snoozes.
 - Opening the input stops a walk at once. While a walk is under way, Claude Code reactions wait for it to finish.
-- The walk, wave, juggle, stretch and drink moves are in the local Clawd art; the public Sprout art ignores them.
+- The walk, wave, juggle, stretch and drink moves are in the local Dom art; the public Sprout art ignores them.
 
 ## Tray menu
 
 Only what you use often; everything else is in **Settings…**.
 
-- **Clawd · backend · state**: which brain answers and whether it is ready, working or asleep.
-- **Open Clawd · New chat · Speak · Control screen**: the same as the shortcuts and the panel's buttons.
+- **Dom · backend · state**: which brain answers and whether it is ready, working or asleep.
+- **Open Dom · New chat · Speak · Control screen**: the same as the shortcuts and the panel's buttons.
 - **Listen for “name”**: the hands-free switch (below); only offered once the local listener is installed.
 - **Sleep / Wake up**: Sleep closes the mascot, stops the brain and any running plan, and ends control mode; only
   the icon stays.
@@ -208,10 +208,10 @@ Only what you use often; everything else is in **Settings…**.
 
 ## Quick commands (no AI, nothing leaves the computer)
 
-Short, exact commands are done by Clawd itself with a system tool, before any model is asked: **pause / play / next /
+Short, exact commands are done by Dom itself with a system tool, before any model is asked: **pause / play / next /
 previous / what's playing** (any MPRIS player, e.g. Spotify, through D-Bus), **volume 30 / up / down / mute / unmute**
 (`wpctl`, never above 100%), **dark mode / light mode** (`gsettings`), **timer 10 min** and **remind me in 20 minutes to
-stretch** (a one-shot systemd user timer and a desktop notification: it fires even if Clawd is closed), **open
+stretch** (a one-shot systemd user timer and a desktop notification: it fires even if Dom is closed), **open
 https://… / open my downloads folder** (`gio open`, only web addresses and your own folders, never a program),
 **battery / disk space / am I online**, and **summarize / explain / translate / proofread my clipboard** (the copied text
 goes to the model like a question). Anything that is not exactly one of these goes to the model as before ("play some
@@ -254,10 +254,10 @@ model fails the record is kept anyway. Read them with `npm run feedback` (list) 
 - Real footprint at rest is about 190 MB (PSS: shared memory counted once) and about 2.5% of one core; the long-lived
   Python brain stops after 10 idle minutes.
 
-## Hands-free: call Clawd by a name
+## Hands-free: call Dom by a name
 
-Switch on **Listen for my name** (Settings → Hands-free, or the tray) and choose the name(s) Clawd answers to (default
-"claude"; letters only, up to five). Say the name, wait for the ear, then speak your request; Clawd stops recording when
+Switch on **Listen for my name** (Settings → Hands-free, or the tray) and choose the name(s) Dom answers to (default
+"claude"; letters only, up to five). Say the name, wait for the ear, then speak your request; Dom stops recording when
 you stop talking, shows what it heard for 3 seconds (**Escape cancels**), then asks it, or does it on the screen if
 Control is on (so in Auto a misheard request would act: that is why the 3-second pause is there).
 
@@ -283,7 +283,7 @@ a waiting card), and the panel's text scales with the system font size.
 ## Privacy summary
 
 Redacted before leaving: your details in prompts, notes and saved chats. Not redacted: a screenshot (Control and the
-Screen button) and a voice recording. Stored: chats (redacted, 0600; choose how long, or **when Clawd quits or sleeps**),
+Screen button) and a voice recording. Stored: chats (redacted, 0600; choose how long, or **when Dom quits or sleeps**),
 usage counts, timings. Logged: timings, counts and model names only. API errors shown to you carry Google's short
 reason, never the raw reply. **Clear cache** also removes the usage counts.
 
@@ -298,13 +298,13 @@ reason, never the raw reply. **Clear cache** also removes the usage counts.
   models. A model that just failed is skipped for 3 minutes, and one request spends at most 75 s across all of them.
   With no order set, Flash-Lite then Flash is used. Each answer's model is logged (timings only).
 - **Usage dial** (under the chat input): requests today against a limit. Google offers no call that reports the
-  remaining quota, so Clawd **counts on this computer** per model and per day (midnight Pacific is when Gemini's daily
+  remaining quota, so Dom **counts on this computer** per model and per day (midnight Pacific is when Gemini's daily
   quotas restart) and shows the limit Google named the last time it refused a request, else the "Requests per day" you set
   in Setup. Use of the same key elsewhere is not seen. Tokens are counted too. Only counts are stored
   (`~/.cache/claude-companion/usage.json`), never text.
 - **Mascot**: walk, play and climb walls; liveliness Calm / Normal / Lively (about once a minute / every 6-12 s /
   every 3-6 s while you use the laptop); react to Claude Code (confetti when a turn ends, waving while Claude waits
-  for you); hourly drink-water reminder; put Clawd back in the corner.
+  for you); hourly drink-water reminder; put Dom back in the corner.
 - **Chats and data**: delete chats not opened for 7 / 30 / 90 / 365 days or never (starred chats are never deleted);
   open the chats or logs folder; delete all chats; clear the cache (redacted note copy and logs; sign-ins are kept).
 - **System**: start at login; install the keyboard shortcuts in GNOME; free memory now; restart brain.
@@ -316,7 +316,7 @@ Wayland gives apps no global keys, so these are GNOME custom shortcuts that run 
 
 | Keys | Does | Flag |
 |---|---|---|
-| Super+Shift+C | open / close Clawd | `--toggle-talk` |
+| Super+Shift+C | open / close Dom | `--toggle-talk` |
 | Super+Shift+V | speak (again to stop) | `--speak` |
 | Super+Shift+S | screenshot for the next question | `--screen` |
 | Super+Shift+X | control screen mode on / off | `--control` |
@@ -370,6 +370,6 @@ Measured idle on one laptop:
 - Screenshots (📷 Screen and Control screen) and voice recordings go to the model as they are; they cannot be redacted.
 - Control screen works with one monitor: with several it stops with a message, because the screenshot would show all
   of them while remote control targets one (clicks would land in the wrong place).
-- Clawd cannot check where a screen click landed before it types; the card says what it aims at, you approve it.
+- Dom cannot check where a screen click landed before it types; the card says what it aims at, you approve it.
 - Claude Code reactions cannot tell when Claude is waiting for your input; the logs do not show it reliably.
 - Codex is not offered as a brain yet: it would need its login copied into the sandbox.

@@ -1,19 +1,19 @@
-# Installs Clawd on Windows. One line in PowerShell, no terminal needed afterwards:
+# Installs Dom on Windows. One line in PowerShell, no terminal needed afterwards:
 #   irm https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.ps1 | iex
 # Remove it again:  $env:CLAWD_UNINSTALL = 1; irm <same address> | iex
 #
-# It gets the code into %LOCALAPPDATA%\Clawd, installs its packages there, builds it and adds Clawd to the Start menu.
+# It gets the code into %LOCALAPPDATA%\Dom, installs its packages there, builds it and adds Dom to the Start menu.
 # Nothing needs administrator rights. It does not start with Windows until you switch "Start when I sign in" on in
 # the app's own panel. Settings for testing and forks: CLAWD_REPO, CLAWD_REF, CLAWD_HOME.
 $ErrorActionPreference = 'Stop'
 $Repo = if ($env:CLAWD_REPO) { $env:CLAWD_REPO } else { 'https://github.com/agarwalsoham993/dummy.git' }
 $Ref = if ($env:CLAWD_REF) { $env:CLAWD_REF } else { 'companion-cross-platform' }
-$Base = if ($env:CLAWD_HOME) { $env:CLAWD_HOME } else { Join-Path $env:LOCALAPPDATA 'Clawd' }
+$Base = if ($env:CLAWD_HOME) { $env:CLAWD_HOME } else { Join-Path $env:LOCALAPPDATA 'Dom' }
 $App = Join-Path $Base 'app'
 $El = Join-Path $App 'electron'
-$Lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Clawd.lnk'
+$Lnk = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Dom.lnk'
 
-function Fail($msg) { Write-Host "Clawd install: $msg" -ForegroundColor Red; throw $msg }
+function Fail($msg) { Write-Host "Dom install: $msg" -ForegroundColor Red; throw $msg }
 function Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
 # a real Python: "python" on a fresh Windows can be the Microsoft Store stub, which prints nothing useful
 function Find-Python {
@@ -28,9 +28,9 @@ function Find-Python {
 function Have-Node { try { [int](node -e "console.log(process.versions.node.split('.')[0])") -ge 20 } catch { $false } }
 
 if ($env:CLAWD_UNINSTALL) {
-  Remove-Item -Force $Lnk -ErrorAction SilentlyContinue
+  Remove-Item -Force $Lnk, (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Clawd.lnk') -ErrorAction SilentlyContinue
   Remove-Item -Recurse -Force $App -ErrorAction SilentlyContinue
-  Write-Host 'Clawd is removed. Your chats, notes and settings are kept (in %USERPROFILE%\.local\share\claude-companion and %APPDATA%\clawd).'
+  Write-Host 'Dom is removed. Your chats, notes and settings are kept (in %USERPROFILE%\.local\share\claude-companion and %APPDATA%\clawd).'
   return
 }
 
@@ -54,10 +54,10 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue) -or -not (Have-Node)) {
 # ---- code and packages ----
 New-Item -ItemType Directory -Force $Base | Out-Null
 if (Test-Path (Join-Path $App '.git')) {
-  Write-Host 'Updating Clawd…'
+  Write-Host 'Updating Dom…'
   git -C $App fetch --quiet --depth 1 origin $Ref; git -C $App checkout --quiet --force FETCH_HEAD
 } else {
-  Write-Host 'Getting Clawd…'
+  Write-Host 'Getting Dom…'
   if (Test-Path $App) { Remove-Item -Recurse -Force $App }
   git clone --quiet --depth 1 --branch $Ref $Repo $App
 }
@@ -74,10 +74,11 @@ try {
 } finally { Pop-Location }
 [IO.File]::WriteAllText((Join-Path $El '.python'), $Python, (New-Object Text.UTF8Encoding $false))  # UTF-8 without a BOM: the app reads it as UTF-8
 
-# ---- Clawd as an app: an icon and a Start menu entry ----
+# ---- Dom as an app: an icon and a Start menu entry ----
 $ElectronExe = Join-Path $El 'node_modules\electron\dist\electron.exe'
 $Icons = Join-Path $Base 'icons'
-Start-Process -Wait -WindowStyle Hidden $ElectronExe -ArgumentList @("`"$(Join-Path $El 'scripts\make-icons.mjs')`"", "`"$(Join-Path $App 'renderer\public\app-icon.png')`"", "`"$Icons`"") -ErrorAction SilentlyContinue
+Start-Process -Wait -WindowStyle Hidden $ElectronExe -ArgumentList @("`"$(Join-Path $El 'scripts\make-icons.mjs')`"", "`"$(Join-Path $El 'mascot\dom-icon.png')`"", "`"$Icons`"") -ErrorAction SilentlyContinue
+Remove-Item -Force (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Clawd.lnk') -ErrorAction SilentlyContinue  # the name before it was Dom
 $shell = New-Object -ComObject WScript.Shell
 $link = $shell.CreateShortcut($Lnk)
 $link.TargetPath = $ElectronExe
@@ -87,5 +88,5 @@ $link.Description = 'Your desktop companion'
 if (Test-Path (Join-Path $Icons 'clawd.ico')) { $link.IconLocation = Join-Path $Icons 'clawd.ico' }
 $link.Save()
 Write-Host ''
-Write-Host 'Clawd is installed. Opening it now; its icon is next to the clock (click the ^ if it is hidden). Find it later in the Start menu.'
+Write-Host 'Dom is installed. Opening it now; its icon is next to the clock (click the ^ if it is hidden). Find it later in the Start menu.'
 Start-Process $Lnk

@@ -1,9 +1,9 @@
 #!/bin/sh
-# Installs Clawd on macOS or Linux. One line, no terminal needed afterwards:
+# Installs Dom on macOS or Linux. One line, no terminal needed afterwards:
 #   curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.sh | sh
 # Remove it again:  curl -fsSL <same address> | sh -s -- --uninstall
 #
-# What it does: gets the code into ~/.clawd, installs its packages there, builds it, and adds Clawd to your apps
+# What it does: gets the code into ~/.clawd, installs its packages there, builds it, and adds Dom to your apps
 # (Applications on a Mac, the app grid on Linux). Nothing is installed system-wide and nothing needs sudo, except one
 # optional Ubuntu step it asks about. It does not start with your computer until you switch "Start when I sign in" on
 # in the app's own panel.
@@ -16,17 +16,19 @@ BASE=${CLAWD_HOME:-$HOME/.clawd}
 APP=$BASE/app
 EL=$APP/electron
 OS=$(uname -s)
-DESKTOP=${XDG_DATA_HOME:-$HOME/.local/share}/applications/clawd.desktop
+DESKTOP=${XDG_DATA_HOME:-$HOME/.local/share}/applications/dom.desktop
+OLD_DESKTOP=${XDG_DATA_HOME:-$HOME/.local/share}/applications/clawd.desktop  # the name before it was Dom
 AUTOSTART=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/desktop-companion.desktop
-BUNDLE=$HOME/Applications/Clawd.app
+BUNDLE=$HOME/Applications/Dom.app
+OLD_BUNDLE=$HOME/Applications/Clawd.app
 
 say() { printf '%s\n' "$*"; }
-die() { printf 'Clawd install: %s\n' "$*" >&2; exit 1; }
+die() { printf 'Dom install: %s\n' "$*" >&2; exit 1; }
 
 if [ "${1:-}" = "--uninstall" ]; then
-  rm -f "$DESKTOP" "$AUTOSTART"
-  rm -rf "$BUNDLE" "$APP"
-  say "Clawd is removed. Your chats, notes and settings are kept (Linux: ~/.local/share/claude-companion and ~/.config/electron; Mac: ~/Library/Application Support/clawd)."
+  rm -f "$DESKTOP" "$OLD_DESKTOP" "$AUTOSTART"
+  rm -rf "$BUNDLE" "$OLD_BUNDLE" "$APP"
+  say "Dom is removed. Your chats, notes and settings are kept (Linux: ~/.local/share/claude-companion and ~/.config/electron; Mac: ~/Library/Application Support/clawd)."
   exit 0
 fi
 case "$OS" in Linux | Darwin) ;; *) die "this script is for macOS and Linux. On Windows use install.ps1." ;; esac
@@ -45,7 +47,7 @@ if [ -n "$missing" ] && [ "$OS" = Darwin ] && command -v brew >/dev/null 2>&1; t
   missing=""; command -v git >/dev/null 2>&1 || missing="$missing git"; have_node || missing="$missing node"; have_py || missing="$missing python3"
 fi
 if [ -n "$missing" ]; then
-  say "Clawd needs these first:$missing"
+  say "Dom needs these first:$missing"
   if [ "$OS" = Darwin ]; then say "Install Homebrew from https://brew.sh, then run this line again."
   else say "For example:  sudo apt install git nodejs npm python3   (Node must be version 20 or newer: https://nodejs.org)"; fi
   exit 1
@@ -54,11 +56,11 @@ fi
 # ---- code and packages ----
 mkdir -p "$BASE"
 if [ -d "$APP/.git" ]; then
-  say "Updating Clawd…"
+  say "Updating Dom…"
   git -C "$APP" fetch --quiet --depth 1 origin "$REF" || die "could not fetch $REF"
   git -C "$APP" checkout --quiet --force FETCH_HEAD
 else
-  say "Getting Clawd…"
+  say "Getting Dom…"
   rm -rf "$APP"
   git clone --quiet --depth 1 --branch "$REF" "$REPO" "$APP"
 fi
@@ -69,20 +71,22 @@ node node_modules/electron/install.js                                           
 npm run --silent build
 command -v python3 > "$EL/.python"
 
-# ---- Clawd as an app ----
-ICON=$APP/renderer/public/app-icon.png
+# ---- Dom as an app ----
+rm -f "$OLD_DESKTOP"; rm -rf "$OLD_BUNDLE"
+ICON=$EL/mascot/dom-icon.png
 if [ "$OS" = Linux ]; then
   mkdir -p "$(dirname "$DESKTOP")"
   cat > "$DESKTOP" <<DESK
 [Desktop Entry]
 Type=Application
-Name=Clawd
+Name=Dom
 Comment=Your desktop companion
 Exec=sh "$EL/scripts/companion.sh"
 Icon=$ICON
 Terminal=false
 Categories=Utility;
 StartupNotify=false
+StartupWMClass=electron
 DESK
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$(dirname "$DESKTOP")" 2>/dev/null || true
   # Ubuntu 24.04+ keeps Chromium's sandbox off until one AppArmor rule allows this copy of Electron (it stays ON: no --no-sandbox)
@@ -98,7 +102,7 @@ DESK
     fi
   fi
   say ""
-  say "Clawd is installed. Open it from your app grid (search for Clawd)."
+  say "Dom is installed. Open it from your app grid (search for Dom)."
 else
   mkdir -p "$HOME/Applications"
   ELECTRON_APP=$EL/node_modules/electron/dist/Electron.app
@@ -109,18 +113,18 @@ else
   P=$BUNDLE/Contents/Info.plist
   # set the key, or add it when this Electron version lacks it
   pb() { /usr/libexec/PlistBuddy -c "Set :$1 \"$2\"" "$P" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$1 $3 \"$2\"" "$P"; }
-  pb CFBundleName Clawd string
-  pb CFBundleDisplayName Clawd string
+  pb CFBundleName Dom string
+  pb CFBundleDisplayName Dom string
   pb CFBundleIdentifier com.clawd.companion string
   pb LSUIElement true bool   # menu-bar app: no Dock icon
-  pb NSMicrophoneUsageDescription "Clawd listens when you ask it to speak." string
-  pb NSAppleEventsUsageDescription "Clawd controls Spotify or Music and the dark mode switch when you ask." string
+  pb NSMicrophoneUsageDescription "Dom listens when you ask it to speak." string
+  pb NSAppleEventsUsageDescription "Dom controls Spotify or Music and the dark mode switch when you ask." string
   if [ -f "$BASE/icons/clawd.icns" ]; then cp "$BASE/icons/clawd.icns" "$BUNDLE/Contents/Resources/clawd.icns"; pb CFBundleIconFile clawd.icns string; fi
   mkdir -p "$BUNDLE/Contents/Resources/app"
-  node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ name: "clawd", productName: "Clawd", version: "1.0.0", main: process.argv[2] }) + "\n")' "$BUNDLE/Contents/Resources/app/package.json" "$EL/dist/companion.js"
+  node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ name: "clawd", productName: "Dom", version: "1.0.0", main: process.argv[2] }) + "\n")' "$BUNDLE/Contents/Resources/app/package.json" "$EL/dist/companion.js"
   xattr -cr "$BUNDLE" 2>/dev/null || true
   codesign --force --deep --sign - "$BUNDLE" >/dev/null 2>&1 || say "(could not sign the app; if macOS refuses to open it, right-click it and choose Open)"
   say ""
-  say "Clawd is installed in ~/Applications. Opening it now; its icon is in the menu bar."
+  say "Dom is installed in ~/Applications. Opening it now; its icon is in the menu bar."
   open "$BUNDLE"
 fi

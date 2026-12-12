@@ -301,6 +301,7 @@ function collect() {
     batterySaver: $("batterySaver").checked,
     wake: $("wake").checked,
     wakeNames: $("wakeNames").value,
+    name: $("name").value,
     vault: $("vault").value,
     useNotes: $("useNotes").checked,
     reactClaude: $("reactClaude").checked,
@@ -354,7 +355,8 @@ async function load() {
   $("dailyLimit").value = settings.dailyLimit ? String(settings.dailyLimit) : "";
   $("batterySaver").checked = settings.batterySaver !== false;
   $("wake").checked = Boolean(settings.wake);
-  $("wakeNames").value = settings.wakeNames ?? "claude";
+  $("wakeNames").value = settings.wakeNames ?? "";
+  $("name").value = settings.name ?? "Dom";
   listenInstalled = Boolean(data.listen?.installed);
   $("wake").disabled = !listenInstalled;
   $("wake-state").textContent = !data.listen?.installed
@@ -439,3 +441,14 @@ document.querySelectorAll("button[data-action]").forEach((btn) => btn.addEventLi
   say(r.message ?? "Done.");
 }));
 load().then((ok) => ok !== false && setBusy(false));
+
+// The name test: the listener runs for up to 10 seconds with the name(s) as typed (nothing is saved)
+$("calibrate").addEventListener("click", async () => {
+  const state = $("calibrate-state"), btn = $("calibrate");
+  btn.disabled = true;
+  state.textContent = "Listening for 10 seconds: say the name now…";
+  let r;
+  try { r = await window.setup.calibrate(`${$("name").value}, ${$("wakeNames").value}`); } catch { r = { error: "Could not run the test." }; }
+  btn.disabled = false;
+  state.textContent = r?.error ?? (r?.heard ? `Heard “${r.heard}”. That works.` : "Did not hear it. Speak a little louder or closer, or add another spelling under “Also answer to” (for example how it sounds: dum, dome).");
+});

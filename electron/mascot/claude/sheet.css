@@ -1,0 +1,12 @@
+* { box-sizing:border-box; }
+body { margin:0; padding:24px; color:#292521; background:#f7f3ed; font:15px/1.4 system-ui,sans-serif; }
+main { max-width:760px; margin:auto; }
+h1 { margin:0 0 24px; } h2 { font-size:18px; margin:24px 0 12px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; }
+.state-card { display:grid; justify-items:center; gap:5px; padding:10px; border:1px solid #ded6ca; border-radius:10px; background:#fffdfa; }
+.state-card .mascot { width:80px; height:80px; }
+.state-card strong { text-transform:capitalize; }
+.preview { height:120px; display:grid; place-items:center; border-radius:10px; background:#fffdfa; }
+.buttons { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+button { padding:8px 12px; border:1px solid #c6b9a9; border-radius:7px; color:inherit; background:white; font:inherit; cursor:pointer; }
+button:hover { background:#f2e8db; } button:focus-visible { outline:2px solid #a44f38; outline-offset:2px; }

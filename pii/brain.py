@@ -224,7 +224,7 @@ def history_text(chat):
     """The earlier summary plus as many recent turns as fit, oldest first."""
     turns, size = [], 0
     for t in reversed(chat["turns"][chat["summarized"]:]):
-        piece = f"User: {t['q']}\nClawd: {t['a']}"
+        piece = f"User: {t['q']}\n{NAME}: {t['a']}"
         if turns and size + len(piece) > HISTORY_CHARS:
             break
         turns.insert(0, piece)
@@ -392,9 +392,19 @@ def pick_notes(question, notes, k=4, budget=10000):
     return chosen
 
 
-RULES = ("You are Clawd, a friendly desktop companion. Reply concisely; light Markdown is fine (short lists, **bold**, "
+NAME = "Dom"  # what the user calls the assistant (the desktop sends it in the config)
+RULES_T = ("You are {NAME}, a friendly desktop companion. Reply concisely; light Markdown is fine (short lists, **bold**, "
          "`code`, small tables), no LaTeX. Do not plan, use tools or write files. Read the request together with the "
          "conversation so far and answer what is actually asked.")
+RULES = RULES_T.replace("{NAME}", NAME)
+
+
+def set_name(raw):
+    """Letters, digits and spaces only, so the name can never carry instructions into a prompt."""
+    global NAME, RULES
+    name = re.sub(r"[^\w ]", "", raw).strip()[:20] if isinstance(raw, str) else ""
+    NAME = name or "Dom"
+    RULES = RULES_T.replace("{NAME}", NAME)
 HOLES_RULE = ("Text like {{email.primary}} stands for a personal detail the computer fills in: keep such placeholders "
               "exactly as written and never make up new ones.")
 NOTES_RULE = ("Background about the user follows. Use only the parts the request needs; do not list or recite it "
@@ -1026,6 +1036,7 @@ class Brain:
     def configure(self, config):
         global VAULT
         with self.lock:
+            set_name(config.get("name"))
             if config.get("vault") and config["vault"] != VAULT:
                 if vault_ok(config["vault"]):
                     VAULT, self.stamp = config["vault"], None
@@ -1145,8 +1156,8 @@ class Brain:
         save()
         log("feedback", id=rec["id"], category=category, events=len(events), turns=len(rec["turns"]))
         lines = "\n".join(json.dumps(e, separators=(",", ":"))[:300] for e in events)
-        convo = "\n".join(f"User: {t['q']}\nClawd: {t['a']}" for t in rec["turns"])
-        prompt = ("You triage feedback about a desktop assistant bot called Clawd. Below: the user's feedback, the last turns "
+        convo = "\n".join(f"User: {t['q']}\n{NAME}: {t['a']}" for t in rec["turns"])
+        prompt = ("You triage feedback about a desktop assistant bot called " + NAME + ". Below: the user's feedback, the last turns "
                   "of the conversation (personal details appear as {{placeholders}}) and the app's own event lines "
                   "(JSON, numbered from 0). Reply with JSON only: {\"summary\": \"<one sentence>\", \"component\": "
                   "\"answer-quality|permissions|actions|voice|speed|model-fallback|ui|privacy|other\", \"severity\": "
@@ -1240,11 +1251,11 @@ class Brain:
         chain = self.config.get("chain") or default_chain(key)
         if not chain:
             return
-        text = "\n\n".join(f"User: {t['q']}\nClawd: {t['a']}" for t in open_turns)
+        text = "\n\n".join(f"User: {t['q']}\n{NAME}: {t['a']}" for t in open_turns)
         try:
             summary, _ = gemini_chain(chain, [{"text": (
-                "Summarise this conversation between a user and their assistant Clawd in at most 150 words, as notes "
-                "for Clawd to continue it: facts the user stated (names, preferences, decisions), open questions, "
+                "Summarise this conversation between a user and their assistant " + NAME + " in at most 150 words, as notes "
+                "for " + NAME + " to continue it: facts the user stated (names, preferences, decisions), open questions, "
                 "and what was answered. Keep {{placeholders}} exactly as written.\n\n"
                 + (f"Earlier summary:\n{chat['summary']}\n\n" if chat["summary"] else "") + text)}], "compact")
         except (RuntimeError, GeminiError) as e:

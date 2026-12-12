@@ -24,6 +24,9 @@ app.whenReady().then(async () => {
   check("models are added once each, in the order added", JSON.stringify(await orderText()) === '["gemini-flash-latest","gemini-flash-lite-latest"]', JSON.stringify(await orderText()));
   await js(`document.querySelectorAll('#model-order-list button[data-dir="down"]')[0].click()`);
   check("Down moves a model below the next", JSON.stringify(await orderText()) === '["gemini-flash-lite-latest","gemini-flash-latest"]', JSON.stringify(await orderText()));
+  await js(`document.getElementById('name').value = 'Max'; document.getElementById('wakeNames').value = 'mix'; document.getElementById('calibrate').click()`);
+  await wait(200);
+  check("the name test sends the name and its other spellings and shows what was heard", JSON.stringify((await js(`window.__calls().find(c => c[0] === 'calibrate')`))) === '["calibrate","Max, mix"]' && /Heard/.test(await js(`document.getElementById('calibrate-state').textContent`)));
   await js(`document.getElementById('dailyLimit').value = '250'; document.getElementById('wake').checked = true; document.getElementById('wakeNames').value = 'hey, claude'; document.getElementById('save').click()`);
   await wait(200);
   const save = await js(`window.__calls().find(c => c[0] === 'save')`);

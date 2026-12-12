@@ -1,4 +1,4 @@
-// Which computer this is, and what Clawd can do on it. Linux has everything. macOS and Windows get chat, the Gemini API,
+// Which computer this is, and what Dom can do on it. Linux has everything. macOS and Windows get chat, the Gemini API,
 // screenshots, notes, voice and the local actions; the features built on GNOME pieces (the agy and Claude Code
 // backends, Control screen, the wake word and the GNOME shortcuts) are hidden there instead of failing.
 import { existsSync, readFileSync } from "node:fs";

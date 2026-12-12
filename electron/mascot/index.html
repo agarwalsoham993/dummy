@@ -13,7 +13,7 @@
   <div id="stage">
     <section id="panel" hidden aria-label="Companion">
       <header id="head" title="Drag to move">
-        <span class="title"><span class="dot"></span>Clawd</span>
+        <span class="title"><span class="dot"></span><span class="nm">Dom</span></span>
         <span class="head-tools">
           <button id="chats-btn" type="button" class="icon" title="Previous chats" aria-label="Previous chats" aria-pressed="false">
             <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg></button>
@@ -29,7 +29,7 @@
       </div>
       <div id="log" role="log" aria-live="polite">
         <div id="empty" class="empty">
-          <b>Hi, I'm Clawd.</b>
+          <b>Hi, I'm <span class="nm">Dom</span>.</b>
           <span>Ask about your notes, speak, show me your screen, or let me fill a form. Every action waits for your OK.</span>
         </div>
         <div id="bubble" class="msg bot" hidden></div>
@@ -47,7 +47,7 @@
         </div>
       </div>
       <div id="act" class="card" role="alertdialog" aria-labelledby="act-label" aria-describedby="act-text" hidden>
-        <div id="act-label" class="card-label">Clawd wants to:</div>
+        <div id="act-label" class="card-label">Dom wants to:</div>
         <div id="act-text"></div>
         <div class="card-buttons">
           <button id="act-no" type="button" class="chip">Deny (stop)</button>
@@ -66,7 +66,7 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Speak</span></button>
           <button id="shot" type="button" class="tool" title="Pick a part of the screen to send with your question">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg><span>Screen</span></button>
-          <button id="control" type="button" class="tool" aria-pressed="false" title="Control screen: GNOME asks once; then every request acts on your screen and fills forms (Super+Shift+X). Put a full https:// address in the request to use Clawd's own browser instead.">
+          <button id="control" type="button" class="tool" aria-pressed="false" title="Control screen: GNOME asks once; then every request acts on your screen and fills forms (Super+Shift+X). Put a full https:// address in the request to use Dom's own browser instead.">
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>Control</span></button>
           <span id="shot-chip" hidden>📎 screenshot <button id="shot-x" type="button" aria-label="Remove the screenshot">✕</button></span>
         </div>
@@ -83,7 +83,7 @@
         </div>
         <div class="meta">
           <button id="fb" type="button" class="tool" aria-expanded="false" title="Tell me what worked or did not: it is saved with the context, so it can be analysed">Feedback</button>
-          <select id="perm" aria-label="Permission mode" title="How Clawd's actions are approved. Steps that may submit or send always ask.">
+          <select id="perm" aria-label="Permission mode" title="How Dom's actions are approved. Steps that may submit or send always ask.">
             <option value="manual">Ask for each step</option>
             <option value="plan">Approve the plan</option>
             <option value="auto">Auto (asks only when risky)</option>

@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
 import { watchClaude } from "./claude-watch.js";
 import { CACHE_DIR, CHATS_DIR, log as writeLog, newRid, recentEvents } from "./companion-log.js";
-import { cleanNames, listenHooks, listenInstalled, listenState, resumeListening, startListening, stopListening, usableNames } from "./companion-listen.js";
+import { cleanNames, listenHooks, listenInstalled, listenState, resumeListening, startListening, stopListening, usableNames, calibrate } from "./companion-listen.js";
 import { effectiveActivity, onBattery } from "./companion-power.js";
 import { shrinkImage } from "./companion-image.js";
 import { describeLocal, parseLocal, runLocal } from "./companion-local.js";
@@ -119,9 +119,10 @@ function createWindow() {
 function openSetup() {
   if (setupWin) return setupWin.focus();
   setupWin = new BrowserWindow({
+    icon: join(assets, "dom-icon.png"),
     width: 560,
     height: 720,
-    title: "Companion setup",
+    title: "Dom settings",
     autoHideMenuBar: true,
     webPreferences: { preload: join(assets, "setup-preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
   });
@@ -175,7 +176,7 @@ unplugged = onBatteryNow();
 
 function sendPrefs() {
   win?.webContents.send("prefs", { activity: effectiveActivity(settings.activity, saving()), battery: saving(), climb: settings.roam, screen: screenModeOn(), permission: settings.permission,
-    listening: listenState() === "listening" }); // the ear mark: only while the microphone is open for the name
+    listening: listenState() === "listening", name: settings.name }); // the ear mark: only while the microphone is open for the name
 }
 
 function fit(width: number, height: number, open: boolean, form: boolean) {
@@ -397,6 +398,7 @@ function brainConfig() {
     gemini_key: hasSecret("gemini-api") ? readSecret("gemini-api") : "", // voice input, whatever the brain
     chain: geminiChain(), // the ordered models to try; empty = the brain's own default order
     chat_days: settings.chatDays,
+    name: settings.name,
   };
 }
 
@@ -482,9 +484,9 @@ function request(msg: object): Promise<unknown> {
 }
 
 // the pending screenshot goes with this one question; `used` tells the page whether it was consumed
-// A short command Clawd can do itself (volume, pause, timer...): done here, no model, no screenshot. null = not one.
+// A short command Dom can do itself (volume, pause, timer...): done here, no model, no screenshot. null = not one.
 async function tryLocal(text: string): Promise<{ say: string; ai?: string; desc: string } | null> {
-  const a = parseLocal(text);
+  const a = parseLocal(text, settings.name.split(" ")[0]);
   if (!a) return null;
   const desc = describeLocal(a), rid = newRid();
   if (settings.permission === "manual" && (await askApproval(win, desc)) === "no") return { say: "Cancelled.", desc };
@@ -492,7 +494,7 @@ async function tryLocal(text: string): Promise<{ say: string; ai?: string; desc:
     const r = await runLocal(a, {
       clipboard: () => clipboard.readText(),
       open: async (t) => { if (/^https?:\/\//.test(t)) return shell.openExternal(t); const e = await shell.openPath(t); if (e) throw new Error(e); }, // a link or a folder, never a program (macOS, Windows)
-      remind: (sec, note) => { setTimeout(() => new Notification({ title: "Clawd", body: note }).show(), sec * 1000).unref(); }, // macOS, Windows
+      remind: (sec, note) => { setTimeout(() => new Notification({ title: settings.name, body: note }).show(), sec * 1000).unref(); }, // macOS, Windows
     });
     writeLog("main", "local", { kind: a.kind, ok: true }, rid);
     return { ...r, desc };
@@ -521,7 +523,7 @@ async function grabScreen(origin: BrowserWindow | null): Promise<{ ok?: true; er
   try {
     if (OS === "darwin" && ["denied", "restricted"].includes(systemPreferences.getMediaAccessStatus("screen"))) { // not-determined: the capture below makes macOS ask
       void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
-      return { error: "Allow Screen Recording for Clawd in System Settings, then try again." };
+      return { error: "Allow Screen Recording for Dom in System Settings, then try again." };
     }
     await new Promise((r) => setTimeout(r, 250)); // the mascot has finished hiding
     const size = screen.getPrimaryDisplay().size;
@@ -605,7 +607,7 @@ function cleanModels(raw: unknown): Settings["models"] {
   return out;
 }
 
-// Chat retention "when Clawd quits or sleeps": the unstarred chats go (done here, not by the brain, which may be
+// Chat retention "when Dom quits or sleeps": the unstarred chats go (done here, not by the brain, which may be
 // stopped before it can)
 function forgetChats(cutoff = Date.now()) {
   if (settings.chatDays !== -1) return;
@@ -624,7 +626,7 @@ function forgetChats(cutoff = Date.now()) {
 // ---------- listening for the name: only while it is switched on, the companion is awake and the recogniser is installed ----------
 let wakeTimer: NodeJS.Timeout | null = null;
 function syncListener() {
-  if (settings.wake && on && features().wakeWord && listenInstalled()) startListening(cleanNames(settings.wakeNames));
+  if (settings.wake && on && features().wakeWord && listenInstalled()) startListening(wakeList());
   else stopListening();
 }
 listenHooks(
@@ -667,7 +669,7 @@ function setAutostart(enable: boolean) {
     mkdirSync(join(homedir(), ".config", "autostart"), { recursive: true });
     const script = join(import.meta.dirname, "..", "scripts", "companion.sh");
     writeFileSync(autostartFile, [
-      "[Desktop Entry]", "Type=Application", "Name=Desktop Companion", "Comment=Clawd, the desktop companion",
+      "[Desktop Entry]", "Type=Application", "Name=Desktop Companion", "Comment=Dom, the desktop companion",
       `Exec=sh "${script.replace(/(["`$\\])/g, "\\$1")}" --background`, "X-GNOME-Autostart-enabled=true", "X-GNOME-Autostart-Delay=5", "",
     ].join("\n"));
   } catch (e) {
@@ -704,7 +706,7 @@ function setOn(next: boolean) {
 const SHORTCUTS = "Super+Shift+C open · V speak · S screenshot · X control screen";
 
 async function toggleScreenMode(want = !screenModeOn()) {
-  if (!features().screenControl) return void win?.webContents.send("notice", "Control screen works on Linux only for now. Form filling in Clawd's own browser works everywhere.");
+  if (!features().screenControl) return void win?.webContents.send("notice", "Control screen works on Linux only for now. Form filling in Dom's own browser works everywhere.");
   const r = await setScreenMode(want, () => { sendPrefs(); buildMenu(); }); // GNOME asks when it turns on
   if (r.error) win?.webContents.send("notice", "Control screen was not allowed: " + r.error);
   sendPrefs();
@@ -725,18 +727,21 @@ function trayIcon(isOn: boolean): NativeImage {
 }
 nativeTheme.on("updated", () => tray?.setImage(trayIcon(on)));
 
+/** The name, then the other spellings: what the listener answers to. */
+const wakeList = () => cleanNames(`${settings.name}, ${settings.wakeNames}`);
+const cleanName = (raw: unknown) => (typeof raw === "string" ? raw.replace(/[^\p{L}\p{N} ]/gu, "").trim().slice(0, 20) : "") || "Dom";
 const stateWord = () => (!on ? "asleep" : !brainProc ? "brain stopped" : busy ? "working…" : "ready");
 
 // ---------- the home panel: what opening the app (or clicking its tray icon) shows, like a VPN client ----------
 let homeWin: BrowserWindow | null = null;
 const homeState = () => ({
-  on, text: `Clawd · ${BACKEND_NAMES[settings.backend]} · ${stateWord()}`, autostart: autostartOn(),
+  on, name: settings.name, text: `${settings.name} · ${BACKEND_NAMES[settings.backend]} · ${stateWord()}`, autostart: autostartOn(),
   shortcuts: features().gnomeShortcuts ? SHORTCUTS : "Ctrl/Cmd+Alt+C open · V speak · S screenshot",
 });
 function openHome() {
   if (homeWin) { homeWin.show(); return homeWin.focus(); }
   homeWin = new BrowserWindow({
-    width: 340, height: 400, useContentSize: true, title: "Clawd", resizable: false, maximizable: false, autoHideMenuBar: true,
+    width: 340, height: 400, useContentSize: true, icon: join(assets, "dom-icon.png"), title: settings.name, resizable: false, maximizable: false, autoHideMenuBar: true,
     webPreferences: { preload: join(assets, "home-preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
   });
   homeWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -750,14 +755,14 @@ function buildMenu() {
   if (!tray) return;
   pushHome();
   const state = stateWord();
-  tray.setToolTip(`Clawd: ${BACKEND_NAMES[settings.backend]}, ${state}`);
+  tray.setToolTip(`${settings.name}: ${BACKEND_NAMES[settings.backend]}, ${state}`);
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: `Clawd · ${BACKEND_NAMES[settings.backend]} · ${state}`, enabled: false },
-    { label: "Open Clawd", enabled: on, click: openInput },
+    { label: `${settings.name} · ${BACKEND_NAMES[settings.backend]} · ${state}`, enabled: false },
+    { label: `Open ${settings.name}`, enabled: on, click: openInput },
     { label: "New chat", enabled: on && !busy, click: () => { newChat(); win?.webContents.send("new-chat"); } },
     { label: "Speak", enabled: on, click: () => sendCommand("speak") },
     { label: "Control screen", visible: features().screenControl, type: "checkbox", checked: screenModeOn(), enabled: on, click: (i) => toggleScreenMode(i.checked) },
-    { visible: features().wakeWord, label: `Listen for “${cleanNames(settings.wakeNames)[0] ?? "…"}”`, type: "checkbox", checked: settings.wake && listenState() !== "off" && listenState() !== "missing",
+    { visible: features().wakeWord, label: `Listen for “${settings.name}”`, type: "checkbox", checked: settings.wake && listenState() !== "off" && listenState() !== "missing",
       enabled: on && listenInstalled(), click: (i) => applySettings({ ...settings, wake: i.checked }) },
     { type: "separator" },
     { label: on ? "Sleep (keep only this icon)" : "Wake up", click: () => setOn(!on) },
@@ -929,7 +934,7 @@ function registerIpc() {
     }
   });
 
-  // "Do it": fill a form in Clawd's browser or act on the screen, each step approved on a card (companion-act.ts)
+  // "Do it": fill a form in Dom's browser or act on the screen, each step approved on a card (companion-act.ts)
   registerAct(() => win);
   handleMascot("companion:act", async (_event, text: unknown) => {
     if (typeof text !== "string" || !text.trim() || text.length > 4000) return { error: "Empty or too long." };
@@ -1088,7 +1093,7 @@ function registerIpc() {
         settings = { ...settings, pos: null };
         saveSettings(settings);
         if (on) { win?.destroy(); createWindow(); }
-        return { ok: true, message: "Clawd is back in the bottom-right corner." };
+        return { ok: true, message: "Dom is back in the bottom-right corner." };
       default: return { error: "Unknown action." };
     }
   });
@@ -1136,13 +1141,13 @@ function registerIpc() {
     // the name must be a word the local recogniser knows, else it could never be heard
     let wakeOk = false, wakeNames = settings.wakeNames, note = "";
     if (r.wake === true && listenInstalled()) {
-      const asked = cleanNames(r.wakeNames), usable = await usableNames(asked);
-      if (!usable.length) return { error: `“${asked.join(", ") || "(nothing)"}” is not a word the speech model knows, so it could never be heard. Try another spelling (for example: claude, clawed).` };
+      const asked = cleanNames(`${cleanName(r.name)}, ${String(r.wakeNames ?? "")}`), usable = await usableNames(asked);
+      if (!usable.length) return { error: `“${asked.join(", ") || "(nothing)"}” is not a word the speech model knows, so it could never be heard. Try another spelling in "Also answer to".` };
       wakeOk = true;
-      wakeNames = usable.join(", ");
+      wakeNames = usable.filter((n) => n !== cleanNames(cleanName(r.name))[0]).join(", ");
       if (usable.length < asked.length) note = `Not heard by the model, so left out: ${asked.filter((n) => !usable.includes(n)).join(", ")}.`;
     } else if (r.wake === true) return { error: "The local listener is not installed yet: run electron/scripts/install-listener.sh first." };
-    else wakeNames = cleanNames(r.wakeNames).join(", ") || settings.wakeNames;
+    else wakeNames = cleanNames(r.wakeNames).join(", ");
     applySettings({
       backend,
       model: typeof r.model === "string" ? r.model.trim().slice(0, 100) : "",
@@ -1158,12 +1163,22 @@ function registerIpc() {
       batterySaver: r.batterySaver !== false,
       wake: wakeOk,
       wakeNames: wakeNames,
+      name: cleanName(r.name),
       permission: settings.permission,
       dailyLimit: Math.max(0, Math.min(1_000_000, Math.floor(Number(r.dailyLimit)) || 0)),
     });
     const auto = (raw as { autostart?: unknown }).autostart;
     if (typeof auto === "boolean" && auto !== autostartOn()) setAutostart(auto);
     return { ok: true, note };
+  });
+  ipcMain.handle("setup:calibrate", async (event, raw: unknown) => {
+    if (!fromSetup(event)) return null;
+    if (!features().wakeWord) return { error: "The wake word is not available on this system yet." };
+    if (!listenInstalled()) return { error: "The local listener is not installed yet." };
+    const asked = cleanNames(raw), usable = await usableNames(asked);
+    if (!usable.length) return { error: `“${asked.join(", ") || "(nothing)"}” is not a word the speech model knows, so it could never be heard. Try another spelling.` };
+    stopListening(); // the microphone is needed for the test
+    try { return await calibrate(usable); } finally { syncListener(); }
   });
   ipcMain.handle("setup:test", async (event) => {
     if (!fromSetup(event)) return null;

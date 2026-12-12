@@ -22,7 +22,8 @@ export interface Settings {
   permission: "manual" | "plan" | "auto"; // how a plan is approved (risky steps always ask)
   batterySaver: boolean; // calmer and slower while on battery power
   wake: boolean; // listen (on this computer only) for the name below and then take a spoken request
-  wakeNames: string; // the name(s) Clawd answers to, e.g. "claude, clawed"
+  name: string; // what the assistant is called (shown everywhere, answered to by voice)
+  wakeNames: string; // the name(s) Dom answers to, e.g. "claude, clawed"
   dailyLimit: number; // requests per day the usage dial counts against when Google has not said (0 = unknown)
 }
 
@@ -41,7 +42,8 @@ const DEFAULTS: Settings = {
   permission: "plan",
   dailyLimit: 0,
   wake: false,
-  wakeNames: "claude",
+  name: "Dom",
+  wakeNames: "", // other spellings it should also answer to
   batterySaver: true,
 };
 const settingsFile = () => join(app.getPath("userData"), "companion.json");

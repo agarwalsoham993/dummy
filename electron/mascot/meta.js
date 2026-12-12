@@ -32,6 +32,7 @@ fbSend.addEventListener("click", async () => {
 permSel.addEventListener("change", () => window.companion.setPermission(permSel.value));
 const ear = document.getElementById("ear");
 window.companion.onPrefs((p) => {
+  if (p.name) { window.__name = p.name; document.querySelectorAll(".nm").forEach((n) => (n.textContent = p.name)); }
   if (p.permission) permSel.value = p.permission;
   if ("listening" in p) {
     ear.hidden = !p.listening; // the microphone is open for the name: always visible
