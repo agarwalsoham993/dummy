@@ -732,6 +732,43 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     await Promise.all([p, q]);
     check("off while starting leaves no helper running", !screenModeOn() && fakeStats.starts === 1 && fakeStats.closes === 1, JSON.stringify(fakeStats));
   }
+
+  // remembered permissions: the same routine launch asked three times offers "Always allow"; once chosen, no card.
+  // The hard floor (Return that may send, a Send click) asks whatever is remembered.
+  {
+    const { setPermission, fakeLaunched } = await import("../dist/companion-act.js");
+    const grants = await import("../dist/companion-grants.js");
+    setPermission("plan");
+    const apps = [{ id: "spotify_spotify.desktop", name: "Spotify", generic: "Music Player" }];
+    const planOf = (actions) => { let looks = 0; return async () => looks++ ? { say: "", skipped: [], actions: [] } : JSON.parse(execFileSync("python3", ["-I", "-c", `import json, sys; sys.path.insert(0, ${JSON.stringify(join(here, "..", "..", "pii"))}); import brain
+d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"], None, d["apps"])))`], { input: JSON.stringify({ raw: JSON.stringify({ say: "", more: false, actions }), store: STORE, apps }) })); }; // a launch asks for a second look: that one has nothing left to do
+    const run1 = async (req, actions) => {
+      const w = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "..", "mascot", "preload.cjs"), sandbox: true } });
+      await w.loadURL("data:text/html," + encodeURIComponent(`<script>window.cards = []; window.offers = [];
+        window.companion.onActCard((id, text, opts) => id && (window.cards.push(text), window.offers.push(opts.offer || ""), setTimeout(() => window.companion.actDecide(id, opts.offer ? "always" : true), 20)));</script>`));
+      registerAct(() => w);
+      await closePageWindow();
+      await act(req, { request: planOf(actions), mascot: () => w });
+      return { cards: await w.webContents.executeJavaScript("window.cards"), offers: await w.webContents.executeJavaScript("window.offers") };
+    };
+    const launch = [{ do: "launch", app: "spotify" }];
+    const a = await run1("open spotify", launch), b = await run1("open spotify", launch), c = await run1("open spotify", launch);
+    check("launch: asked the first two times, no offer yet", a.cards.length === 1 && !a.offers[0] && b.cards.length === 1 && !b.offers[0], JSON.stringify([a, b]));
+    check("launch: the third card offers Always allow, and choosing it is remembered", c.cards.length === 1 && Boolean(c.offers[0]) && grants.isAllowed("launch:spotify_spotify.desktop"), JSON.stringify([c, grants.listGrants()]));
+    fakeLaunched.length = 0;
+    const d = await run1("open spotify", launch);
+    check("launch: remembered, so no card, and it still opened", d.cards.length === 0 && fakeLaunched.join() === "spotify_spotify.desktop", JSON.stringify([d, fakeLaunched]));
+    grants.revoke("launch:spotify_spotify.desktop");
+    const e = await run1("open spotify", launch);
+    check("launch: revoked, so it asks again", e.cards.length === 1, JSON.stringify(e));
+    // the floor: Return after typing in a message box, with return-unknown remembered, still asks
+    grants.allow("return-unknown");
+    const send = [{ do: "click", x: 10, y: 10, what: "Message" }, { do: "type", text: "hi" }, { do: "key", name: "Return" }];
+    const f = await run1("reply hi to sam", send);
+    check("hard floor: Return that may send still asks when return-unknown is remembered", f.cards.some((t) => /Return/.test(t)), JSON.stringify(f));
+    grants.revoke("return-unknown");
+    setPermission("plan");
+  }
   server.close();
 }
 

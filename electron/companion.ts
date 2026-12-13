@@ -11,6 +11,7 @@ import { cleanNames, listenHooks, listenInstalled, listenState, resumeListening,
 import { effectiveActivity, onBattery } from "./companion-power.js";
 import { shrinkImage } from "./companion-image.js";
 import { describeLocal, parseLocal, runLocal } from "./companion-local.js";
+import { listGrants, revoke } from "./companion-grants.js";
 import { abortAct, act, askApproval, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
 import {
   addKey, fetchModels, hasSecret, isFirstRun, listKeys, loadSettings, readKey, readSecret, removeKey, renameKey, saveSecret,
@@ -1097,6 +1098,11 @@ function registerIpc() {
         return { ok: true, message: "Dom is back in the bottom-right corner." };
       default: return { error: "Unknown action." };
     }
+  });
+  ipcMain.handle("setup:grants", (event, op: unknown, key: unknown) => {
+    if (!fromSetup(event)) return [];
+    if (op === "revoke" && typeof key === "string") revoke(key);
+    return listGrants();
   });
   // named Gemini keys: the page sends names and ids, a new key goes in once and is never read back
   ipcMain.handle("setup:keys", async (event, op: unknown, a: unknown, b: unknown) => {

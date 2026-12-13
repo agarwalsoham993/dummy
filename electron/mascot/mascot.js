@@ -707,7 +707,7 @@ form.addEventListener("submit", async (e) => {
   const question = input.value.trim();
   if (!question || busy) return;
   if (!chatsBox.hidden) showChats(false);
-  if (prefs.screen) return doIt(); // control mode: every request acts on the screen (act.js)
+  if (prefs.screen && Intent.isAction(question)) return doIt(); // control mode: a request to DO something acts on the screen (act.js); a question is just answered
   touch();
   archive();
   addUser(question);

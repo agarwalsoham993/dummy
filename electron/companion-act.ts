@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import * as browser from "./browser/window.js";
 import { log as writeLog, newRid } from "./companion-log.js";
+import { allow, grantKey, isAllowed, noteApproval, shouldOffer } from "./companion-grants.js";
 import { shrinkImage } from "./companion-image.js";
 
 const scripts = join(import.meta.dirname, "..", "scripts");
@@ -35,7 +36,7 @@ export type ActContext = {
 
 // ---------- approval cards ----------
 
-type Decision = "yes" | "no" | "all";
+type Decision = "yes" | "no" | "all" | "always";
 
 // How a plan is approved. "manual": a card for every step. "plan": one overview card, then Approve all or step by
 // step. "auto": no overview, steps run by themselves. No mode skips the card of a risky step (submit, Return, Send...).
@@ -48,11 +49,11 @@ let waiting: { id: string; finish: (d: Decision) => void } | null = null;
 
 // One card. The overview card lists the whole plan: "all" runs it (steps that may submit still ask), "yes" goes
 // step by step, "no" cancels. A step card: "yes" or "no".
-function approve(mascot: BrowserWindow | null, text: string, overview = false): Promise<Decision> {
+function approve(mascot: BrowserWindow | null, text: string, overview = false, offer = ""): Promise<Decision> {
   if (!mascot) return Promise.resolve("no");
   const id = randomUUID(); // the page can only answer the card it was shown
   mascot.showInactive();
-  mascot.webContents.send("act-card", id, text, { overview });
+  mascot.webContents.send("act-card", id, text, { overview, offer });
   return new Promise((resolve) => {
     const timer = setTimeout(() => finish("no"), APPROVE_WAIT);
     const finish = (yes: Decision) => {
@@ -72,7 +73,7 @@ export function registerAct(mascot: () => BrowserWindow | null) {
   ipcMain.on("companion:act-decide", (event, id: unknown, yes: unknown) => {
     const win = mascot();
     if (waiting && win && event.sender === win.webContents && id === waiting.id) {
-      waiting.finish(yes === "all" ? "all" : yes === true ? "yes" : "no");
+      waiting.finish(yes === "all" ? "all" : yes === "always" ? "always" : yes === true ? "yes" : "no");
     }
   });
 }
@@ -569,13 +570,17 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
         why = riskWhy(step, steps); // the live check may have just found it
         const askedAsRisky = why !== null;
         if (why) card = describe(step) + "\n⚠ " + why.text;
-        if (!all || askedAsRisky || (step.do === "launch" && mode !== "auto")) { // Approve all does not cover opening an app; Auto does
+        const gk = onPage ? null : grantKey(step as { do: string; id?: string }, why?.code ?? null); // routine screen steps only
+        const remembered = isAllowed(gk); // "Always allow" was chosen before for exactly this
+        if (remembered) log("card", { code: "remembered", kind: step.do, decision: "skipped" });
+        if (!remembered && (!all || askedAsRisky || (step.do === "launch" && mode !== "auto"))) { // Approve all does not cover opening an app; Auto does
           if (hidden) ctx.mascot()?.showInactive();
           hidden = false;
           const t = Date.now();
-          const d = await approve(ctx.mascot(), card);
+          const d = await approve(ctx.mascot(), card, false, shouldOffer(gk) ? (step.do === "launch" ? `opening ${step.app ?? "this app"}` : "Return in this kind of box") : "");
           waited += Date.now() - t;
           log("card", { code: why?.code ?? (all ? "approve-all" : "step"), kind: step.do, decision: d });
+          if (gk && d !== "no") { if (d === "always") allow(gk); else noteApproval(gk); }
           if (d === "no") {
             skipped.push(`${card} (not approved; stopped here)`);
             stop = true;

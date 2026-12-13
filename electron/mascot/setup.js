@@ -452,3 +452,24 @@ $("calibrate").addEventListener("click", async () => {
   btn.disabled = false;
   state.textContent = r?.error ?? (r?.heard ? `Heard “${r.heard}”. That works.` : "Did not hear it. Speak a little louder or closer, or add another spelling under “Also answer to” (for example how it sounds: dum, dome).");
 });
+
+// Remembered permissions ("Always allow" choices): listed with a Remove button; the main process owns the file
+async function renderGrants() {
+  const box = document.getElementById("grants-list");
+  const list = await window.setup.grants("list").catch(() => []);
+  box.textContent = "";
+  if (!list.length) { box.textContent = "Nothing remembered. When you approve the same routine step a few times, the card offers “Always allow”. Sending, paying and submitting always ask."; return; }
+  for (const key of list) {
+    const row = document.createElement("div");
+    row.className = "row";
+    const name = document.createElement("span");
+    name.textContent = key.startsWith("launch:") ? "Open " + key.slice(7) : key === "return-unknown" ? "Press Return in a box that is not clearly a message" : key;
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.textContent = "Remove";
+    rm.addEventListener("click", async () => { await window.setup.grants("revoke", key); renderGrants(); });
+    row.append(name, rm);
+    box.append(row);
+  }
+}
+renderGrants();

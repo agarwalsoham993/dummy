@@ -34,6 +34,26 @@ for (const [name, plans] of Object.entries(scenarios)) {
   await act(`bench ${name}`, { request: async () => ({ say: "", skipped: [], ...(plans[n++] ?? { actions: [] }) }), mascot: () => w });
   out[name] = Date.now() - t;
 }
-console.log(JSON.stringify({ bench: out }));
+// cards a user answers over five identical routine requests (open Spotify, search, Return): old behaviour = never
+// presses "Always allow"; new = presses it the first time it is offered (the user's own choice, never automatic)
+const { setPermission: setMode } = await import("../dist/companion-act.js");
+const grants = await import("../dist/companion-grants.js");
+const routine = async (alwaysWhenOffered) => {
+  for (const k of grants.listGrants()) grants.revoke(k);
+  const win = new BrowserWindow({ show: true, webPreferences: { preload: join(here, "..", "mascot", "preload.cjs"), sandbox: true } });
+  await win.loadURL("data:text/html," + encodeURIComponent(`<script>window.n = 0; window.companion.onActCard((id, t, o) => { if (!id) return; window.n++; window.companion.actDecide(id, o.overview ? "all" : (o.offer && ${alwaysWhenOffered}) ? "always" : true); });</script>`));
+  registerAct(() => win);
+  setMode("plan");
+  for (let i = 0; i < 5; i++) {
+    let n = 0;
+    const plans = [{ more: true, actions: [{ do: "launch", app: "Spotify", id: "spotify_spotify.desktop" }] },
+      { more: false, actions: [{ do: "click", x: 400, y: 100, what: "Search" }, { do: "type", text: "lofi" }, { do: "key", name: "Return" }] }];
+    await act("open spotify and search lofi", { request: async () => ({ say: "", skipped: [], ...(plans[n++] ?? { actions: [] }) }), mascot: () => win });
+  }
+  return win.webContents.executeJavaScript("window.n");
+};
+const cardsOld = await routine(false), cardsNew = await routine(true);
+for (const k of grants.listGrants()) grants.revoke(k);
+console.log(JSON.stringify({ bench: out, cards_5_routine_requests: { never_always: cardsOld, with_always: cardsNew } }));
 app.exit(0);
 });

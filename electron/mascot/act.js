@@ -8,6 +8,7 @@ let actShownAt = 0;
 const actAll = document.getElementById("act-all");
 const actYes = document.getElementById("act-yes");
 const actNo = document.getElementById("act-no");
+const actAlways = document.getElementById("act-always");
 const actLabel = document.getElementById("act-label");
 // the overview card shows the whole plan: Approve all / Step by step / Cancel; a step card: Approve / Deny
 window.companion.onActCard((id, text, opts) => {
@@ -15,6 +16,8 @@ window.companion.onActCard((id, text, opts) => {
   actBox.hidden = !id;
   if (!id) return;
   actAll.hidden = !opts.overview;
+  actAlways.hidden = !opts.offer;
+  if (opts.offer) actAlways.title = "Stop asking for " + opts.offer + ". Remove it any time in Setup";
   actBox.classList.toggle("overview", Boolean(opts.overview));
   actLabel.textContent = `${window.__name ?? "Dom"} ${opts.overview ? "plans to:" : "wants to:"}`;
   actYes.textContent = opts.overview ? "Step by step" : "Approve";
@@ -33,7 +36,7 @@ window.companion.onActCard((id, text, opts) => {
   Mascot.set(art, "listen");
 });
 
-function decide(yes) { // true, false or "all"
+function decide(yes) { // true, false, "all" or "always"
   if (!actId) return;
   // a stray double-click must not approve the next card; Deny and Cancel always work at once
   if (yes !== false && Date.now() - actShownAt < 600) return;
@@ -46,6 +49,7 @@ function decide(yes) { // true, false or "all"
 document.getElementById("act-yes").addEventListener("click", () => decide(true));
 document.getElementById("act-no").addEventListener("click", () => decide(false));
 actAll.addEventListener("click", () => decide("all"));
+actAlways.addEventListener("click", () => decide("always"));
 
 // Control screen mode sends every request here (mascot.js); a web address in it uses Dom's own browser
 async function doIt() {
