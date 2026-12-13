@@ -31,6 +31,19 @@ app.whenReady().then(async () => {
   await wait(200);
   const save = await js(`window.__calls().find(c => c[0] === 'save')`);
   check("Save sends the order and the limit, and no key text", save && JSON.stringify(save[1]) === '[{"keyId":"k1","model":"gemini-flash-lite-latest"},{"keyId":"k1","model":"gemini-flash-latest"}]' && save[2] === 250 && save[3] === "" && save[4] === true && save[5] === "hey, claude", JSON.stringify(save));
+  // several providers at once: the list, a key save, the order, and the dashboard
+  await js(`document.querySelector('input[name="backend"][value="multi"]').click()`);
+  await wait(300);
+  const rows = () => js(`[...document.querySelectorAll('#providers-list .prov b')].map(e => e.textContent)`);
+  check("choosing several providers shows all six, and the usage table", (await rows()).length === 6 && !(await js(`document.getElementById('usage-box').hidden`)) && (await js(`document.getElementById('usage-table').textContent`)).includes("paused 90s"), JSON.stringify(await rows()));
+  await js(`(() => { const r = [...document.querySelectorAll('#providers-list .prov')].find(x => x.textContent.includes('Cohere')); r.querySelector('input[type=password]').value = 'co-secret'; [...r.querySelectorAll('button')].find(b => b.textContent === 'Save key').click(); })()`);
+  await wait(200);
+  check("a provider key goes to the bridge once and the input is cleared", JSON.stringify(await js(`window.__calls().filter(c => c[0] === 'providerKey')`)) === '[["providerKey","cohere","<secret>"]]' && (await js(`[...document.querySelectorAll('#providers-list input[type=password]')].every(i => i.value === '')`)));
+  await js(`(() => { const find = () => [...document.querySelectorAll('#providers-list .prov')].find(x => x.textContent.includes('Cohere')); find().querySelector('input[type=checkbox]').click(); for (let i = 0; i < 5; i++) find().querySelector('button[aria-label^="Try Cohere earlier"]').click(); })()`);
+  await js(`document.getElementById('save').click()`);
+  await wait(200);
+  const last = await js(`window.__calls().filter(c => c[0] === 'save').pop()`);
+  check("Save sends the providers in the chosen order, Cohere on and first", last && last[6]?.[0]?.id === "cohere" && last[6][0].enabled === true && last[6].length === 6, JSON.stringify(last));
   console.log(failures.length ? `${failures.length} FAILED` : "all ok");
   app.exit(failures.length ? 1 : 0);
 });

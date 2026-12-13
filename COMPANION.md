@@ -130,6 +130,21 @@ or the panel by its header) and remembers where you left it.
   personal details on screen are not hidden.** Works with the Gemini API and Claude Code brains; agy is text only.
 - Under an answer: **Copy**, and **Read aloud** (local `spd-say`; the text goes over stdin, nothing leaves the laptop).
 
+## Several providers at once
+
+In Setup choose **Several providers at once** and connect any of: agy, Claude Code, Codex (all three Linux only), Gemini API,
+OpenRouter and Cohere. The list order is the priority. For each request Dom uses the first provider that can do the job:
+enabled, has a key, can read a screenshot when one is attached (agy and Codex are text only; voice input is Gemini only).
+If it fails (quota, overload, bad key, no answer in time) the next one answers, and the failed one goes to the back for a
+while (2 minutes after a quota error, 10 after "no credit", an hour after a rejected key) so the next questions do not wait
+on it again. A bad request (400) is not retried elsewhere. A provider that answers sees the chat history in the prompt, because
+a different one may answer next time.
+
+**Provider usage** (Setup, when this mode is on) shows per provider: requests, errors and tokens today and in total, how often it
+answered as a backup, its average speed and whether it is paused. OpenRouter also shows its own spend and the credit left (read
+from its key endpoint). Counts are kept on this computer in `usage.json` (no text). Keys for OpenRouter and Cohere are stored
+encrypted with the system keyring and are never shown again.
+
 ## Control screen: fill forms and act on the screen
 
 Turn it on with the panel's **Control** button, the tray or Super+Shift+X. GNOME asks once (turn on **Allow remote

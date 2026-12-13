@@ -6,7 +6,11 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export type Backend = "agy" | "claude" | "gemini-api";
+export type Backend = "agy" | "claude" | "gemini-api" | "multi"; // multi: several providers at once, see ProviderSetting
+export const PROVIDER_IDS = ["agy", "claude", "codex", "gemini", "openrouter", "cohere"] as const;
+export type ProviderId = (typeof PROVIDER_IDS)[number];
+/** One connected provider. The list's ORDER is the priority; the next one answers when one is out of quota or down. */
+export interface ProviderSetting { id: ProviderId; enabled: boolean; model: string }
 export interface Settings {
   backend: Backend;
   model: string; // "" = the backend's default
@@ -18,6 +22,7 @@ export interface Settings {
   pos: { x: number; y: number } | null; // where the mascot was left (window top-left while closed)
   activity: "calm" | "normal" | "lively"; // how often it plays while you use the laptop
   chatDays: number; // chats not opened for this long are deleted (0 = never); starred chats are kept
+  providers: ProviderSetting[]; // backend "multi": who may answer, in priority order (keys are stored apart, encrypted)
   models: { keyId: string; model: string }[]; // Gemini models in the order to try: the next one answers when one fails
   permission: "manual" | "plan" | "auto"; // how a plan is approved (risky steps always ask)
   batterySaver: boolean; // calmer and slower while on battery power
@@ -38,6 +43,7 @@ const DEFAULTS: Settings = {
   pos: null,
   activity: "normal",
   chatDays: 30,
+  providers: [],
   models: [],
   permission: "plan",
   dailyLimit: 0,
@@ -202,11 +208,43 @@ export function sortModels<T extends { name: string }>(list: T[]): T[] {
   return [...list].sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
 }
 
+// ---------- keys of the other providers (OpenRouter, Cohere): secrets.json "pkeys", encrypted like the rest ----------
+const KEYED = new Set<string>(["openrouter", "cohere"]);
+export function saveProviderKey(id: unknown, value: unknown): string | null {
+  if (typeof id !== "string" || !KEYED.has(id)) return "That provider has no key to save.";
+  if (typeof value !== "string" || !value.trim() || value.length > 4096) return "Paste the key first.";
+  if (!keyringOk()) return "No system keyring available, so the key would be stored in plain text. Not saved.";
+  const all = loadSecrets() as Record<string, unknown>;
+  all.pkeys = { ...(all.pkeys as object | undefined), [id]: safeStorage.encryptString(value.trim()).toString("base64") };
+  writeSecrets(all);
+  return null;
+}
+export function readProviderKey(id: string): string {
+  const enc = ((loadSecrets() as Record<string, unknown>).pkeys as Record<string, string> | undefined)?.[id];
+  return enc ? decrypt(enc) : "";
+}
+export const hasProviderKey = (id: string) => Boolean(readProviderKey(id));
+
+/** The providers a page may send: known ids once each, a bounded model name. */
+export function cleanProviders(raw: unknown): ProviderSetting[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  return raw.flatMap((p) => {
+    const id = (p as { id?: unknown })?.id;
+    if (typeof id !== "string" || !(PROVIDER_IDS as readonly string[]).includes(id) || seen.has(id)) return [];
+    seen.add(id);
+    return [{ id: id as ProviderId, enabled: (p as { enabled?: unknown }).enabled !== false,
+      model: typeof (p as { model?: unknown }).model === "string" ? (p as { model: string }).model.trim().slice(0, 100) : "" }];
+  });
+}
+
 export function hasSecret(backend: Backend) {
+  if (backend === "multi") return true; // each provider checks its own key
   return backend === "gemini-api" ? loadKeys().length > 0 : Boolean(loadSecrets()[backend]);
 }
 
 export function readSecret(backend: Backend): string {
+  if (backend === "multi") return "";
   if (backend === "gemini-api") return readKey(loadKeys()[0]?.id ?? ""); // the first key: voice and the default brain
   const enc = loadSecrets()[backend];
   if (!enc) return "";

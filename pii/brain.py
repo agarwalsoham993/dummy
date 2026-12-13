@@ -13,6 +13,7 @@ questions, and this file picks the notes itself and puts them in the prompt: one
 import contextlib, ctypes, json, math, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading, time
 
 import pii
+import providers
 import desk_apps as apps_mod
 
 HOME = os.path.expanduser("~")
@@ -630,6 +631,52 @@ class ClaudeSession(Session):
                 return event["result"].strip()
 
 
+class CodexSession:
+    """Codex CLI in the same sandbox, one `codex exec` per request (it keeps no process, so nothing stays warm).
+    Its own empty home holds only a copy of the sign-in file. Text only. Linux only, like the other CLI backends."""
+    turns = 0
+
+    def __init__(self, model=""):
+        self.model = (model or "").strip()
+        self.release = os.path.realpath(HOME + "/.codex/packages/standalone/current")
+        if not os.path.exists(self.release + "/bin/codex") or not os.path.exists(HOME + "/.codex/auth.json"):
+            raise RuntimeError("Codex is not installed or not signed in (run `codex login`)")
+
+    def turn(self, prompt, image=None, task="chat"):
+        if image:
+            raise RuntimeError("Codex here takes text only")
+        self.turns += 1
+        home = CACHE + "/codex-home"
+        os.makedirs(home + "/.codex", mode=0o700, exist_ok=True)
+        auth = home + "/.codex/auth.json"
+        if not os.path.exists(auth) or os.path.getmtime(HOME + "/.codex/auth.json") > os.path.getmtime(auth):
+            shutil.copy(HOME + "/.codex/auth.json", auth)
+            os.chmod(auth, 0o600)
+        last = home + "/last.txt"
+        with contextlib.suppress(OSError):
+            os.remove(last)
+        cmd = [c if c != AGY_HOME else home for c in sandbox()] + [
+            "--ro-bind", self.release, "/opt/codex", "--setenv", "CODEX_HOME", "/home/agent/.codex",
+            "--setenv", "PATH", "/opt/codex/bin:/usr/bin:/bin", "/opt/codex/bin/codex", "exec", "--skip-git-repo-check",
+            "--ephemeral", "--ignore-user-config", "-s", "read-only", "-o", "/home/agent/last.txt"]
+        cmd += (["-m", self.model] if self.model else []) + ["-"]
+        try:
+            run = subprocess.run(cmd, input=prompt, text=True, capture_output=True, timeout=TURN_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("codex took too long")
+        try:
+            with open(last, encoding="utf-8") as f:
+                answer = f.read().strip()
+        except OSError:
+            answer = ""
+        if run.returncode != 0 or not answer:
+            raise RuntimeError(("codex: " + (run.stderr or "").strip().splitlines()[-1][:120]) if (run.stderr or "").strip() else "codex returned nothing")
+        return answer
+
+    def close(self):
+        pass
+
+
 class GeminiError(RuntimeError):
     """A failed Gemini call. status: the HTTP code (0 = no answer: timeout or network; 204 = empty answer). The key is never in it."""
     def __init__(self, message, status=0, detail=""):
@@ -1045,7 +1092,7 @@ class Brain:
                     log("vault-refused")
                     config = {k: v for k, v in config.items() if k != "vault"}
             # a session that was given note text must not outlive the switch that turns notes off or moves the folder
-            if any(config.get(k) != self.config.get(k) for k in ("backend", "key", "model", "chain", "use_notes")):
+            if any(config.get(k) != self.config.get(k) for k in ("backend", "key", "model", "chain", "use_notes", "providers", "routing")):
                 self.drop()
             self.config = {**self.config, **config}
 
@@ -1055,6 +1102,12 @@ class Brain:
             return GeminiAPI(c.get("key"), c.get("model"), c.get("chain"))
         if b == "claude":
             return ClaudeSession(c.get("key"), c.get("model"))
+        if b == "multi":  # several providers at once; the Router picks and switches (providers.py)
+            makers = {"agy": lambda e: Session(), "claude": lambda e: ClaudeSession(e.get("key"), e.get("model")),
+                      "codex": lambda e: CodexSession(e.get("model")),
+                      "gemini": lambda e: GeminiAPI(e.get("key"), e.get("model"), c.get("chain"))}
+            return providers.Router(c.get("providers") or [], makers, "linux" if sys.platform.startswith("linux") else sys.platform,
+                                    (_usage_load, _usage_save), order=c.get("routing"))
         return Session()
 
     def warm(self):
@@ -1083,10 +1136,10 @@ class Brain:
             self.warm()
             try:
                 out = self.session.turn(prompt, image, task), attempt
-                if self.config["backend"] != "gemini-api":  # the API path counts per model, inside the call
+                if self.config["backend"] not in ("gemini-api", "multi"):  # the API path counts per model, inside the call; multi in its ledger
                     usage_add(self.config["backend"])
                 return out
-            except GeminiError:
+            except (GeminiError, providers.ProviderError):
                 raise  # every model was tried already: a second round would only repeat the waiting
             except (RuntimeError, ValueError, queue.Empty, OSError):
                 self.drop()
@@ -1199,7 +1252,7 @@ class Brain:
     def _ask(self, question, image, chat):
         started, cold = time.monotonic(), self.session is None
         store = load_store(self.config.get("use_notes", True))  # notes on: no store means nothing is sent
-        stateful = self.config["backend"] != "gemini-api"
+        stateful = self.config["backend"] not in ("gemini-api", "multi")  # multi: another provider may answer next, so the prompt carries the history
         if stateful and self.chat_of_session != chat["id"]:
             self.drop()  # a session remembering another chat would mix them up
         # a stateful session already holds this chat's earlier turns; a fresh one (or the API) gets them in the prompt
@@ -1212,6 +1265,7 @@ class Brain:
         if image:
             prompt += "\n\nA screenshot from the user's screen is attached; use it to answer."
         answer, attempt = self._turn(prompt, image)
+        via = (getattr(self.session, "last", None) or {}).get("id")  # multi: which provider answered
         self.chat_of_session = chat["id"]
         if notes and answer.strip().strip(".").upper() == "NEED_NOTES":  # the model asked for the notes
             route = "asked-notes"
@@ -1231,7 +1285,7 @@ class Brain:
             save_chat(chat)
         secs = time.monotonic() - started
         log("ask", backend=self.config["backend"], cold=cold, secs=f"{secs:.1f}", route=route,
-            notes=len(shown or []), follow_up=bool(again), attempts=attempt, history_chars=len(history))
+            notes=len(shown or []), follow_up=bool(again), attempts=attempt, history_chars=len(history), via=via)
         with contextlib.suppress(OSError), open(TIMINGS, "a") as f:  # numbers only, never question or answer text
             f.write(f"{time.strftime('%F %T')} {self.config['backend']} {'cold' if cold else 'warm'} "
                     f"{secs:.1f}s notes={len(shown or [])} follow_up={bool(again)} attempts={attempt}\n")
@@ -1240,7 +1294,7 @@ class Brain:
         if route == "plain":  # no placeholders were offered: a made-up {{laptop_name}} becomes plain words
             answer = re.sub(r"\{\{([\w.]+)(?:\|\w+)?\}\}", lambda m: m[1].replace("_", " ").replace(".", " "), answer)
             missing = []
-        return {"answer": answer, "filled": used, "missing": missing, "files": files, "chat": chat["id"]}
+        return {"answer": answer, "filled": used, "missing": missing, "files": files, "chat": chat["id"], **({"via": via} if via else {})}
 
     def compact(self, chat):
         """Fold old turns into the chat's summary once they get long. Uses the small Gemini model when a key is
@@ -1345,7 +1399,8 @@ def serve():
 def status():
     """What Setup shows: which backends are installed and signed in. No secrets read or printed."""
     out = {"agy": {"installed": os.path.exists(AGY)}, "claude": {"installed": bool(shutil.which("claude"))},
-           "gemini-api": {"installed": True}, "vault": VAULT, "vault_exists": os.path.isdir(VAULT),
+           "gemini-api": {"installed": True}, "codex": {"installed": os.path.exists(HOME + "/.codex/auth.json") and os.path.exists(os.path.realpath(HOME + "/.codex/packages/standalone/current") + "/bin/codex")},
+           "vault": VAULT, "vault_exists": os.path.isdir(VAULT),
            "details_file": os.path.exists(pii.STORE)}
     try:
         out["agy"]["signed_in"] = bool(proxy_rules())
@@ -1593,6 +1648,7 @@ def selftest():
     selftest_feedback()
     selftest_session()
     selftest_usage()
+    selftest_multi()
     selftest_launch()
     selftest_privacy()
     print("selftest ok")
@@ -1770,6 +1826,20 @@ def selftest_usage():
             assert day == "2025-12-31" and reset == 1_767_254_400, (day, reset)  # next midnight Pacific = 08:00 UTC
         finally:
             USAGE = saved
+
+
+def selftest_multi():
+    brain = Brain()
+    brain.configure({"backend": "multi", "providers": [{"id": "gemini", "enabled": True, "key": "", "model": ""}, {"id": "bogus"}]})
+    s = brain._new_session()
+    assert isinstance(s, providers.Router) and s.stateless
+    try:
+        s.turn("hi")
+        raise AssertionError("no key and an unknown provider: nothing can answer")
+    except providers.ProviderError as e:
+        assert e.status == -1 and "no key" in str(e) and "unknown provider" in str(e), str(e)
+    brain.configure({"providers": [{"id": "agy"}]})  # a changed provider list drops the old session
+    assert brain.session is None
 
 
 def selftest_fallback():

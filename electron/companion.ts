@@ -16,13 +16,14 @@ import { abortAct, act, askApproval, registerAct, screenModeOn, setPermission, s
 import {
   addKey, fetchModels, hasSecret, isFirstRun, listKeys, loadSettings, readKey, readSecret, removeKey, renameKey, saveSecret,
   saveSettings, updateKey, type Backend, type Settings,
+  cleanProviders, hasProviderKey, readProviderKey, saveProviderKey,
 } from "./companion-settings.js";
 
 const assets = join(import.meta.dirname, "..", "mascot");
 const brain = join(import.meta.dirname, "..", "..", "pii", "brain.py");
 const screenshotScript = join(import.meta.dirname, "..", "scripts", "screenshot.py");
 const CLOSED = { width: 132, height: 124 }; // first paint only: the page then sizes the window to what it draws
-const BACKEND_NAMES: Record<Backend, string> = { agy: "agy", claude: "Claude Code", "gemini-api": "Gemini API" };
+const BACKEND_NAMES: Record<Backend, string> = { agy: "agy", claude: "Claude Code", "gemini-api": "Gemini API", multi: "Several providers" };
 
 app.setName("desktop-companion");
 // Measured idle: GPU process 84-105 wakeups/s and ~4% CPU; software compositing has none for this tiny
@@ -390,6 +391,13 @@ function geminiChain() {
   });
 }
 
+/** The secret a provider needs, read here and sent to the brain's stdin only (never to a page). */
+function providerKey(id: string) {
+  if (id === "claude") return readSecret("claude");
+  if (id === "gemini") return readSecret("gemini-api");
+  return readProviderKey(id);
+}
+
 function brainConfig() {
   return {
     backend: settings.backend,
@@ -397,6 +405,7 @@ function brainConfig() {
     vault: settings.vault,
     use_notes: settings.useNotes,
     key: settings.backend === "agy" ? "" : readSecret(settings.backend),
+    providers: settings.backend === "multi" ? settings.providers.map((p) => ({ ...p, key: providerKey(p.id) })) : [],
     gemini_key: hasSecret("gemini-api") ? readSecret("gemini-api") : "", // voice input, whatever the brain
     chain: geminiChain(), // the ordered models to try; empty = the brain's own default order
     chat_days: settings.chatDays,
@@ -1065,6 +1074,7 @@ function registerIpc() {
       settings,
       saved: { claude: hasSecret("claude"), "gemini-api": hasSecret("gemini-api") }, // never the values
       keys: listKeys(), // names and the last four characters only
+      providerKeys: { openrouter: hasProviderKey("openrouter"), cohere: hasProviderKey("cohere"), claude: hasSecret("claude"), gemini: listKeys().length > 0 },
       listen: { installed: listenInstalled(), state: listenState() },
       status: await brainStatus(),
       firstRun: isFirstRun(),
@@ -1072,6 +1082,32 @@ function registerIpc() {
       features: features(),
       paths: { chats: CHATS_DIR, logs: join(CACHE_DIR, "logs"), cache: CACHE_DIR },
     };
+  });
+  ipcMain.handle("setup:provider-key", (event, id: unknown, value: unknown) => (fromSetup(event) ? { error: id === "claude" && typeof value === "string" && value.trim() ? saveSecret("claude", value) : saveProviderKey(id, value) } : { error: "Bad request." }));
+  // the usage dashboard: this computer's ledger (usage.json, counts only) plus OpenRouter's own spend figure when a key is saved
+  ipcMain.handle("setup:dashboard", async (event) => {
+    if (!fromSetup(event)) return null;
+    type Row = { n: number; err: number; fallback?: number; ms?: number; in: number; out: number; last_error?: string; last_ok?: number; cool_until?: number };
+    let f: { prov?: Record<string, Row>; pday?: Record<string, Row>; pday_for?: string; day?: string; reset_at?: number } = {};
+    try { f = JSON.parse(readFileSync(join(CACHE_DIR, "usage.json"), "utf8")); } catch {}
+    const today = f.pday_for === f.day && typeof f.reset_at === "number" && f.reset_at * 1000 > Date.now() ? f.pday ?? {} : {};
+    const now = Date.now() / 1000;
+    const rows = settings.providers.map((p) => {
+      const t = f.prov?.[p.id], d = today[p.id], ok = t ? Math.max(0, t.n - t.err) : 0;
+      return { id: p.id, enabled: p.enabled, model: p.model,
+        today: { n: d?.n ?? 0, err: d?.err ?? 0, tokens: (d?.in ?? 0) + (d?.out ?? 0) },
+        total: { n: t?.n ?? 0, err: t?.err ?? 0, fallback: t?.fallback ?? 0, tokens: (t?.in ?? 0) + (t?.out ?? 0), avgMs: t && ok ? Math.round((t.ms ?? 0) / ok) : 0 },
+        lastError: t?.last_error ?? "", cooling: Math.max(0, Math.round((t?.cool_until ?? 0) - now)) };
+    });
+    let openrouter: { usageUsd?: number | undefined; dailyUsd?: number | undefined; remainingUsd?: number | null } | null = null;
+    const key = readProviderKey("openrouter");
+    if (key && settings.providers.some((p) => p.id === "openrouter")) {
+      try {
+        const r = await fetch("https://openrouter.ai/api/v1/key", { headers: { Authorization: "Bearer " + key }, signal: AbortSignal.timeout(8000) });
+        if (r.ok) { const d = ((await r.json()) as { data?: Record<string, number | null> }).data ?? {}; openrouter = { usageUsd: d.usage ?? undefined, dailyUsd: d.usage_daily ?? undefined, remainingUsd: d.limit_remaining ?? null }; }
+      } catch {}
+    }
+    return { rows, openrouter, resetAt: f.reset_at ? f.reset_at * 1000 : 0 };
   });
   const fromHome = (event: Electron.IpcMainInvokeEvent) => homeWin && event.sender === homeWin.webContents;
   ipcMain.handle("home:get", (event) => (fromHome(event) ? homeState() : null));
@@ -1136,12 +1172,13 @@ function registerIpc() {
   ipcMain.handle("setup:save", async (event, raw: unknown, secret: unknown) => {
     if (!fromSetup(event) || typeof raw !== "object" || !raw) return { error: "Bad request." };
     const r = raw as Partial<Settings>;
-    const backend: Backend = r.backend === "claude" || r.backend === "gemini-api" ? r.backend : "agy";
+    const backend: Backend = r.backend === "claude" || r.backend === "gemini-api" || r.backend === "multi" ? r.backend : "agy";
     if (typeof secret === "string" && secret.trim()) {
       if (secret.length > 4096) return { error: "That key is too long." };
       const err = saveSecret(backend, secret);
       if (err) return { error: err };
     }
+    if (backend === "multi" && !cleanProviders(r.providers).some((p) => p.enabled)) return { error: "Turn on at least one provider." };
     if (backend !== "agy" && !hasSecret(backend)) {
       return { error: backend === "claude" ? "Paste the token from `claude setup-token` first." : "Paste your Gemini API key first." };
     }
@@ -1167,6 +1204,7 @@ function registerIpc() {
       activity: r.activity === "calm" || r.activity === "lively" ? r.activity : "normal",
       chatDays: [-1, 0, 7, 30, 90, 365].includes(Number(r.chatDays)) ? Number(r.chatDays) : 30,
       models: cleanModels(r.models),
+      providers: cleanProviders(r.providers),
       batterySaver: r.batterySaver !== false,
       wake: wakeOk,
       wakeNames: wakeNames,

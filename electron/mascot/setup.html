@@ -13,6 +13,9 @@
 
   <fieldset>
     <legend>Brain</legend>
+    <label class="choice"><input type="radio" name="backend" value="multi">
+      <span><b>Several providers at once</b> <em id="st-multi"></em><br>
+      <small>Connect any of agy, Claude Code, Codex, Gemini, OpenRouter and Cohere. Dom uses the first one in your list that can do the job and switches to the next when one is out of quota or down. Screenshots only go to providers that can read them.</small></span></label>
     <label class="choice linux-only"><input type="radio" name="backend" value="agy">
       <span><b>Antigravity CLI (agy)</b> <em id="st-agy"></em><br>
       <small>Uses your Google sign-in in agy. About 3–7 s per answer. Runs in a sandbox that sees none of your files.</small></span></label>
@@ -23,6 +26,19 @@
       <span><b>Gemini API key</b> <em id="st-gemini-api"></em><br>
       <small>Fastest (about 1 s): one direct request, like dummy's own chat. Create a key at
       <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a>. Check Google's terms for how free-tier requests may be used.</small></span></label>
+  </fieldset>
+
+  <fieldset id="providers-box" hidden>
+    <legend>Providers (top = tried first)</legend>
+    <div id="providers-list"></div>
+    <small class="muted">Keys are stored encrypted with your system keyring and are never shown again. Gemini uses the keys and model order below.</small>
+  </fieldset>
+
+  <fieldset id="usage-box" hidden>
+    <legend>Provider usage</legend>
+    <div id="usage-table" class="muted">Loading…</div>
+    <small id="usage-note" class="muted"></small>
+    <div class="row"><button id="usage-refresh" type="button">Refresh</button></div>
   </fieldset>
 
   <fieldset id="key-box">
