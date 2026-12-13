@@ -279,7 +279,7 @@ function startRemote(onExit?: () => void) {
   };
 }
 
-function fullScreenshot(mascot: BrowserWindow | null): Promise<{ mime: string; data: string }> {
+function fullScreenshot(mascot: BrowserWindow | null, width?: number): Promise<{ mime: string; data: string }> {
   if (FAKE_SCREEN) {
     fakeHooks.onScreenshot?.();
     return Promise.resolve({ mime: "image/png", data: "iVBORw0KGgo=" });
@@ -291,7 +291,7 @@ function fullScreenshot(mascot: BrowserWindow | null): Promise<{ mime: string; d
       const path = out.trim();
       if (err || !path) return reject(new Error("Screenshot failed or was refused."));
       try {
-        resolve(shrinkImage(readFileSync(path)));
+        resolve(shrinkImage(readFileSync(path), width));
       } catch (e) {
         reject(new Error("Could not read the screenshot.")); // never leave the caller waiting
       } finally {
@@ -301,6 +301,12 @@ function fullScreenshot(mascot: BrowserWindow | null): Promise<{ mime: string; d
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// The engine's own fixed waiting (not the AI, not the user): each is a guess at "the screen has caught up", so they are
+// named, short, and summed into the "done" log line (fixed_ms) to see what they cost.
+const HIDE_MS = 120; // after the mascot's own "hide" event: the compositor needs a frame to drop it
+const SCROLL_SETTLE_MS = 300; // a page needs a moment to repaint after a scroll
+const LAUNCH_SETTLE_MS = 2000; // a launched app's window usually opens within this; if not, the next look shows it
+const LATER_SHOT_WIDTH = 1024; // a second look only has to show what changed: fewer pixels, fewer tokens
 
 // ---------- control-screen mode: GNOME asks once when it is turned on; the session stays until it is turned off
 // (or the user stops sharing from the top bar). Meanwhile every request acts on the screen. ----------
@@ -445,8 +451,10 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
   const mode = permission; // fixed for this request
   let all = mode === "auto"; // "Approve all" covers every later pass too
   let waited = 0;
+  let fixed = 0; // ms spent in the engine's own settle waits (HIDE_MS and the like)
+  const settle = async (ms: number) => { fixed += ms; await wait(ms); };
   const finish = (extra: Record<string, unknown> = {}) =>
-    log("done", { total: secs(t0), waiting_for_you: (waited / 1000).toFixed(1), done: done.length, skipped: skipped.length, ...extra });
+    log("done", { total: secs(t0), waiting_for_you: (waited / 1000).toFixed(1), fixed_ms: fixed, done: done.length, skipped: skipped.length, ...extra });
 
   try {
     for (let pass = 0; pass < MAX_PASSES; pass++) { // a page can take several looks too: a form that goes on after "Next"
@@ -466,7 +474,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
       } else {
         let image: { mime: string; data: string };
         try {
-          image = await fullScreenshot(ctx.mascot());
+          image = await fullScreenshot(ctx.mascot(), pass ? LATER_SHOT_WIDTH : undefined);
         } catch (e) {
           log("screenshot-failed", { secs: secs(t) });
           if (pass) break; // keep what earlier passes did
@@ -699,7 +707,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             stop = true;
             break;
           }
-          for (let i = 0; i < 8 && !gone(); i++) await wait(500); // its window takes a moment: the next look is after this
+          for (let i = 0; i < LAUNCH_SETTLE_MS / 250 && !gone(); i++) await settle(250); // its window takes a moment: the next look is after this
           filled.push(describe(step));
         } else {
           if (!remote) {
@@ -708,9 +716,14 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             if (r.error) return { error: r.error };
           }
           if (!hidden) { // out of the way once, so focus and clicks go to the app underneath
-            ctx.mascot()?.hide();
+            const m = ctx.mascot();
+            if (m && !m.isDestroyed() && m.isVisible()) { // wait for the window to be gone, not a fixed guess
+              const gone_ = new Promise<void>((r) => m.once("hide", () => r()));
+              m.hide();
+              await Promise.race([gone_, wait(300)]);
+              await settle(HIDE_MS);
+            } else m?.hide();
             hidden = true;
-            await wait(300);
           }
           if (gone()) { // Sleep while the helper started or the mascot was hiding: nothing is sent
             skipped.push("Stopped: Dom went to sleep.");
@@ -726,7 +739,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             break;
           }
           if (step.do === "click") clicked = true;
-          if (step.do === "scroll") await wait(500); // let the page settle before the next look
+          if (step.do === "scroll") await settle(SCROLL_SETTLE_MS); // let the page settle before the next look
         }
         log("step", { do: step.do, secs: secs(tStep) });
         // the summary: a screen click and the typing after it read as one line, "Email: …"

@@ -45,7 +45,7 @@ def scale(n, size):
     return max(0.0, min(size - 1.0, float(n) * size / 1000.0))
 
 
-def type_text(text, press, cancelled=lambda: False, pause=0.01):
+def type_text(text, press, cancelled=lambda: False, pause=0.004):
     """Types one character at a time. Once cancelled it starts no further key (a key already down is released, and
     Shift is never left held). Returns how many characters were typed."""
     typed = 0
@@ -188,7 +188,7 @@ def main():
             if "click" in msg:
                 x, y = msg["click"]
                 notify("NotifyPointerMotionAbsolute", "(oa{sv}udd)", node, scale(x, width), scale(y, height))
-                time.sleep(0.05)
+                time.sleep(0.03)
                 if cancelled.is_set():  # after the move, before the press
                     raise RuntimeError("cancelled")
                 notify("NotifyPointerButton", "(oa{sv}iu)", BTN_LEFT, 1)
@@ -200,12 +200,12 @@ def main():
             elif "scroll" in msg:
                 x, y, n = msg["scroll"]
                 notify("NotifyPointerMotionAbsolute", "(oa{sv}udd)", node, scale(x, width), scale(y, height))
-                time.sleep(0.05)
+                time.sleep(0.03)
                 for _ in range(min(15, abs(int(n)))):  # one detent at a time: pages scroll smoothly and reliably
                     if cancelled.is_set():
                         raise RuntimeError("cancelled")
                     notify("NotifyPointerAxisDiscrete", "(oa{sv}ui)", 0, 1 if n > 0 else -1)
-                    time.sleep(0.03)
+                    time.sleep(0.02)
             elif "key" in msg:
                 if msg["key"] not in KEYS:
                     raise ValueError(f"unknown key {msg['key']!r}")
