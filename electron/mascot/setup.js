@@ -39,7 +39,7 @@ function keyNameById(id) {
 }
 
 function updateGeminiVisibility() {
-  const show = backend() === "gemini-api" || keys.length > 0;
+  const show = backend() === "gemini-api" || backend() === "multi" || keys.length > 0;
   $("gemini-keys-box").hidden = !show;
   $("model-order-box").hidden = !show;
 }
@@ -59,6 +59,9 @@ function syncDisabled() {
 
 function showKeyBox() {
   const b = backend();
+  $("providers-box").hidden = b !== "multi";
+  $("usage-box").hidden = b !== "multi";
+  if (b === "multi") { renderProviders(); renderUsage(); }
   $("key-box").hidden = b !== "claude";
   $("model-row").hidden = b === "gemini-api";
   $("model").hidden = b === "gemini-api";
@@ -295,6 +298,7 @@ function renderGemini(focusTarget) {
 function collect() {
   return {
     backend: backend(),
+    providers: providerList.map(({ id, enabled, model }) => ({ id, enabled, model })),
     model: $("model").value,
     models: order.map(({ keyId, model }) => ({ keyId, model })),
     dailyLimit: Number($("dailyLimit").value) || 0,
@@ -348,6 +352,9 @@ async function load() {
     if (["agy", "claude"].includes(data.settings.backend)) data.settings.backend = "gemini-api";
   }
   keys = Array.isArray(data.keys) ? data.keys : [];
+  providerKeys = data.providerKeys ?? {};
+  noCli = Boolean(data.features && !data.features.agyBackend);
+  providerList = fullProviderList(settings.providers);
   order = Array.isArray(settings.models) ? settings.models.map((m) => ({ keyId: m.keyId, model: m.model })) : [];
   if (data.firstRun) $("intro").textContent = "Welcome. Choose what answers your questions and what it may use, then Save. You can change this later from the tray icon (Setup…).";
   document.querySelector(`input[name="backend"][value="${settings.backend}"]`).checked = true;
@@ -452,3 +459,93 @@ $("calibrate").addEventListener("click", async () => {
   btn.disabled = false;
   state.textContent = r?.error ?? (r?.heard ? `Heard “${r.heard}”. That works.` : "Did not hear it. Speak a little louder or closer, or add another spelling under “Also answer to” (for example how it sounds: dum, dome).");
 });
+
+// ---------- several providers at once ----------
+const PROVIDERS = {
+  agy: { label: "agy (Gemini CLI)", cli: true, hint: "Signed-in agy on this computer. Text only." },
+  codex: { label: "Codex", cli: true, hint: "Signed-in Codex CLI on this computer (run codex login once). Text only." },
+  claude: { label: "Claude Code", cli: true, key: "token from claude setup-token", model: "model (default haiku)", hint: "Reads screenshots." },
+  gemini: { label: "Gemini API", model: "model (optional)", hint: "Fast; reads screenshots and voice. Uses the keys below." },
+  openrouter: { label: "OpenRouter", key: "OpenRouter API key", model: "model, e.g. openrouter/auto", hint: "One key, many models." },
+  cohere: { label: "Cohere", key: "Cohere API key", model: "model (default command-a-03-2025)", hint: "Text; screenshots use its vision model." },
+};
+let providerList = [], providerKeys = {}, noCli = false;
+
+function fullProviderList(stored) {
+  const list = Array.isArray(stored) ? stored.map((p) => ({ id: p.id, enabled: p.enabled !== false, model: p.model ?? "" })) : [];
+  for (const id of Object.keys(PROVIDERS)) if (!list.some((p) => p.id === id)) list.push({ id, enabled: false, model: "" });
+  return list;
+}
+
+function providerState(id) {
+  if (id === "agy" || id === "codex") return { ok: true, text: "uses the sign-in on this computer" };
+  const has = Boolean(providerKeys[id]);
+  return { ok: has, text: has ? "key saved" : "needs a key" };
+}
+
+function renderProviders() {
+  const box = $("providers-list");
+  box.textContent = "";
+  providerList.forEach((p, i) => {
+    const spec = PROVIDERS[p.id];
+    if (!spec || (spec.cli && noCli)) return; // macOS and Windows: no CLI providers
+    const row = document.createElement("div");
+    row.className = "prov" + (spec.cli ? " linux-only" : "");
+    const on = document.createElement("input");
+    on.type = "checkbox"; on.checked = p.enabled; on.setAttribute("aria-label", "Use " + spec.label);
+    on.addEventListener("change", () => { p.enabled = on.checked; });
+    const name = document.createElement("div");
+    name.className = "name";
+    const b = document.createElement("b"); b.textContent = spec.label;
+    const st = providerState(p.id), em = document.createElement("em"); em.textContent = st.text;
+    const hint = document.createElement("small"); hint.className = "muted"; hint.textContent = spec.hint;
+    name.append(b, em, hint);
+    const tools = document.createElement("div");
+    tools.className = "tools";
+    if (spec.key) {
+      const k = document.createElement("input"); k.type = "password"; k.placeholder = spec.key; k.autocomplete = "off"; k.spellcheck = false;
+      const sv = document.createElement("button"); sv.type = "button"; sv.textContent = "Save key";
+      sv.addEventListener("click", async () => {
+        const r = await window.setup.providerKey(p.id, k.value);
+        if (r?.error) return say(r.error, true);
+        providerKeys[p.id] = true; k.value = ""; say("Key saved (encrypted).", false); renderProviders();
+      });
+      tools.append(k, sv);
+    }
+    if (spec.model) {
+      const m = document.createElement("input"); m.type = "text"; m.value = p.model; m.placeholder = spec.model; m.maxLength = 100; m.spellcheck = false;
+      m.addEventListener("input", () => { p.model = m.value; });
+      tools.append(m);
+    }
+    const up = document.createElement("button"), down = document.createElement("button");
+    up.type = down.type = "button"; up.textContent = "↑"; down.textContent = "↓";
+    up.setAttribute("aria-label", "Try " + spec.label + " earlier"); down.setAttribute("aria-label", "Try " + spec.label + " later");
+    up.disabled = i === 0; down.disabled = i === providerList.length - 1;
+    up.addEventListener("click", () => { [providerList[i - 1], providerList[i]] = [providerList[i], providerList[i - 1]]; renderProviders(); });
+    down.addEventListener("click", () => { [providerList[i + 1], providerList[i]] = [providerList[i], providerList[i + 1]]; renderProviders(); });
+    tools.append(up, down);
+    row.append(on, name, tools);
+    box.append(row);
+  });
+}
+
+const secsText = (ms) => (ms ? (ms / 1000).toFixed(1) + " s" : "-");
+async function renderUsage() {
+  const d = await window.setup.dashboard().catch(() => null);
+  const box = $("usage-table");
+  if (!d) { box.textContent = "Could not read the usage."; return; }
+  const t = document.createElement("table");
+  const head = t.insertRow();
+  for (const h of ["Provider", "Today", "All time", "Speed", "State"]) { const c = document.createElement("th"); c.textContent = h; head.append(c); }
+  for (const r of d.rows) {
+    const tr = t.insertRow();
+    const state = !r.enabled ? "off" : r.cooling ? `paused ${r.cooling}s: ${r.lastError}` : "ready";
+    for (const text of [PROVIDERS[r.id]?.label ?? r.id, `${r.today.n} req, ${r.today.err} err, ${r.today.tokens} tok`,
+      `${r.total.n} req, ${r.total.err} err, ${r.total.fallback} as backup`, secsText(r.total.avgMs), state]) tr.insertCell().textContent = text;
+  }
+  box.textContent = ""; box.append(t);
+  $("usage-note").textContent = (d.openrouter ? `OpenRouter spend: $${(d.openrouter.usageUsd ?? 0).toFixed(4)} total, $${(d.openrouter.dailyUsd ?? 0).toFixed(4)} today`
+    + (d.openrouter.remainingUsd != null ? `, $${d.openrouter.remainingUsd.toFixed(2)} left on the key. ` : ". ") : "")
+    + "Counts are kept on this computer (no text). Gemini's own request counts are in the usage dial under the chat.";
+}
+$("usage-refresh").addEventListener("click", renderUsage);
