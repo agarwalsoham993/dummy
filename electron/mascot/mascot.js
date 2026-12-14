@@ -706,6 +706,8 @@ form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const typed = input.value.trim();
   if (!typed || busy) return;
+  const bt = /^\/batch(?:\s+(stop))?$/i.exec(typed); // a folder of files: summaries, flashcards, deadlines (act.js)
+  if (bt) return doBatch(bt[1] ? "stop" : "start");
   const cmd = /^\/(dashboard|chats|storage|settings)$/i.exec(typed); // "/dashboard" and friends open Dom's own pages
   if (cmd) {
     input.value = "";

@@ -13,6 +13,7 @@ import { shrinkImage } from "./companion-image.js";
 import { aggregate, advice, spendState, parseEvents, chatMarkdown, chatRow, walkSize, safeChatId } from "./companion-dashboard.js";
 import { describeLocal, parseLocal, runLocal } from "./companion-local.js";
 import { listGrants, revoke } from "./companion-grants.js";
+import { allowedFolder, startBatch, BATCH_TASKS, type BatchTask } from "./companion-batch.js";
 import { abortAct, act, askApproval, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
 import {
   addKey, fetchModels, hasSecret, isFirstRun, listKeys, loadSettings, readKey, readSecret, removeKey, renameKey, saveSecret,
@@ -36,6 +37,7 @@ app.commandLine.appendSwitch("disable-gpu");
 let settings: Settings = loadSettings();
 setPermission(settings.permission);
 let win: BrowserWindow | null = null;
+let batch: ReturnType<typeof startBatch> | null = null; // the folder run in progress, if any
 let setupWin: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let on = true;
@@ -718,6 +720,7 @@ function setOn(next: boolean) {
     // and the brain, model and keyring proxy end. A running plan stops, and control mode ends with it.
     lifeGen++; // queued mascot requests are dropped, not run on a restarted brain
     abortAct();
+    batch?.stop(); // a folder run saves its place and ends (Sleep or Quit)
     void setScreenMode(false);
     win?.destroy();
     if (speaker) speak("");
@@ -960,6 +963,34 @@ function registerIpc() {
     } finally {
       release();
     }
+  });
+
+  // "Run on a folder" (/batch in the chat): pii/batch.py in its own process; progress goes to the chat's work log
+  handleMascot("companion:batch", async (_event, action: unknown) => {
+    if (action === "stop") { if (!batch) return { error: "No folder run is going." }; batch.stop(); return { ok: true }; }
+    if (batch) return { error: "A folder run is already going. Type /batch stop to stop it." };
+    const pick = async (title: string, make: boolean) => {
+      const r = await dialog.showOpenDialog(win!, { title, properties: ["openDirectory", ...(make ? ["createDirectory" as const] : [])] });
+      return r.canceled ? null : r.filePaths[0] ?? null;
+    };
+    const src = await pick("Folder with the files to go through", false);
+    if (!src) return { error: "Cancelled." };
+    const out = await pick("Folder where Dom may put the results (your originals are never changed)", true);
+    if (!out) return { error: "Cancelled." };
+    if (!allowedFolder(src) || !allowedFolder(out)) return { error: "A folder named Confidential is never used." };
+    const kinds = Object.keys(BATCH_TASKS) as BatchTask[];
+    const choice = await dialog.showMessageBox(win!, { type: "question", message: "What should Dom make for each file?", buttons: [...kinds.map((k) => BATCH_TASKS[k]), "Cancel"], cancelId: kinds.length, defaultId: 0,
+      detail: "Text, Markdown, Word and PDF files. It can be stopped at any time and picks up where it left off." });
+    if (choice.response >= kinds.length) return { error: "Cancelled." };
+    const task = kinds[choice.response]!;
+    const run = startBatch({ python: PY, script: join(import.meta.dirname, "..", "..", "pii", "batch.py"), config: brainConfig(), src, out, task,
+      onProgress: (e) => win?.webContents.send("act-progress", e) });
+    batch = run;
+    buildMenu();
+    const end = await run.done;
+    batch = null;
+    buildMenu();
+    return end;
   });
 
   // "Do it": fill a form in Dom's browser or act on the screen, each step approved on a card (companion-act.ts)
@@ -1378,6 +1409,7 @@ if (!app.requestSingleInstanceLock()) {
     forgetChats();
     stopListening();
     abortAct();
+    batch?.stop(); // a folder run saves its place and ends (Sleep or Quit)
     void setScreenMode(false);
     stopWatch?.();
     if (speaker) speak("");

@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld("companion", {
   usage: () => ipcRenderer.invoke("companion:usage"),
   reminded: (later) => ipcRenderer.send("companion:reminded", later),
   onRemind: (handler) => ipcRenderer.on("remind", (_event, kind) => handler(kind)),
+  batch: (action) => ipcRenderer.invoke("companion:batch", action),
   act: (text) => ipcRenderer.invoke("companion:act", text),
   onActProgress: (handler) => ipcRenderer.on("act-progress", (_event, e) => handler(e)),
   onActCard: (handler) => ipcRenderer.on("act-card", (_event, id, text, opts) => handler(id, text, opts || {})),

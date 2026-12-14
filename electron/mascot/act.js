@@ -82,6 +82,27 @@ function workEnd(failed) {
   work = null;
 }
 
+// "/batch": go through a folder of files (summaries, flashcards or deadlines). Progress is the work log; Stop saves the place.
+async function doBatch(action) {
+  input.value = "";
+  if (action === "stop") { const r = await window.companion.batch("stop"); return say(r.error ?? "Stopping after the current file. Run /batch again to continue.", r.error ? "error" : undefined); }
+  if (busy) return;
+  touch(); archive(); addUser("/batch");
+  thinking("Choose the folders");
+  workStart();
+  const stop = Object.assign(document.createElement("button"), { type: "button", textContent: "Stop", className: "batch-stop" });
+  stop.setAttribute("aria-label", "Stop the folder run; it can be continued later");
+  stop.addEventListener("click", () => window.companion.batch("stop"));
+  work.append(stop);
+  const log = work;
+  const r = await window.companion.batch("start");
+  stop.remove();
+  if (r.error && !r.folder) { say(r.error, "error"); bubble.append(log); work = log; workEnd(true); return; }
+  const n = (k) => r[k] ?? 0;
+  say(`${n("done")} done, ${n("failed")} failed, ${n("skipped")} skipped, ${n("left")} left.` + (r.paused ? " " + r.paused : r.stopped ? " Stopped: run /batch again to continue where it left off." : "") + (r.folder ? `\n\nResults are in ${r.folder}` : ""), n("failed") ? "error" : undefined);
+  bubble.append(log); work = log; workEnd(n("failed") > 0 || !!r.paused);
+}
+
 async function doIt() {
   if (busy) return;
   const text = expandPastes(input.value.trim());
