@@ -10,8 +10,23 @@
 It needs git, Node 20+ and Python 3.9+ (a Mac with Homebrew and a Windows with winget get them added; on Linux it tells you what to install).
 It puts everything in `~/.clawd` (Windows: `%LOCALAPPDATA%\Dom`), builds the app there, and adds **Dom** to your apps: Applications on a Mac,
 the Start menu on Windows, the app grid on Linux. Nothing is installed system-wide and nothing needs sudo, except one optional step on Ubuntu 24.04+
-(the installer asks first). Run the same line again to update. To remove it: `... | sh -s -- --uninstall` (Windows: `$env:CLAWD_UNINSTALL=1` before the line); your chats and settings stay.
+(the installer asks first). Run the same line again to update. To remove it, see **Removing Dom** below.
 Change the branch name in the address to `main` once this is merged.
+
+## Removing Dom
+
+Two steps, so nothing is deleted by surprise. Use the same address as the install line, with `sh -s -- <flag>`:
+
+| Command | What goes | What stays |
+|---|---|---|
+| `... \| sh -s -- --uninstall` (Windows: `$env:CLAWD_UNINSTALL=1` before the line) | The app (`~/.clawd`, `~/Applications/Dom.app` or the Start menu entry), the launcher, the "start when I sign in" entry, and on Linux the four GNOME shortcuts Dom added (your own shortcuts stay) | Your settings, saved API keys, chats, feedback, voice model and caches |
+| `... \| sh -s -- --purge` (Windows: `$env:CLAWD_PURGE=1`) | Everything above **and** all Dom saved: `~/.config/desktop-companion` (settings and encrypted keys; Mac: `~/Library/Application Support/desktop-companion`), `~/.local/share/claude-companion` (chats, feedback, voice model), `~/.cache/claude-companion` (usage, answer cache, notes copy, Dom's own agy/Claude/Codex sessions) | Your notes folder, anything in a `Confidential` folder, and the sign-ins of the `claude`, `codex` and `agy` programs themselves (they belong to those programs) |
+
+Things the script cannot do alone:
+- **Ubuntu 24.04+ sandbox rule.** If you allowed it during install, the uninstall offers to remove `/etc/apparmor.d/desktop-companion-*` (it needs your password; with no terminal it prints the exact command).
+- **Linux keyring.** Delete the entry "desktop-companion Safe Storage" in *Passwords and Keys* if you want no trace. It no longer protects anything once the data is gone. (A Mac purge removes it from Keychain itself and resets Dom's Screen Recording, Microphone and Automation permissions.)
+- **Ollama and the free-tier accounts** are not Dom's: remove them with their own tools and delete any API key you created at the provider.
+- Dom keeps nothing outside the folders above. To check after a purge: `ls ~/.clawd ~/.config/desktop-companion ~/.local/share/claude-companion ~/.cache/claude-companion` should find none of them.
 
 **Using it like a background app.** Open Dom from your apps: a small panel shows with an On/Off switch (Off = only the tray or menu-bar icon runs, nothing else),
 **Start when I sign in**, Settings and Quit. Starting at sign-in is off until you switch it on, and then it starts quietly with no panel.

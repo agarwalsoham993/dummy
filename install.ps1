@@ -1,6 +1,7 @@
 # Installs Dom on Windows. One line in PowerShell, no terminal needed afterwards:
 #   irm https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.ps1 | iex
-# Remove it again:  $env:CLAWD_UNINSTALL = 1; irm <same address> | iex
+# Remove the app:  $env:CLAWD_UNINSTALL = 1; irm <same address> | iex
+# Remove the app AND what it saved (settings, keys, chats, caches):  $env:CLAWD_PURGE = 1; irm <same address> | iex
 #
 # It gets the code into %LOCALAPPDATA%\Dom, installs its packages there, builds it and adds Dom to the Start menu.
 # Nothing needs administrator rights. It does not start with Windows until you switch "Start when I sign in" on in
@@ -27,10 +28,21 @@ function Find-Python {
 }
 function Have-Node { try { [int](node -e "console.log(process.versions.node.split('.')[0])") -ge 20 } catch { $false } }
 
-if ($env:CLAWD_UNINSTALL) {
+if ($env:CLAWD_UNINSTALL -or $env:CLAWD_PURGE) {
   Remove-Item -Force $Lnk, (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Clawd.lnk') -ErrorAction SilentlyContinue
-  Remove-Item -Recurse -Force $App -ErrorAction SilentlyContinue
-  Write-Host 'Dom is removed. Your chats, notes and settings are kept (in %USERPROFILE%\.local\share\claude-companion and %APPDATA%\clawd).'
+  # the "start when I sign in" entry, if it was switched on (only entries that point into this install)
+  $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+  if (Test-Path $run) { (Get-ItemProperty $run).PSObject.Properties | Where-Object { "$($_.Value)" -like "*$App*" } | ForEach-Object { Remove-ItemProperty -Path $run -Name $_.Name -ErrorAction SilentlyContinue } }
+  Remove-Item -Recurse -Force $App, (Join-Path $Base 'icons') -ErrorAction SilentlyContinue
+  if ((Test-Path $Base) -and -not (Get-ChildItem $Base -Force)) { Remove-Item -Force $Base }
+  $data = @((Join-Path $env:USERPROFILE '.local\share\claude-companion'), (Join-Path $env:USERPROFILE '.cache\claude-companion'), (Join-Path $env:APPDATA 'desktop-companion'))
+  if ($env:CLAWD_PURGE) {
+    foreach ($d in $data) { if (Test-Path $d) { Write-Host "Deleting $d"; Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue } }
+    Write-Host 'Dom and its data are removed. Your notes folder was not touched.'
+  } else {
+    Write-Host ('Dom is removed. Your chats, settings and keys are kept in: ' + ($data -join ', '))
+    Write-Host 'To delete those too:  $env:CLAWD_PURGE = 1; irm <the same address> | iex'
+  }
   return
 }
 
