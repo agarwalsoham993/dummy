@@ -72,14 +72,15 @@ window.companion.onActProgress((e) => {
   li.textContent = `${ICON[e.state] ?? "•"} ${e.text}`; // textContent: model text is never run as HTML
   scrollDown();
 });
-function workEnd(failed) {
-  if (!work) return;
-  const n = work.querySelectorAll("li").length, bad = work.querySelectorAll("li.fail").length;
-  work.querySelector("summary").textContent = bad ? `What I did (${bad} failed of ${n})` : `What I did (${n} step${n === 1 ? "" : "s"})`;
-  work.querySelectorAll("li.run").forEach((li) => { li.className = "info"; li.textContent = li.textContent.replace(ICON.run, ICON.info); });
-  work.open = failed || bad > 0;
-  if (!bubble.contains(work)) bubble.append(work);
-  work = null;
+// `log` is the log of the operation that is ending: a batch and a request can overlap, so the shared `work` is not trusted here
+function workEnd(failed, log = work) {
+  if (!log) return;
+  const n = log.querySelectorAll("li").length, bad = log.querySelectorAll("li.fail").length;
+  log.querySelector("summary").textContent = bad ? `What I did (${bad} failed of ${n})` : `What I did (${n} step${n === 1 ? "" : "s"})`;
+  log.querySelectorAll("li.run").forEach((li) => { li.className = "info"; li.textContent = li.textContent.replace(ICON.run, ICON.info); });
+  log.open = failed || bad > 0;
+  if (!bubble.contains(log)) bubble.append(log);
+  if (work === log) work = null;
 }
 
 // "/batch": go through a folder of files (summaries, flashcards or deadlines). Progress is the work log; Stop saves the place.
@@ -97,10 +98,10 @@ async function doBatch(action) {
   const log = work;
   const r = await window.companion.batch("start");
   stop.remove();
-  if (r.error && !r.folder) { say(r.error, "error"); bubble.append(log); work = log; workEnd(true); return; }
+  if (r.error && !r.folder) { say(r.error, "error"); bubble.append(log); workEnd(true, log); return; }
   const n = (k) => r[k] ?? 0;
   say(`${n("done")} done, ${n("failed")} failed, ${n("skipped")} skipped, ${n("left")} left.` + (r.paused ? " " + r.paused : r.stopped ? " Stopped: run /batch again to continue where it left off." : "") + (r.folder ? `\n\nResults are in ${r.folder}` : ""), n("failed") ? "error" : undefined);
-  bubble.append(log); work = log; workEnd(n("failed") > 0 || !!r.paused);
+  bubble.append(log); workEnd(n("failed") > 0 || !!r.paused, log);
 }
 
 async function doIt() {
@@ -117,16 +118,16 @@ async function doIt() {
   actions.hidden = true;
   thinking("Working");
   workStart();
+  const log = work;
   const r = await window.companion.act(text);
   setBusy(false);
   actBox.hidden = true;
   if (r.error) {
     if (!input.value) input.value = text; // easy to retry
     Mascot.set(art, "sad");
-    const log = work;
     say(r.error, "error");
-    if (log) { bubble.append(log); work = log; }
-    workEnd(true);
+    bubble.append(log);
+    workEnd(true, log);
     setTimeout(() => art.dataset.state === "sad" && rest(), 4000);
     return;
   }
@@ -134,10 +135,9 @@ async function doIt() {
   draft = false;
   const lines = [r.answer || r.say, r.done.length ? "**Done**\n- " + r.done.join("\n- ") : "",
     r.skipped.length ? "**Not done**\n- " + r.skipped.join("\n- ") : ""].filter(Boolean);
-  const log = work;
   speak(lines.length ? lines.join("\n\n") : "I did not do anything: the AI planned no steps. Try saying what you want in other words, or look at the steps above.");
-  if (log) { bubble.append(log); work = log; }
-  workEnd(false);
+  bubble.append(log);
+  workEnd(false, log);
   actions.hidden = false; // copy, read aloud and the feedback buttons, as after any answer
   speakBtn.textContent = "Read aloud";
 }

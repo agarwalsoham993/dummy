@@ -426,7 +426,17 @@ def snippet(text, terms, limit):
     (the first paragraph, usually the title, always stays). A short note is returned whole."""
     if len(text) <= limit:
         return text
-    paras = re.split(r"\n\s*\n", text)
+    paras = []
+    for p in re.split(r"\n\s*\n", text):  # one long block (a list of bullets, a pasted page) is cut into small pieces so a later match is still found
+        buf = ""
+        for line in p.split("\n"):
+            while len(line) > 600:
+                if buf: paras.append(buf); buf = ""
+                paras.append(line[:600]); line = line[600:]
+            if buf and len(buf) + len(line) > 600:
+                paras.append(buf); buf = ""
+            buf = f"{buf}\n{line}" if buf else line
+        if buf: paras.append(buf)
     score = [(sum(p.lower().count(t) for t in terms), -i) for i, p in enumerate(paras)]
     keep, used = {0}, len(paras[0][:limit // 3])
     for i in sorted(range(1, len(paras)), key=lambda i: score[i], reverse=True):
@@ -1348,7 +1358,8 @@ class Brain:
         route = "notes" if shown is not None else "plain"
         if image:
             prompt += "\n\nA screenshot from the user's screen is attached; use it to answer."
-        ck = None if (image or chat.get("ephemeral") or FRESH.search(question) or not self.config.get("answer_cache", True)) else answer_key(prompt)
+        # not cached when a warm session holds the chat's earlier turns: the prompt then leaves the history out, so it would not tell two chats apart
+        ck = None if (image or chat.get("ephemeral") or FRESH.search(question) or not self.config.get("answer_cache", True) or (stateful and chat.get("turns"))) else answer_key(prompt)
         cached = cache_get(ck) if ck else None
         if cached is not None:
             answer, attempt, last = cached, 0, {"id": "cache"}  # no request at all
@@ -1989,6 +2000,9 @@ def bench():
 
 
 def selftest_cache():
+    # one long block with the answer far down still yields it (the old cut kept only the first third)
+    block = "\n".join(f"- point {i} about nothing" for i in range(200)) + "\n- the exam deadline is friday"
+    assert "deadline is friday" in snippet(block, {"deadline", "friday"}, 1800) and len(snippet(block, {"deadline"}, 1800)) <= 1800
     """Same prompt, same answer, no second request; never for anything time-bound, with a picture, or in Setup's test."""
     global ANSWERS, CHATS
     saved = (ANSWERS, CHATS)
@@ -2086,9 +2100,7 @@ def selftest_fallback():
         _cool.clear()
 
 
-if __name__ == "__main__" and sys.argv[1:] == ["bench"]:
-    bench()
-elif __name__ == "__main__":
+if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "selftest":
         selftest()

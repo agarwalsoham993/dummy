@@ -14,7 +14,8 @@ echo "\$*" >> "$T/log"
 exit 0
 STUB
 chmod +x "$T/bin/gsettings"
-run() { HOME=$H PATH=$T/bin:$PATH sh "$INSTALL" "$@" >/dev/null; }
+# XDG_* are cleared: install.sh would otherwise resolve its folders from the real ones and --purge could delete real data
+run() { env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME HOME=$H PATH=$T/bin:$PATH sh "$INSTALL" "$@" >/dev/null; }
 fail() { echo "  FAIL $1"; exit 1; }
 [ "$(uname -s)" = Linux ] || { echo "  skip (Linux only)"; exit 0; }
 run --uninstall

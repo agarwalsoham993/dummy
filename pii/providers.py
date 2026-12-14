@@ -13,6 +13,7 @@ Providers that need a process (agy, claude, codex) and Gemini are built by brain
 "makers", so this file has no dependency on brain.py. openrouter and cohere are plain HTTPS calls, made here.
 """
 import contextlib
+import http.client
 import json
 import os
 import re
@@ -414,14 +415,16 @@ def ollama_info(entry=None, fresh=False):
         try:
             for m in _get_json(OLLAMA_URL + "/api/tags").get("models", [])[:20]:
                 name = m.get("name") or m.get("model")
+                if not isinstance(name, str):
+                    continue
                 try:
                     vision = "vision" in (_get_json(OLLAMA_URL + "/api/show", {"model": name}).get("capabilities") or [])
-                except (OSError, ValueError):
+                except (OSError, ValueError, AttributeError, TypeError, http.client.HTTPException):
                     vision = False
                 info["models"].append({"name": name, "vision": vision})
             info["running"] = True
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError, AttributeError, TypeError, http.client.HTTPException):  # whatever else answers on that port is "not Ollama", never a crash
+            info = {"running": False, "models": []}
         _ollama[OLLAMA_URL] = (now, info)
     want = (entry or {}).get("model")
     pick = [m for m in info["models"] if m["name"] == want] if want else info["models"]
@@ -604,6 +607,19 @@ def selftest_free():
         OLLAMA_URL = "http://127.0.0.1:1"  # nothing listens here, even on a machine that runs a real Ollama
     _ollama.clear()
     assert not ollama_info(fresh=True)["running"]                                                    # nothing there: no crash
+    # something else on the port: a JSON list, models that are not objects, a broken HTTP reply: all "not running", never a crash
+    global _get_json
+    real_get = _get_json
+    try:
+        for bad in ([1, 2], {"models": "x"}, {"models": [5, None]}):
+            _get_json = lambda *a, _b=bad, **k: _b
+            _ollama.clear(); assert ollama_info(fresh=True)["models"] == [], bad
+        def broken(*a, **k): raise http.client.BadStatusLine("x")
+        _get_json = broken
+        _ollama.clear(); assert not ollama_info(fresh=True)["running"]
+    finally:
+        _get_json = real_get
+        _ollama.clear()
     try: ollama_call({"id": "ollama"}, "x", None, 2); raise AssertionError
     except ProviderError as x: assert x.status == 0 and "not running" in str(x)
     OLLAMA_URL = old

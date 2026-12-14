@@ -38,6 +38,7 @@ let settings: Settings = loadSettings();
 setPermission(settings.permission);
 let win: BrowserWindow | null = null;
 let batch: ReturnType<typeof startBatch> | null = null; // the folder run in progress, if any
+let batchStarting = false; // a /batch is choosing its folders (or running): see the handler
 let setupWin: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let on = true;
@@ -977,7 +978,9 @@ function registerIpc() {
   // "Run on a folder" (/batch in the chat): pii/batch.py in its own process; progress goes to the chat's work log
   handleMascot("companion:batch", async (_event, action: unknown) => {
     if (action === "stop") { if (!batch) return { error: "No folder run is going." }; batch.stop(); return { ok: true }; }
-    if (batch) return { error: "A folder run is already going. Type /batch stop to stop it." };
+    if (batch || batchStarting) return { error: "A folder run is already going. Type /batch stop to stop it." };
+    batchStarting = true; // reserved before the first dialog: a second /batch cannot pass this check while the folders are being chosen
+    try {
     const pick = async (title: string, make: boolean) => {
       const r = await dialog.showOpenDialog(win!, { title, properties: ["openDirectory", ...(make ? ["createDirectory" as const] : [])] });
       return r.canceled ? null : r.filePaths[0] ?? null;
@@ -997,9 +1000,10 @@ function registerIpc() {
     batch = run;
     buildMenu();
     const end = await run.done;
-    batch = null;
+    if (batch === run) batch = null; // only this run's own handle
     buildMenu();
     return end;
+    } finally { batchStarting = false; }
   });
 
   // "Do it": fill a form in Dom's browser or act on the screen, each step approved on a card (companion-act.ts)

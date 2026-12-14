@@ -579,4 +579,4 @@ $("free-setup").addEventListener("click", () => {
 });
 $("open-dashboard").addEventListener("click", () => window.setup.action("open-dashboard"));
 
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented) window.close(); }); // keyboard: Escape closes this window
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && !e.target.closest("input, select, textarea")) window.close(); }); // not from a field: unsaved values would be lost // keyboard: Escape closes this window

@@ -16,12 +16,12 @@
     <p class="muted">Dom works with free accounts only. It uses them in this order and moves on when one runs out for the day; the model on your own computer is the last fallback and works offline.</p>
     <ol>
       <li><b>Gemini</b>: free key at <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a>. Google sets the free daily limit and changes it; your limit is shown in AI Studio. Free-tier requests may be used by Google to improve its products (see its terms).</li>
-      <li><b>OpenRouter</b>: free account and key at <a href="https://openrouter.ai/keys" target="_blank">openrouter.ai/keys</a>. Dom asks for the free models only (<code>openrouter/free</code>): about 50 requests a day without buying credit, 1,000 a day after a one-off credit purchase.</li>
+      <li><b>OpenRouter</b>: free account and key at <a href="https://openrouter.ai/keys" target="_blank">openrouter.ai/keys</a>. Dom asks for the free models only (<code>openrouter/free</code>): about 50 requests a day without buying credit, 1,000 a day once you have bought at least $10 of credit.</li>
       <li><b>Cohere</b>: trial key at <a href="https://dashboard.cohere.com/api-keys" target="_blank">dashboard.cohere.com/api-keys</a>: 20 requests a minute and 1,000 a month. Trial keys are for testing, not for commercial use.</li>
       <li><b>Ollama</b> (this computer, no account, works offline): install from <a href="https://ollama.com/download" target="_blank">ollama.com/download</a>, then run <code>ollama pull llama3.2</code> in a terminal. It is slower and less clever than the cloud ones, so Dom only uses it when the others cannot answer.</li>
     </ol>
     <div class="row"><button id="free-setup" type="button" class="primary">Use the free setup</button></div>
-    <small class="muted">This turns on the four above in that order and leaves paid or subscription tools (Claude Code, Codex) off. You still paste each key below under Providers. Nothing is charged by Dom: only OpenRouter models that cost money can charge, and each has a spend cap you can set.</small>
+    <small class="muted">This turns on the four above in that order and leaves paid or subscription tools (Claude Code, Codex) off. You still paste each key below under Providers. Dom asks only for free models, but billing depends on the provider and the key: OpenRouter paid models and Cohere production keys (not trial keys) can charge. Use a Cohere trial key to stay free; OpenRouter has a spend cap you can set.</small>
   </fieldset>
 
   <fieldset>

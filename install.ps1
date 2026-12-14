@@ -33,11 +33,17 @@ if ($env:CLAWD_UNINSTALL -or $env:CLAWD_PURGE) {
   # the "start when I sign in" entry, if it was switched on (only entries that point into this install)
   $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
   if (Test-Path $run) { (Get-ItemProperty $run).PSObject.Properties | Where-Object { "$($_.Value)" -like "*$App*" } | ForEach-Object { Remove-ItemProperty -Path $run -Name $_.Name -ErrorAction SilentlyContinue } }
+  # a running Dom keeps its files locked on Windows: stop the copies that run from this install (by path, never by name alone)
+  Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path -like "$App*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 1
   Remove-Item -Recurse -Force $App, (Join-Path $Base 'icons') -ErrorAction SilentlyContinue
+  if (Test-Path $App) { Fail "could not remove $App: close Dom and anything using its folder, then run this line again." }
   if ((Test-Path $Base) -and -not (Get-ChildItem $Base -Force)) { Remove-Item -Force $Base }
   $data = @((Join-Path $env:USERPROFILE '.local\share\claude-companion'), (Join-Path $env:USERPROFILE '.cache\claude-companion'), (Join-Path $env:APPDATA 'desktop-companion'))
   if ($env:CLAWD_PURGE) {
     foreach ($d in $data) { if (Test-Path $d) { Write-Host "Deleting $d"; Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue } }
+    $left = @($data | Where-Object { Test-Path $_ })
+    if ($left.Count -gt 0) { Fail ('could not delete: ' + ($left -join ', ') + '. Close Dom and run this line again.') }
     Write-Host 'Dom and its data are removed. Your notes folder was not touched.'
   } else {
     Write-Host ('Dom is removed. Your chats, settings and keys are kept in: ' + ($data -join ', '))

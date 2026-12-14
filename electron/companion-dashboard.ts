@@ -106,9 +106,10 @@ export async function walkSize(path: string): Promise<number> {
 }
 
 /** Money spent through a provider that can charge, against its caps: the same rule as providers.py cap_reason (free models never count). */
-export function spendState(usage: { day?: string | undefined; spend?: Record<string, { day_for?: string; day?: number; month_for?: string; month?: number }> | undefined }, p: { id: string; model: string; capDay?: number; capMonth?: number }) {
+export function spendState(usage: { day?: string | undefined; spend?: Record<string, { day_for?: string; day?: number; month_for?: string; month?: number }> | undefined }, p: { id: string; model: string; capDay?: number; capMonth?: number }, now = Date.now()) {
   if (p.id !== "openrouter") return null;
-  const sp = usage.spend?.[p.id] ?? {}, day = String(usage.day ?? "").slice(0, 10), month = day.slice(0, 7);
+  // the ledger counts Pacific days (like Google's quota), and a stale file must not make yesterday's spend today's
+  const sp = usage.spend?.[p.id] ?? {}, day = new Date(now).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" }), month = day.slice(0, 7);
   const today = sp.day_for === day ? sp.day ?? 0 : 0, monthly = sp.month_for === month ? sp.month ?? 0 : 0;
   const free = (p.model || "openrouter/free").endsWith(":free") || (p.model || "openrouter/free") === "openrouter/free";
   const capDay = p.capDay ?? 0.5, capMonth = p.capMonth ?? 5;
