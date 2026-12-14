@@ -706,6 +706,11 @@ form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const typed = input.value.trim();
   if (!typed || busy) return;
+  const cmd = /^\/(dashboard|chats|storage|settings)$/i.exec(typed); // "/dashboard" and friends open Dom's own pages
+  if (cmd) {
+    input.value = "";
+    return cmd[1].toLowerCase() === "settings" ? window.companion.openSettings() : window.companion.openDashboard(cmd[1].toLowerCase() === "dashboard" ? "usage" : cmd[1].toLowerCase());
+  }
   const question = expandPastes(typed);
   if (!chatsBox.hidden) showChats(false);
   if (prefs.screen && Intent.isAction(question)) return doIt(); // control mode: a request to DO something acts on the screen (act.js); a question is just answered

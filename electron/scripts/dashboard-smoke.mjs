@@ -2,7 +2,7 @@
 // Run: npm run build && electron scripts/dashboard-smoke.mjs
 import { BrowserWindow, app, ipcMain } from "electron";
 import { join } from "node:path";
-import { aggregate, advice, parseEvents } from "../dist/companion-dashboard.js";
+import { aggregate, advice, parseEvents, chatRow, chatMarkdown, safeChatId, walkSize } from "../dist/companion-dashboard.js";
 const here = import.meta.dirname, failures = [];
 const check = (name, ok, extra = "") => { console.log(ok ? "  ok  " : "  FAIL", name, ok ? "" : extra); if (!ok) failures.push(name); };
 
@@ -24,6 +24,10 @@ check("errors are grouped by kind, newest first", a.errors.byClass.quota === 1 &
 check("today only / all kept", aggregate(evs, 1, now).totals.n === 3 && aggregate(evs, 0, now).totals.n === 5);
 check("advice names a rejected key and the quota", advice(a, { openrouter: "OpenRouter" }).join("|").includes("OpenRouter rejected its key") && advice(a, {}).join("|").includes("quota"));
 
+const row = chatRow("c1", { turns: [{ q: "How do springs work?\nplease", a: "Hooke", t: 100 }, { q: "and dampers", a: "", t: 200 }], starred: 1 }, 5000);
+check("a chat becomes a row: title is the first line of the first question, text is searchable", row.title === "How do springs work?" && row.turns === 2 && row.starred && row.text.includes("Hooke") && chatRow("x", { turns: [] }, 1) === null);
+check("a chat exports to Markdown and ids are checked", chatMarkdown({ turns: [{ q: "hi", a: "yo", t: 1 }] }, "Dom").includes("**Dom**\n\nyo") && safeChatId("2026-ab_1") && !safeChatId("../x") && !safeChatId(5));
+check("folder sizes add up and a missing folder is 0", (await walkSize(here)) > 1000 && (await walkSize(here + "/nope")) === 0);
 const sent = [];
 const snapshot = { agg: a, providers: [
   { id: "claude", label: "Claude Code", enabled: true, model: "", hasKey: true, cooling: 0, lastError: "" },
@@ -32,6 +36,10 @@ const snapshot = { agg: a, providers: [
   advice: advice(a, { openrouter: "OpenRouter" }), openrouter: { usageUsd: 0.5, dailyUsd: 0.1, limitUsd: 5, remainingUsd: 4.5 }, gemini: { api: false }, backend: "multi", hasEvents: true };
 ipcMain.handle("dash:get", (_e, days) => (sent.push(["get", days]), snapshot));
 ipcMain.handle("dash:providers", (_e, ids, off) => (sent.push(["providers", ids, off]), { ok: true }));
+const chatsData = [{ ...row, updated: Date.now(), when: [Math.floor(Date.now() / 1000)] }, { id: "c2", title: "Other topic", turns: 1, updated: Date.now() - 1e8, starred: false, when: [], text: "Other topic\nanswer about gears" }];
+ipcMain.handle("dash:chats", () => chatsData);
+ipcMain.handle("dash:chat", (_e, op, id) => (sent.push(["chat", op, id]), { ok: true }));
+ipcMain.handle("dash:storage", () => [{ label: "Chats", path: "/x", what: "Your saved conversations.", clear: "chats", bytes: 2048 }, { label: "Logs", path: "/y", what: "Logs.", clear: "cache", bytes: 5e6 }]);
 ipcMain.handle("dash:action", (_e, n) => (sent.push(["action", n]), { ok: true }));
 app.whenReady().then(async () => {
   const w = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "..", "mascot", "dashboard-preload.cjs"), sandbox: true } });
@@ -50,6 +58,18 @@ app.whenReady().then(async () => {
   await js(`document.getElementById('range').value = '30'; document.getElementById('range').dispatchEvent(new Event('change'))`);
   await wait(200);
   check("changing the period asks again", sent.at(-1)[0] === "get" && sent.at(-1)[1] === 30);
+  await js(`document.getElementById('t-chats').click()`);
+  await wait(300);
+  check("the Chats tab lists chats with totals and a 14 day chart", (await js(`document.querySelectorAll('#chat-list tr').length`)) === 3 && (await js(`document.getElementById('chat-kpis').innerText`)).includes("3") && (await js(`document.querySelectorAll('#chat-chart rect.n').length`)) >= 1 && (await js(`!document.getElementById('p-chats').hidden && document.getElementById('p-usage').hidden`)));
+  await js(`const q = document.getElementById('chat-q'); q.value = 'gears'; q.dispatchEvent(new Event('input'))`);
+  check("searching filters by words inside the answers", (await js(`document.querySelectorAll('#chat-list tr').length`)) === 2 && (await js(`document.getElementById('chat-list').innerText`)).includes("Other topic"));
+  await js(`window.confirm = () => true; [...document.querySelectorAll('#chat-list button')].find((b) => b.textContent === 'Delete').click()`);
+  await wait(200);
+  check("deleting a chat asks the main process by id", JSON.stringify(sent.find((x) => x[0] === "chat")) === JSON.stringify(["chat", "delete", "c2"]), JSON.stringify(sent));
+  await js(`document.getElementById('t-chats').focus(); document.getElementById('tabs').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+  await wait(300);
+  const st = await js(`document.getElementById('storage').innerText`);
+  check("arrow keys move between tabs; Storage shows sizes and what each is", (await js(`document.getElementById('t-storage').getAttribute('aria-selected')`)) === "true" && st.includes("2 KB") && st.includes("5.0 MB") && (await js(`document.getElementById('p-storage').innerText`)).includes("details.json"), st);
   check("no script errors", errs.length === 0, errs.join("|"));
   console.log(failures.length ? `${failures.length} FAILED` : "all ok");
   app.exit(failures.length ? 1 : 0);

@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld("companion", {
   onClaude: (handler) => ipcRenderer.on("claude-activity", (_event, mood) => handler(mood)),
   screenshot: () => ipcRenderer.invoke("companion:screenshot"),
   clearShot: () => ipcRenderer.send("companion:clear-shot"),
+  openDashboard: (tab) => ipcRenderer.send("companion:open-dashboard", tab),
+  openSettings: () => ipcRenderer.send("companion:open-settings"),
   pasteShot: (bytes) => ipcRenderer.invoke("companion:paste-shot", bytes),
   transcribe: (wav) => ipcRenderer.invoke("companion:transcribe", new Uint8Array(wav)),
   copy: () => ipcRenderer.send("companion:copy"),

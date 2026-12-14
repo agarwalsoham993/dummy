@@ -6,11 +6,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSyn
 import { homedir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
 import { watchClaude } from "./claude-watch.js";
-import { CACHE_DIR, CHATS_DIR, log as writeLog, newRid, recentEvents } from "./companion-log.js";
+import { CACHE_DIR, CHATS_DIR, FEEDBACK_DIR, LOGS_DIR, log as writeLog, newRid, recentEvents } from "./companion-log.js";
 import { cleanNames, listenHooks, listenInstalled, listenState, resumeListening, startListening, stopListening, usableNames, calibrate } from "./companion-listen.js";
 import { effectiveActivity, onBattery } from "./companion-power.js";
 import { shrinkImage } from "./companion-image.js";
-import { aggregate, advice, parseEvents } from "./companion-dashboard.js";
+import { aggregate, advice, parseEvents, chatMarkdown, chatRow, walkSize, safeChatId } from "./companion-dashboard.js";
 import { describeLocal, parseLocal, runLocal } from "./companion-local.js";
 import { listGrants, revoke } from "./companion-grants.js";
 import { abortAct, act, askApproval, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
@@ -123,15 +123,15 @@ function createWindow() {
 
 // The dashboard is its own window, created only when asked for and destroyed when closed: nothing of it runs otherwise.
 let dashWin: BrowserWindow | null = null;
-function openDashboard() {
-  if (dashWin) return dashWin.focus();
+function openDashboard(tab = "usage") {
+  if (dashWin) { dashWin.focus(); dashWin.webContents.send("dash-tab", tab); return; }
   dashWin = new BrowserWindow({
     icon: join(assets, "dom-icon.png"), width: 1000, height: 780, title: "Dom dashboard", autoHideMenuBar: true,
     webPreferences: { preload: join(assets, "dashboard-preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
   });
   dashWin.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith("https://")) shell.openExternal(url); return { action: "deny" }; });
   dashWin.webContents.on("will-navigate", (event) => event.preventDefault());
-  dashWin.loadFile(join(assets, "dashboard.html"));
+  dashWin.loadFile(join(assets, "dashboard.html"), { query: { tab } });
   dashWin.on("closed", () => { dashWin = null; });
 }
 
@@ -793,6 +793,7 @@ function buildMenu() {
       enabled: on && listenInstalled(), click: (i) => applySettings({ ...settings, wake: i.checked }) },
     { type: "separator" },
     { label: on ? "Sleep (keep only this icon)" : "Wake up", click: () => setOn(!on) },
+    { label: "Dashboard…", click: () => openDashboard() },
     { label: "Settings…", click: openSetup },
     { label: "Quit", click: () => app.quit() },
   ]));
@@ -1097,6 +1098,8 @@ function registerIpc() {
     sendPrefs();
   });
   handleMascot("companion:usage", () => readUsage());
+  onMascot("companion:open-dashboard", (_event, tab: unknown) => openDashboard(tab === "chats" || tab === "storage" ? tab : "usage"));
+  onMascot("companion:open-settings", () => openSetup());
 
   // setup page: only these calls, and only from the setup window
   const fromSetup = (event: Electron.IpcMainInvokeEvent) => setupWin && event.sender === setupWin.webContents;
@@ -1152,9 +1155,55 @@ function registerIpc() {
     applySettings({ ...settings, providers: next });
     return { ok: true };
   });
-  ipcMain.handle("dash:action", async (event, name: unknown) => {
+  // past chats: read straight from the chat files, so private details stay as the placeholders they are saved with
+  ipcMain.handle("dash:chats", (event) => {
+    if (!fromDash(event)) return null;
+    const rows: NonNullable<ReturnType<typeof chatRow>>[] = [];
+    try {
+      for (const n of readdirSync(CHATS_DIR).filter((f) => f.endsWith(".json")).slice(-300)) {
+        try { const r = chatRow(n.slice(0, -5), JSON.parse(readFileSync(join(CHATS_DIR, n), "utf8")), statSync(join(CHATS_DIR, n)).mtimeMs); if (r) rows.push(r); } catch {}
+      }
+    } catch {}
+    return rows.sort((a, b) => b.updated - a.updated);
+  });
+  ipcMain.handle("dash:chat", async (event, op: unknown, id: unknown) => {
+    if (!fromDash(event) || !safeChatId(id)) return { error: "Bad request." };
+    if (op === "delete") {
+      const res = (await request({ delete_chat: id })) as { deleted?: boolean };
+      return res.deleted ? { ok: true } : { error: "Could not delete that chat." };
+    }
+    if (op === "export") {
+      let chat: Parameters<typeof chatMarkdown>[0];
+      try { chat = JSON.parse(readFileSync(join(CHATS_DIR, id + ".json"), "utf8")); } catch { return { error: "That chat is gone." }; }
+      const r = await dialog.showSaveDialog(dashWin!, { defaultPath: id + ".md", filters: [{ name: "Markdown", extensions: ["md"] }] });
+      if (r.canceled || !r.filePath) return { ok: true };
+      writeFileSync(r.filePath, chatMarkdown(chat, settings.name));
+      return { ok: true, message: "Saved." };
+    }
+    return { error: "Bad request." };
+  });
+  // where the disk space goes (sizes only; nothing is read for content)
+  ipcMain.handle("dash:storage", async (event) => {
+    if (!fromDash(event)) return null;
+    const parts: [string, string, string, string][] = [ // [label, path, what it is, may be cleared here]
+      ["Chats", CHATS_DIR, "Your saved conversations.", "chats"],
+      ["Feedback", FEEDBACK_DIR, "Feedback you sent from the chat.", ""],
+      ["Voice model", join(CHATS_DIR, "..", "listen"), "The local wake-word and speech model. Reinstall to restore it.", ""],
+      ["Notes copy", join(CACHE_DIR, "vault"), "A private copy of your notes, rebuilt when needed.", "cache"],
+      ["Logs", LOGS_DIR, "What the companion did (no questions or answers).", "cache"],
+      ["Request history", eventsFile, "The dashboard's numbers.", "history"],
+      ["Brain sign-ins", CACHE_DIR, "Sessions of agy, Claude Code and Codex. Clearing these signs you out, so they are not cleared here.", ""],
+    ];
+    const rows = [];
+    for (const [label, path, what, clear] of parts) rows.push({ label, path, what, clear, bytes: label === "Brain sign-ins" ? (await Promise.all(["agy-home", "claude-home", "codex-home", "codex-work"].map((d) => walkSize(join(CACHE_DIR, d))))).reduce((a, b) => a + b, 0) : await walkSize(path) });
+    return rows;
+  });
+  ipcMain.handle("dash:action", async (event, name: unknown, arg: unknown) => {
     if (!fromDash(event)) return null;
     if (name === "settings") { openSetup(); return { ok: true }; }
+    if (name === "open-folder") { const ok: Record<string, string> = { Chats: CHATS_DIR, Logs: LOGS_DIR, Feedback: FEEDBACK_DIR }; const d = typeof arg === "string" ? ok[arg] : undefined; if (d) { mkdirSync(d, { recursive: true, mode: 0o700 }); void shell.openPath(d); } return { ok: true }; }
+    if (name === "clear-cache") return clearData("cache");
+    if (name === "delete-chats") return clearData("chats");
     if (name === "reset") { try { unlinkSync(eventsFile); } catch {} return { ok: true }; }
     if (name === "export") {
       const r = await dialog.showSaveDialog(dashWin!, { defaultPath: "dom-usage.csv", filters: [{ name: "CSV", extensions: ["csv"] }] });
@@ -1174,7 +1223,7 @@ function registerIpc() {
   ipcMain.handle("home:autostart", (event, want: unknown) => { if (fromHome(event) && typeof want === "boolean") { setAutostart(want); pushHome(); } });
   ipcMain.handle("home:go", (event, what: unknown) => {
     if (!fromHome(event)) return;
-    if (what === "chat") { if (!on) setOn(true); openInput(); } else if (what === "settings") openSetup(); else if (what === "quit") app.quit();
+    if (what === "chat") { if (!on) setOn(true); openInput(); } else if (what === "settings") openSetup(); else if (what === "dashboard") openDashboard(); else if (what === "quit") app.quit();
   });
   ipcMain.handle("setup:action", async (event, name: unknown) => {
     if (!fromSetup(event)) return null;

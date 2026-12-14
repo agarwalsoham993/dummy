@@ -6,7 +6,8 @@ const check = (name, ok, extra = "") => { console.log(ok ? "  ok  " : "  FAIL", 
 const sent = [];
 ipcMain.on("companion:permission", (_e, m) => sent.push(m));
 ipcMain.handle("companion:usage", () => ({ primary: "gemini-flash-lite-latest", used: 90, limit: 100, learned: true, resetAt: Date.now() + 3 * 3600e3, blockedUntil: 0, api: true, models: [{ name: "gemini-flash-lite-latest", n: 90, tokens: 1234 }] }));
-const pasted = [];
+const pasted = [], opened = [];
+ipcMain.on("companion:open-dashboard", (_e, t) => opened.push(t));
 ipcMain.handle("companion:paste-shot", (_e, b) => (pasted.push(b.length), { ok: true }));
 const fbSeen = [];
 ipcMain.handle("companion:feedback", (_e, p) => (fbSeen.push(p), p.text ? { id: "x", saved: true, analysis: { summary: "asked too often" } } : { error: "Write a few words first." }));
@@ -63,6 +64,9 @@ app.whenReady().then(async () => {
   await js(`document.getElementById('shot-chip').hidden = true; (async () => { const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array([137,80,78,71])], 'a.png', { type: 'image/png' })); input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); })()`);
   await wait(300);
   check("pasting an image sends it to the main process and shows the screenshot chip", pasted.length === 1 && pasted[0] === 4 && (await js(`!document.getElementById('shot-chip').hidden`)), JSON.stringify(pasted));
+  await js(`input.value = '/chats'; form.requestSubmit()`);
+  await wait(200);
+  check("typing /chats opens the dashboard on that tab instead of asking the model", opened.join() === "chats" && (await js(`input.value`)) === "");
   console.log(failures.length ? `${failures.length} FAILED` : "all ok");
   app.exit(failures.length ? 1 : 0);
 });

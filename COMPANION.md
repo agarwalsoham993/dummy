@@ -152,6 +152,11 @@ Cohere have no per-token balance to show, so there is a link to each billing pag
 It is built from `events.jsonl` in the cache folder: one line per provider attempt with counts, timings and error text only,
 never questions or answers; the file stays under 600 KB. **Export CSV** and **Clear history** are in the window.
 
+**Chats and Storage tabs.** The same window has a **Chats** tab (search inside questions and answers, a 14-day chart, Export as
+Markdown, Delete, Delete all) and a **Storage** tab (size of chats, feedback, voice model, notes copy, logs, request history, brain
+sign-ins; open or clear what is safe to clear). Open them from the tray (Dashboard…), the home window, Settings, or by typing
+`/dashboard`, `/chats`, `/storage` or `/settings` in the chat box. `details.json` is deliberately not shown or edited there.
+
 **Pasting.** Ctrl+V of an image in the chat box attaches it like a screenshot. Pasted text of 500 characters or more stays out of
 the box as a `[Pasted text #1 · N chars]` chip and the full text goes with the question (up to 20,000 characters).
 

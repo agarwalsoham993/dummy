@@ -32,3 +32,12 @@ svg text { fill: var(--mute); font-size: 10px; }
 a { color: var(--accent); }
 .tools button { padding: 1px 7px; }
 .legend { font-size: 12px; font-weight: 400; }
+#tabs { display: flex; gap: 4px; }
+#tabs button { border-color: transparent; background: none; }
+#tabs button[aria-selected="true"] { background: var(--card); border-color: var(--line); font-weight: 600; }
+.bar.sticky { margin: 4px 0 8px; }
+input[type="search"] { font: inherit; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--ink); min-width: 240px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row-actions { display: flex; gap: 6px; }
+@media (prefers-reduced-motion: no-preference) { .bar-fill { transition: width .2s; } }
+@media (forced-colors: active) { .chip, .bar-track { border: 1px solid CanvasText; } }

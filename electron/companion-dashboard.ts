@@ -1,3 +1,5 @@
+import { readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 // The dashboard's numbers: the event log (one line per provider attempt, counts only) turned into totals, a daily series,
 // per-provider and per-model rows and an error breakdown. Pure: the caller reads the file, so it is easy to test.
 export type Ev = { t: number; id: string; model?: string; ok: 0 | 1; ms?: number; i?: number; o?: number; task?: string; fb?: number; cls?: string; status?: number; msg?: string };
@@ -67,4 +69,38 @@ export function advice(a: ReturnType<typeof aggregate>, labels: Record<string, s
   if (a.errors.byClass.quota) out.push(`${a.errors.byClass.quota} ${a.errors.byClass.quota === 1 ? "request was" : "requests were"} refused for quota. Another provider took over where one was available.`);
   if (a.errors.byClass.credits) out.push("A provider ran out of credit. Top it up or move it down the list.");
   return out.slice(0, 6);
+}
+
+// ---------- past chats and storage ----------
+export const safeChatId = (id: unknown): id is string => typeof id === "string" && /^[\w-]{1,64}$/.test(id);
+
+type Turn = { q?: unknown; a?: unknown; t?: unknown };
+/** One chat file as a list row. Text is what the file holds (private details are still placeholders), capped for the search box. */
+export function chatRow(id: string, chat: { turns?: Turn[]; starred?: unknown }, updatedMs: number) {
+  const turns = (Array.isArray(chat.turns) ? chat.turns : []).filter((t) => typeof t.q === "string");
+  if (!turns.length) return null;
+  const q0 = String(turns[0]!.q).trim().split("\n")[0]!.slice(0, 70);
+  return { id, title: q0, turns: turns.length, updated: Math.round(updatedMs), starred: Boolean(chat.starred),
+    when: turns.map((t) => (typeof t.t === "number" ? t.t : 0)).filter(Boolean),
+    text: turns.map((t) => `${t.q}\n${typeof t.a === "string" ? t.a : ""}`).join("\n").slice(0, 20000) };
+}
+
+export function chatMarkdown(chat: { turns?: Turn[] }, name: string): string {
+  const out = ["# Chat with " + name, ""];
+  for (const t of Array.isArray(chat.turns) ? chat.turns : []) {
+    if (typeof t.q !== "string") continue;
+    out.push(`**You**${typeof t.t === "number" ? " · " + new Date(t.t * 1000).toLocaleString() : ""}`, "", t.q, "", `**${name}**`, "", typeof t.a === "string" ? t.a : "", "");
+  }
+  return out.join("\n");
+}
+
+/** Bytes under a folder (or of a file); 0 when it is missing. Never follows links. */
+export async function walkSize(path: string): Promise<number> {
+  try {
+    const st = await stat(path);
+    if (!st.isDirectory()) return st.size;
+    let n = 0;
+    for (const e of await readdir(path, { withFileTypes: true })) n += e.isSymbolicLink() ? 0 : await walkSize(join(path, e.name));
+    return n;
+  } catch { return 0; }
 }

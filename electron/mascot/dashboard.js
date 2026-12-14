@@ -48,21 +48,21 @@ function render(d) {
   errors(a.errors);
 }
 
-function chart(days) {
+function chart(days, into = $("chart"), noun = "requests") {
   const W = 900, H = 150, pad = 18, max = Math.max(1, ...days.map((x) => x.n)), bw = (W - pad) / days.length;
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", `0 0 ${W} ${H + 18}`); svg.setAttribute("class", "bars"); svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "Requests per day: " + days.map((x) => `${x.day} ${x.n}`).join(", "));
+  svg.setAttribute("aria-label", `${noun[0].toUpperCase() + noun.slice(1)} per day: ` + days.map((x) => `${x.day} ${x.n}`).join(", "));
   const rect = (cls, x, y, w, hh, title) => { const r = document.createElementNS(svg.namespaceURI, "rect"); r.setAttribute("class", cls); r.setAttribute("x", x); r.setAttribute("y", y); r.setAttribute("width", w); r.setAttribute("height", Math.max(0, hh)); const tt = document.createElementNS(svg.namespaceURI, "title"); tt.textContent = title; r.append(tt); svg.append(r); };
   const label = (x, y, text, anchor) => { const e = document.createElementNS(svg.namespaceURI, "text"); e.setAttribute("x", x); e.setAttribute("y", y); e.setAttribute("text-anchor", anchor || "middle"); e.textContent = text; svg.append(e); };
   days.forEach((x, i) => {
     const bh = (x.n / max) * H, eh = (x.err / max) * H, bx = pad + i * bw + bw * 0.12, w = bw * 0.76;
-    rect("n", bx, H - bh, w, bh, `${x.day}: ${x.n} requests, ${x.err} failed, ${tok(x.tokens)} tokens`);
+    rect("n", bx, H - bh, w, bh, `${x.day}: ${x.n} ${noun}` + (noun === "requests" ? `, ${x.err} failed, ${tok(x.tokens)} tokens` : ""));
     if (x.err) rect("e", bx, H - eh, w, eh, `${x.day}: ${x.err} failed`);
     if (days.length <= 10 || i % Math.ceil(days.length / 10) === 0) label(bx + w / 2, H + 13, x.day.slice(5));
   });
   label(0, 10, String(max), "start");
-  $("chart").replaceChildren(days.some((x) => x.n) ? svg : empty("No requests in this period."));
+  into.replaceChildren(days.some((x) => x.n) ? svg : empty("Nothing in this period."));
 }
 
 function providers(d) {
@@ -120,4 +120,73 @@ $("refresh").addEventListener("click", load);
 $("settings").addEventListener("click", () => window.dash.action("settings"));
 $("export").addEventListener("click", async () => { const r = await window.dash.action("export"); if (r?.message) $("state").textContent = r.message; });
 $("reset").addEventListener("click", async () => { if (confirm("Delete the request history this dashboard is built from? Your chats and keys are not touched.")) { await window.dash.action("reset"); load(); } });
+// ---------- tabs ----------
+const TABS = ["usage", "chats", "storage"], loaded = {};
+function show(tab) {
+  if (!TABS.includes(tab)) tab = "usage";
+  for (const t of TABS) { $("t-" + t).setAttribute("aria-selected", String(t === tab)); $("t-" + t).tabIndex = t === tab ? 0 : -1; $("p-" + t).hidden = t !== tab; }
+  $("toast").textContent = "";
+  if (tab === "chats") loadChats(); else if (tab === "storage") loadStorage();
+  return tab;
+}
+$("tabs").addEventListener("click", (e) => { const b = e.target.closest("[role=tab]"); if (b) show(b.id.slice(2)); });
+$("tabs").addEventListener("keydown", (e) => {
+  const i = TABS.findIndex((t) => $("t-" + t).getAttribute("aria-selected") === "true"), d = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+  if (d) { e.preventDefault(); const t = TABS[(i + d + TABS.length) % TABS.length]; show(t); $("t-" + t).focus(); }
+});
+window.dash.onTab((t) => show(t));
+const toast = (m) => ($("toast").textContent = m || "");
+
+// ---------- chats ----------
+let chatRows = [];
+async function loadChats() {
+  chatRows = (await window.dash.chats().catch(() => null)) || [];
+  renderChats();
+}
+function renderChats() {
+  const q = $("chat-q").value.trim().toLowerCase(), rows = q ? chatRows.filter((r) => r.text.toLowerCase().includes(q) || r.title.toLowerCase().includes(q)) : chatRows;
+  const turns = chatRows.reduce((s, r) => s + r.turns, 0), starred = chatRows.filter((r) => r.starred).length;
+  $("chat-kpis").replaceChildren(...[["Chats", num(chatRows.length), starred + " starred"], ["Questions", num(turns), chatRows.length ? "about " + (turns / chatRows.length).toFixed(1) + " per chat" : ""],
+    ["Longest chat", num(Math.max(0, ...chatRows.map((r) => r.turns))), "questions"]].map(([k, v, s]) => h("div", { class: "kpi" }, h("span", { textContent: k }), h("b", { textContent: v }), h("span", { textContent: s }))));
+  const day = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const days = [...Array(14)].map((_, k) => ({ day: day(Date.now() - (13 - k) * 864e5), n: 0, err: 0, tokens: 0 }));
+  for (const r of chatRows) for (const t of r.when) { const d = days.find((x) => x.day === day(t * 1000)); if (d) d.n++; }
+  chart(days, $("chat-chart"), "questions");
+  $("chat-list").replaceChildren(rows.length ? table(["Chat", { label: "Questions", num: 1 }, "Last used", ""], rows.map((r) => {
+    const ex = h("button", { type: "button", textContent: "Export", title: "Save as Markdown" }), del = h("button", { type: "button", textContent: "Delete" });
+    ex.addEventListener("click", async () => { const x = await window.dash.chat("export", r.id); toast(x?.error || x?.message || ""); });
+    del.addEventListener("click", async () => { if (!confirm("Delete this chat? This cannot be undone.")) return; const x = await window.dash.chat("delete", r.id); toast(x?.error || "Deleted."); loadChats(); });
+    return [h("span", {}, r.starred ? "★ " : "", r.title), num(r.turns), new Date(r.updated).toLocaleString(), h("span", { class: "row-actions" }, ex, del)];
+  })) : empty(chatRows.length ? "No chat matches." : "No saved chats yet."));
+}
+$("chat-q").addEventListener("input", renderChats);
+$("chat-folder").addEventListener("click", () => window.dash.action("open-folder", "Chats"));
+$("chat-delete-all").addEventListener("click", async () => {
+  if (!confirm("Delete ALL saved chats? This cannot be undone.")) return;
+  const x = await window.dash.action("delete-chats"); toast(x?.error || x?.message || "Deleted."); loadChats();
+});
+
+// ---------- storage ----------
+const bytes = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : n >= 1e3 ? Math.round(n / 1e3) + " KB" : n + " B");
+async function loadStorage() {
+  $("storage").replaceChildren(empty("Measuring…"));
+  const rows = (await window.dash.storage().catch(() => null)) || [];
+  const total = Math.max(1, ...rows.map((r) => r.bytes));
+  $("storage").replaceChildren(table(["Folder", { label: "Size", num: 1 }, "", "What it is", ""], rows.map((r) => {
+    const acts = h("span", { class: "row-actions" });
+    if (["Chats", "Logs", "Feedback"].includes(r.label)) { const o = h("button", { type: "button", textContent: "Open" }); o.addEventListener("click", () => window.dash.action("open-folder", r.label)); acts.append(o); }
+    if (r.clear === "cache" || r.clear === "history") {
+      const c = h("button", { type: "button", textContent: "Clear" });
+      c.addEventListener("click", async () => {
+        if (!confirm(r.clear === "history" ? "Delete the request history?" : "Clear the cache (usage counts, logs and the notes copy)? Chats and keys are kept.")) return;
+        const x = r.clear === "history" ? await window.dash.action("reset") : await window.dash.action("clear-cache");
+        toast(x?.error || x?.message || "Cleared."); loadStorage();
+      });
+      acts.append(c);
+    }
+    return [h("b", { textContent: r.label }), bytes(r.bytes), bar(r.bytes / total), r.what, acts];
+  })));
+}
+
+show(new URLSearchParams(location.search).get("tab") || "usage");
 load();
