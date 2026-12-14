@@ -816,6 +816,8 @@ micBtn.addEventListener("click", async () => {
   if (recorder) return recorder.stop();
   micStarting = true;
   let stream;
+  const acc = await window.companion.micAccess().catch(() => ({})); // macOS: ask once, or say how to allow it
+  if (acc?.error) { micStarting = false; say(acc.error, "error"); return wakeEnd(); }
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch {

@@ -1,5 +1,5 @@
 // Floating mascot + tray + setup. Talks only to pii/brain.py, which does the redaction and the sandboxing.
-import { OS, PY, features } from "./platform.js";
+import { OS, PY, accessPlan, features } from "./platform.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, nativeTheme, powerMonitor, globalShortcut, screen, shell, systemPreferences, desktopCapturer, Tray, type NativeImage } from "electron";
 import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -550,9 +550,10 @@ let screenshotting = false; // one picker at a time
 // macOS and Windows: the whole primary screen, taken by Electron itself (macOS asks for Screen Recording once).
 async function grabScreen(origin: BrowserWindow | null): Promise<{ ok?: true; error?: string }> {
   try {
-    if (OS === "darwin" && ["denied", "restricted"].includes(systemPreferences.getMediaAccessStatus("screen"))) { // not-determined: the capture below makes macOS ask
-      void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
-      return { error: "Allow Screen Recording for Dom in System Settings, then try again." };
+    const plan = accessPlan(OS, "screen", OS === "darwin" ? systemPreferences.getMediaAccessStatus("screen") : "granted");
+    if (plan.act === "settings") { // not-determined: the capture below makes macOS ask
+      void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?" + plan.pane);
+      return { error: plan.message! };
     }
     await new Promise((r) => setTimeout(r, 250)); // the mascot has finished hiding
     const size = screen.getPrimaryDisplay().size;
@@ -963,6 +964,14 @@ function registerIpc() {
     } finally {
       release();
     }
+  });
+
+  // the microphone button asks here first: on a Mac the permission is the app's, and a refusal needs a clear message
+  handleMascot("companion:mic-access", async () => {
+    const plan = accessPlan(OS, "microphone", OS === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : "granted");
+    if (plan.act === "ask" && !(await systemPreferences.askForMediaAccess("microphone"))) return { error: accessPlan(OS, "microphone", "denied").message };
+    if (plan.act === "settings") { void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?" + plan.pane); return { error: plan.message }; }
+    return { ok: true };
   });
 
   // "Run on a folder" (/batch in the chat): pii/batch.py in its own process; progress goes to the chat's work log

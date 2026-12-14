@@ -1,0 +1,42 @@
+# Runs Dom's checks on a real Mac runner, so the macOS paths are exercised and not only reasoned about.
+# The first steps must pass; the last two are the broad suites written on Linux (they may show Linux assumptions: read them, they are the point).
+name: mac
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: electron
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node node_modules/electron/install.js
+      - run: npm run build
+      - name: Python checks (providers, folder runs, platform branches)
+        run: |
+          export COMPANION_DATA_DIR=$(mktemp -d) PII_STORE=$(mktemp -d)/none.json
+          python3 -B ../pii/providers.py selftest
+          python3 -B ../pii/batch.py selftest
+          node scripts/platform-smoke.mjs
+          node scripts/batch-smoke.mjs
+      - name: Window checks (Setup, chat panel, dashboard, home)
+        run: |
+          npm run test:setup
+          npm run test:panel
+          npm run test:dash
+          npm run test:home
+      - name: Install script syntax
+        run: sh -n ../install.sh
+      - name: Whole brain and act suites (Linux-first, informational)
+        continue-on-error: true
+        run: |
+          export COMPANION_DATA_DIR=$(mktemp -d) PII_STORE=$(mktemp -d)/none.json
+          python3 -B ../pii/brain.py selftest
+          npm run test:act

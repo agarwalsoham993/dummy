@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs Dom on macOS or Linux. One line, no terminal needed afterwards:
 #   curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.sh | sh
-# Remove it again:  curl -fsSL <same address> | sh -s -- --uninstall
+# Update: run the same line again. Remove it again:  curl -fsSL <same address> | sh -s -- --uninstall
 #
 # What it does: gets the code into ~/.clawd, installs its packages there, builds it, and adds Dom to your apps
 # (Applications on a Mac, the app grid on Linux). Nothing is installed system-wide and nothing needs sudo, except one
@@ -25,7 +25,12 @@ OLD_BUNDLE=$HOME/Applications/Clawd.app
 say() { printf '%s\n' "$*"; }
 die() { printf 'Dom install: %s\n' "$*" >&2; exit 1; }
 
+# a Mac's Terminal often lacks Homebrew on its PATH (Apple Silicon: /opt/homebrew, Intel: /usr/local)
+if [ "$OS" = Darwin ]; then for d in /usr/local/bin /opt/homebrew/bin; do [ -d "$d" ] && PATH="$d:$PATH"; done; export PATH; fi
+
 if [ "${1:-}" = "--uninstall" ]; then
+  # Mac: drop the "Start when I sign in" login item first (best effort; it needs the app's name, so before the app is deleted)
+  [ "$OS" = Darwin ] && osascript -e 'tell application "System Events" to delete login item "Dom"' >/dev/null 2>&1 || true
   rm -f "$DESKTOP" "$OLD_DESKTOP" "$AUTOSTART"
   rm -rf "$BUNDLE" "$OLD_BUNDLE" "$APP"
   say "Dom is removed. Your chats, notes and settings are kept (Linux: ~/.local/share/claude-companion and ~/.config/electron; Mac: ~/Library/Application Support/clawd)."
@@ -35,7 +40,9 @@ case "$OS" in Linux | Darwin) ;; *) die "this script is for macOS and Linux. On 
 
 # ---- what must already be there: git, Node 20+, Python 3.9+ (a Mac with Homebrew gets them added) ----
 have_node() { command -v node >/dev/null 2>&1 && node -e 'process.exit(process.versions.node.split(".")[0] < 20 ? 1 : 0)'; }
-have_py() { command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'; }
+# on a Mac without the Xcode command line tools, /usr/bin/python3 is a stub that opens an install dialog: do not run it
+real_py() { [ "$OS" != Darwin ] || [ "$(command -v python3)" != /usr/bin/python3 ] || xcode-select -p >/dev/null 2>&1; }
+have_py() { command -v python3 >/dev/null 2>&1 && real_py && python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'; }
 missing=""
 command -v git >/dev/null 2>&1 || missing="$missing git"
 have_node || missing="$missing node"
@@ -48,7 +55,7 @@ if [ -n "$missing" ] && [ "$OS" = Darwin ] && command -v brew >/dev/null 2>&1; t
 fi
 if [ -n "$missing" ]; then
   say "Dom needs these first:$missing"
-  if [ "$OS" = Darwin ]; then say "Install Homebrew from https://brew.sh, then run this line again."
+  if [ "$OS" = Darwin ]; then say "Install Homebrew from https://brew.sh (or, for Python only, run: xcode-select --install), then run this line again."
   else say "For example:  sudo apt install git nodejs npm python3   (Node must be version 20 or newer: https://nodejs.org)"; fi
   exit 1
 fi

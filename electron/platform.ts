@@ -25,3 +25,17 @@ export function pythonCmd(os: OS = OS, file = join(root, ".python")): string {
   return process.env.COMPANION_PYTHON || (os === "win32" ? "python" : "python3");
 }
 export const PY = pythonCmd();
+
+/** What to do about a macOS privacy permission (Screen Recording, Microphone) before using it. Other systems: just go.
+ *  "ask": macOS shows its own prompt on first use. "settings": it was refused, so open the pane and say so in plain words. */
+export type Access = "granted" | "denied" | "restricted" | "not-determined" | "unknown";
+export function accessPlan(os: OS, kind: "screen" | "microphone", status: Access): { act: "go" | "ask" | "settings"; pane?: string; message?: string } {
+  if (os !== "darwin" || status === "granted" || status === "unknown") return { act: "go" };
+  if (status === "not-determined") return { act: kind === "microphone" ? "ask" : "go" }; // the screen capture itself makes macOS ask
+  const name = kind === "screen" ? "Screen Recording" : "Microphone";
+  return {
+    act: "settings", pane: kind === "screen" ? "Privacy_ScreenCapture" : "Privacy_Microphone",
+    message: `Allow ${name} for Dom in System Settings > Privacy & Security, then try again.` +
+      (status === "restricted" ? " (A profile on this Mac restricts it: ask whoever manages the Mac.)" : " After Dom is updated, macOS may ask again."),
+  };
+}
