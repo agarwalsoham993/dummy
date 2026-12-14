@@ -95,9 +95,11 @@ function credits(d) {
     let what;
     if (p.id === "openrouter") what = d.openrouter ? `$${(d.openrouter.usageUsd ?? 0).toFixed(4)} spent in total, $${(d.openrouter.dailyUsd ?? 0).toFixed(4)} today` + (d.openrouter.limitUsd != null ? `; $${(d.openrouter.remainingUsd ?? 0).toFixed(2)} left of $${d.openrouter.limitUsd}` : "; no spending limit on the key") : p.hasKey ? "balance unavailable (offline or key rejected)" : "no key saved";
     else if (p.id === "gemini") what = d.gemini?.api ? `${d.gemini.used} of ${d.gemini.limit || "?"} requests used today (${d.gemini.primary})` : "free-tier request counts, kept by Google";
+    else if (p.id === "ollama") what = "runs on this computer: free, offline, last fallback";
     else if (p.id === "cohere") what = "trial or production key: Cohere does not report a balance";
     else what = "subscription or sign-in: not billed per token, so no balance to show";
-    return [h("b", { textContent: p.label }), what, used, h("a", { href: BILLING[p.id], target: "_blank", rel: "noreferrer", textContent: "Open billing ↗" })];
+    if (p.spend) what += p.spend.free ? " · free models: no spend" : ` · counted here: $${p.spend.today.toFixed(4)} today of a $${p.spend.capDay} daily cap, $${p.spend.month.toFixed(4)} this month of $${p.spend.capMonth}` + (p.spend.paused ? " · PAUSED: cap reached, Dom uses the next provider" : "");
+    return [h("b", { textContent: p.label }), what, used, BILLING[p.id] ? h("a", { href: BILLING[p.id], target: "_blank", rel: "noreferrer", textContent: "Open billing ↗" }) : ""];
   });
   $("credits").replaceChildren(rows.length ? table(["Provider", "Credits and spend", "Use", ""], rows) : empty("No providers set up."));
 }

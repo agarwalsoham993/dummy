@@ -11,11 +11,24 @@
   <h1>Dom settings</h1>
   <p id="intro" class="muted">Choose what answers your questions and what it may use. You can change this any time from the tray icon (Settings…).</p>
 
+  <fieldset id="free-box">
+    <legend>No subscription needed</legend>
+    <p class="muted">Dom works with free accounts only. It uses them in this order and moves on when one runs out for the day; the model on your own computer is the last fallback and works offline.</p>
+    <ol>
+      <li><b>Gemini</b>: free key at <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a>. Google sets the free daily limit and changes it; your limit is shown in AI Studio. Free-tier requests may be used by Google to improve its products (see its terms).</li>
+      <li><b>OpenRouter</b>: free account and key at <a href="https://openrouter.ai/keys" target="_blank">openrouter.ai/keys</a>. Dom asks for the free models only (<code>openrouter/free</code>): about 50 requests a day without buying credit, 1,000 a day after a one-off credit purchase.</li>
+      <li><b>Cohere</b>: trial key at <a href="https://dashboard.cohere.com/api-keys" target="_blank">dashboard.cohere.com/api-keys</a>: 20 requests a minute and 1,000 a month. Trial keys are for testing, not for commercial use.</li>
+      <li><b>Ollama</b> (this computer, no account, works offline): install from <a href="https://ollama.com/download" target="_blank">ollama.com/download</a>, then run <code>ollama pull llama3.2</code> in a terminal. It is slower and less clever than the cloud ones, so Dom only uses it when the others cannot answer.</li>
+    </ol>
+    <div class="row"><button id="free-setup" type="button" class="primary">Use the free setup</button></div>
+    <small class="muted">This turns on the four above in that order and leaves paid or subscription tools (Claude Code, Codex) off. You still paste each key below under Providers. Nothing is charged by Dom: only OpenRouter models that cost money can charge, and each has a spend cap you can set.</small>
+  </fieldset>
+
   <fieldset>
     <legend>Brain</legend>
     <label class="choice"><input type="radio" name="backend" value="multi">
       <span><b>Several providers at once</b> <em id="st-multi"></em><br>
-      <small>Connect any of agy, Claude Code, Codex, Gemini, OpenRouter and Cohere. Dom uses the first one in your list that can do the job and switches to the next when one is out of quota or down. Screenshots only go to providers that can read them.</small></span></label>
+      <small>Connect any of Gemini, OpenRouter, Cohere, Ollama, agy, Claude Code and Codex. Dom uses the first one in your list that can do the job and switches to the next when one is out of quota or down. Screenshots only go to providers that can read them.</small></span></label>
     <label class="choice linux-only"><input type="radio" name="backend" value="agy">
       <span><b>Antigravity CLI (agy)</b> <em id="st-agy"></em><br>
       <small>Uses your Google sign-in in agy. About 3–7 s per answer. Runs in a sandbox that sees none of your files.</small></span></label>

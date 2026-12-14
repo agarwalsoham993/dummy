@@ -214,7 +214,10 @@ def clear(what):
         rm(CHATS, True)
     elif what == "cache":
         with _usage_lock:  # not between a counter's read and its write: the old counts would come back
+            spend = _usage_load().get("spend")  # money spent is not a "count": clearing the cache must not lift the spend cap
             rm(USAGE)
+            if spend:
+                _usage_save({"limits": {}, "counts": {}, "spend": spend})
         rm(EVENTS)
         rm(MIRROR, True)
         rm(LOGS, True)
@@ -222,11 +225,59 @@ def clear(what):
     return failed
 
 
-def history_text(chat):
+OLD_ANSWER = 300  # only the newest 2 answers go word for word; older ones keep their first 300 characters
+
+
+# ---------- answer cache: the same question with the same context is answered once ----------
+ANSWERS = CACHE + "/answers.json"
+ANSWERS_MAX, ANSWERS_DAYS = 200, 7  # entries kept, days an entry may be reused
+# never cached: anything about now, or that asks for something new each time
+FRESH = re.compile(r"\b(today|tonight|now|current|currently|latest|news|weather|time|date|price|score|stock|recent|tomorrow|"
+                   r"yesterday|this (week|month|year)|joke|random|another|story|poem|idea|ideas|brainstorm|suggest|generate|"
+                   r"surprise|again|retry|different)\b", re.I)
+
+
+def answer_key(prompt):
+    import hashlib
+    return hashlib.sha256(prompt.encode()).hexdigest()[:32]  # the whole prompt: rules, notes, history and request
+
+
+def cache_get(key, now=None):
+    try:
+        with open(ANSWERS, encoding="utf-8") as f:
+            e = json.load(f).get(key)
+        if e and (now or time.time()) - e["t"] < ANSWERS_DAYS * 86400:
+            return e["a"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def cache_put(key, answer, now=None):
+    try:
+        with open(ANSWERS, encoding="utf-8") as f:
+            data = json.load(f)
+        assert isinstance(data, dict)
+    except (OSError, ValueError, AssertionError):
+        data = {}
+    data[key] = {"a": answer, "t": int(now or time.time())}
+    for k in sorted(data, key=lambda k: data[k]["t"], reverse=True)[ANSWERS_MAX:]:
+        del data[k]
+    with contextlib.suppress(OSError):
+        os.makedirs(os.path.dirname(ANSWERS), exist_ok=True)
+        tmp = f"{ANSWERS}.{os.getpid()}.tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, ANSWERS)
+
+
+def history_text(chat, old_answer=OLD_ANSWER):
     """The earlier summary plus as many recent turns as fit, oldest first."""
     turns, size = [], 0
-    for t in reversed(chat["turns"][chat["summarized"]:]):
-        piece = f"User: {t['q']}\n{NAME}: {t['a']}"
+    for i, t in enumerate(reversed(chat["turns"][chat["summarized"]:])):
+        a = t["a"] if i < 2 or len(t["a"]) <= old_answer else t["a"][:old_answer].rstrip() + " [...]"
+        piece = f"User: {t['q']}\n{NAME}: {a}"
         if turns and size + len(piece) > HISTORY_CHARS:
             break
         turns.insert(0, piece)
@@ -369,8 +420,25 @@ def load_notes(mirror):
     return notes
 
 
-def pick_notes(question, notes, k=4, budget=10000):
-    """Notes whose name or text share rare words with the question. Name hits count 3x."""
+def snippet(text, terms, limit):
+    """The paragraphs of a note that carry the question's words, in their original order, up to limit characters
+    (the first paragraph, usually the title, always stays). A short note is returned whole."""
+    if len(text) <= limit:
+        return text
+    paras = re.split(r"\n\s*\n", text)
+    score = [(sum(p.lower().count(t) for t in terms), -i) for i, p in enumerate(paras)]
+    keep, used = {0}, len(paras[0][:limit // 3])
+    for i in sorted(range(1, len(paras)), key=lambda i: score[i], reverse=True):
+        if score[i][0] and used + len(paras[i]) <= limit:
+            keep.add(i)
+            used += len(paras[i])
+    out = "\n\n".join(paras[i][:limit // 3] if i == 0 else paras[i] for i in sorted(keep))
+    return out[:limit]
+
+
+def pick_notes(question, notes, k=4, budget=6000, per_note=1800):
+    """Notes whose name or text share rare words with the question. Name hits count 3x. Each note is cut down to
+    its relevant paragraphs (per_note characters at most) instead of being sent whole."""
     terms = set(WORD.findall(question.lower())) - STOP
     # a note's name includes its Obsidian aliases ("aliases: [Clawd, desktop pet]"), so the words I use find it
     alias = lambda text: " ".join(re.findall(r"^aliases:\s*(.*)$", text[:600], re.M))
@@ -387,7 +455,7 @@ def pick_notes(question, notes, k=4, budget=10000):
                 score[rel] = score.get(rel, 0) + idf * hits
     chosen, used = [], 0
     for rel in sorted(score, key=score.get, reverse=True)[:k]:
-        text = notes[rel][: max(0, min(6000, budget - used))]
+        text = snippet(notes[rel], terms, max(0, min(per_note, budget - used)))
         if text:
             chosen.append((rel, text))
             used += len(text)
@@ -1279,15 +1347,21 @@ class Brain:
         route = "notes" if shown is not None else "plain"
         if image:
             prompt += "\n\nA screenshot from the user's screen is attached; use it to answer."
-        answer, attempt = self._turn(prompt, image)
-        last = getattr(self.session, "last", None) or {}
+        ck = None if (image or chat.get("ephemeral") or FRESH.search(question) or not self.config.get("answer_cache", True)) else answer_key(prompt)
+        cached = cache_get(ck) if ck else None
+        if cached is not None:
+            answer, attempt, last = cached, 0, {"id": "cache"}  # no request at all
+        else:
+            answer, attempt = self._turn(prompt, image)
+            last = getattr(self.session, "last", None) or {}
         via, trail = last.get("id"), [f"{e['id']}: {e['error']}" for e in last.get("errors", [])][:4]  # multi: who answered, who failed
-        self.chat_of_session = chat["id"]
-        if notes and answer.strip().strip(".").upper() == "NEED_NOTES":  # the model asked for the notes
+        if cached is None:
+            self.chat_of_session = chat["id"]
+        if cached is None and notes and answer.strip().strip(".").upper() == "NEED_NOTES":  # the model asked for the notes
             route = "asked-notes"
             shown, again = notes_prompt(question, store, notes, "" if stateful else history)
             answer, _ = self._turn(again, image)  # with the same retry and clean-up as any turn
-        again = notes and shown is not None and follow_up(answer, pii.redact(question, store), notes, shown)
+        again = cached is None and notes and shown is not None and follow_up(answer, pii.redact(question, store), notes, shown)
         if again:
             try:
                 answer = self.session.turn(again)
@@ -1295,6 +1369,8 @@ class Brain:
                 self.drop()  # the first answer still stands
         if self.session and self.session.turns >= TURNS_PER_SESSION:
             self.drop()
+        if ck and cached is None and route in ("plain", "notes") and not again and answer.strip():
+            cache_put(ck, answer)
         chat["turns"].append({"q": pii.redact(question, store), "a": pii.redact(answer, store), "t": int(time.time()),
                               **({"image": True} if image else {})})
         if not chat.get("ephemeral"):
@@ -1418,6 +1494,7 @@ def status():
     """What Setup shows: which backends are installed and signed in. No secrets read or printed."""
     out = {"agy": {"installed": os.path.exists(AGY)}, "claude": {"installed": bool(shutil.which("claude"))},
            "gemini-api": {"installed": True}, "codex": {"installed": os.path.exists(HOME + "/.codex/auth.json") and os.path.exists(os.path.realpath(HOME + "/.codex/packages/standalone/current") + "/bin/codex")},
+           "ollama": providers.ollama_info(fresh=True),
            "vault": VAULT, "vault_exists": os.path.isdir(VAULT),
            "details_file": os.path.exists(pii.STORE)}
     try:
@@ -1668,6 +1745,7 @@ def selftest():
     selftest_usage()
     selftest_multi()
     selftest_turn()
+    selftest_cache()
     selftest_launch()
     selftest_privacy()
     print("selftest ok")
@@ -1872,6 +1950,79 @@ def selftest_turn():
     assert again["chat"] == first["chat"] and [t["q"] for t in chat["turns"]] == ["open spotify", "what next"] and chat["turns"][0]["act"], chat
 
 
+def bench():
+    """Prompt size and request count before/after the context trimming and the answer cache, on synthetic data.
+    Tokens are estimated as characters / 4 (not measured with a real tokenizer). 'before' = the previous limits
+    (a note up to 6000 characters, 10 000 in all; every turn word for word)."""
+    import random
+    rnd = random.Random(7)
+    filler = lambda n: " ".join(rnd.choice(["lecture", "week", "notes", "slide", "reading", "course", "topic", "example"]) for _ in range(n))
+    notes = {f"Course {i}.md": "\n\n".join([f"# Course {i}"] + [filler(120) + (" the exam deadline is friday" if j == 3 else "") for j in range(14)]) for i in range(6)}
+    chat = {"summary": "", "summarized": 0, "turns": [{"q": f"question {i} about the course", "a": filler(150)} for i in range(10)]}
+    q = "when is the exam deadline for my course"
+    before = len(NOTES_RULE) + sum(len(t) for _, t in pick_notes(q, notes, 4, 10000, 6000)) + len(history_text(chat, 10**9))
+    after = len(NOTES_RULE) + sum(len(t) for _, t in pick_notes(q, notes)) + len(history_text(chat))
+    # repeated questions: 40 asks drawn from 10 distinct ones (a student re-asking the same things), real code path, fake provider
+    global ANSWERS, CHATS
+    saved = (ANSWERS, CHATS)
+    with tempfile.TemporaryDirectory() as t:
+        ANSWERS, CHATS = t + "/a.json", t + "/chats"
+        calls = []
+        class S:
+            turns = 0
+            def turn(self, p, image=None, task="chat"): calls.append(len(p)); return "ok"
+            def close(self): pass
+        out = {}
+        for cache in (False, True):
+            calls.clear()
+            b = Brain(); b.configure({"backend": "gemini-api", "use_notes": False, "key": "k", "answer_cache": cache}); b.session = S()
+            for i in range(40):
+                b.ask(f"explain topic number {random.Random(i).randrange(10)} briefly")
+            out[cache] = (len(calls), sum(calls))
+        ANSWERS, CHATS = saved
+    print(json.dumps({
+        "prompt_chars": {"before": before, "after": after, "saved_pct": round(100 * (1 - after / before))},
+        "est_tokens": {"before": before // 4, "after": after // 4},
+        "repeat_workload_40_asks_10_distinct": {"requests_no_cache": out[False][0], "requests_cache": out[True][0],
+                                                 "prompt_chars_no_cache": out[False][1], "prompt_chars_cache": out[True][1]}}, indent=1))
+
+
+def selftest_cache():
+    """Same prompt, same answer, no second request; never for anything time-bound, with a picture, or in Setup's test."""
+    global ANSWERS, CHATS
+    saved = (ANSWERS, CHATS)
+    with tempfile.TemporaryDirectory() as t:
+        ANSWERS, CHATS = t + "/answers.json", t + "/chats"
+        try:
+            calls = []
+
+            class S:
+                turns = 0
+                def turn(self, prompt, image=None, task="chat"): calls.append(prompt); return f"answer {len(calls)}"
+                def close(self): pass
+            b = Brain()
+            b.configure({"backend": "gemini-api", "use_notes": False, "key": "k"})
+            b.session = S()
+            a1 = b.ask("what is a mutex?", ephemeral=False)
+            a2 = b.ask("what is a mutex?")                      # a new chat, no history: the same prompt
+            assert a1["answer"] == a2["answer"] == "answer 1" and len(calls) == 1 and a2["via"] == "cache", (a1, a2, len(calls))
+            b.ask("what is a mutex?", chat_id=a1["chat"])        # history differs: a different prompt, asked for real
+            assert len(calls) == 2
+            for q in ("what is the weather", "tell me a joke"):
+                b.ask(q); b.ask(q)
+            assert len(calls) == 6, len(calls)                   # time-bound or "something new": never reused
+            b.ask("what is a mutex?", {"mime": "image/png", "data": "QQ=="}); assert len(calls) == 7  # a screenshot is never cached
+            b.ask("what is a mutex?", ephemeral=True); assert len(calls) == 8  # Setup's test must really call
+            b.config["answer_cache"] = False; b.ask("hello there"); b.ask("hello there"); assert len(calls) == 10
+            assert oct(os.stat(ANSWERS).st_mode & 0o777) == "0o600"
+            for i in range(ANSWERS_MAX + 30):
+                cache_put(f"k{i}", "x", now=1000 + i)
+            assert len(json.load(open(ANSWERS))) == ANSWERS_MAX            # bounded
+            assert cache_get("k229", now=1000 + 229) == "x" and cache_get("k229", now=1000 + ANSWERS_DAYS * 86400 + 999) is None  # and it expires
+        finally:
+            ANSWERS, CHATS = saved
+
+
 def selftest_fallback():
     """Overloaded or over-quota models hand over to the next one; a bad request or key does not."""
     global gemini_call
@@ -1934,12 +2085,17 @@ def selftest_fallback():
         _cool.clear()
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.argv[1:] == ["bench"]:
+    bench()
+elif __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "selftest":
         selftest()
     elif cmd == "check":
         sys.exit(0 if check() else 1)
+    elif cmd == "bench":
+        _assert_isolated()
+        bench()
     elif cmd == "serve":
         serve()
     elif cmd == "status":

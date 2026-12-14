@@ -298,7 +298,7 @@ function renderGemini(focusTarget) {
 function collect() {
   return {
     backend: backend(),
-    providers: providerList.map(({ id, enabled, model }) => ({ id, enabled, model })),
+    providers: providerList.map(({ id, enabled, model, capDay, capMonth }) => ({ id, enabled, model, capDay, capMonth })),
     model: $("model").value,
     models: order.map(({ keyId, model }) => ({ keyId, model })),
     dailyLimit: Number($("dailyLimit").value) || 0,
@@ -354,6 +354,7 @@ async function load() {
   keys = Array.isArray(data.keys) ? data.keys : [];
   providerKeys = data.providerKeys ?? {};
   noCli = Boolean(data.features && !data.features.agyBackend);
+  ollamaInfo = status.ollama ?? null;
   providerList = fullProviderList(settings.providers);
   order = Array.isArray(settings.models) ? settings.models.map((m) => ({ keyId: m.keyId, model: m.model })) : [];
   if (data.firstRun) $("intro").textContent = "Welcome. Choose what answers your questions and what it may use, then Save. You can change this later from the tray icon (Setup…).";
@@ -487,19 +488,27 @@ const PROVIDERS = {
   codex: { label: "Codex", cli: true, hint: "Signed-in Codex CLI on this computer (run codex login once). Text only." },
   claude: { label: "Claude Code", cli: true, key: "token from claude setup-token", model: "model (default haiku)", hint: "Reads screenshots." },
   gemini: { label: "Gemini API", model: "model (optional)", hint: "Fast; reads screenshots and voice. Uses the keys below." },
-  openrouter: { label: "OpenRouter", key: "OpenRouter API key", model: "model, e.g. openrouter/auto", hint: "One key, many models." },
+  openrouter: { label: "OpenRouter", key: "OpenRouter API key", model: "model (default openrouter/free: free models only)", hint: "One key, many models. A model without :free costs money: it stops at the spend caps below.", caps: true },
   cohere: { label: "Cohere", key: "Cohere API key", model: "model (default command-a-03-2025)", hint: "Text; screenshots use its vision model." },
+  ollama: { label: "Ollama (this computer)", model: "installed model (default: the first one)", hint: "No key, works offline. Used last. Reads screenshots only if the model supports images.", local: true },
 };
-let providerList = [], providerKeys = {}, noCli = false;
+const FREE_ORDER = ["gemini", "openrouter", "cohere", "ollama"];
+let providerList = [], providerKeys = {}, noCli = false, ollamaInfo = null;
 
 function fullProviderList(stored) {
-  const list = Array.isArray(stored) ? stored.map((p) => ({ id: p.id, enabled: p.enabled !== false, model: p.model ?? "" })) : [];
+  const list = Array.isArray(stored) ? stored.map((p) => ({ id: p.id, enabled: p.enabled !== false, model: p.model ?? "", capDay: p.capDay, capMonth: p.capMonth })) : [];
   for (const id of Object.keys(PROVIDERS)) if (!list.some((p) => p.id === id)) list.push({ id, enabled: false, model: "" });
   return list;
 }
 
 function providerState(id) {
   if (id === "agy" || id === "codex") return { ok: true, text: "uses the sign-in on this computer" };
+  if (id === "ollama") {
+    const o = ollamaInfo;
+    return !o?.running ? { ok: false, text: "not running (install from ollama.com)" }
+      : !o.models.length ? { ok: false, text: "running, but no model installed: ollama pull llama3.2" }
+      : { ok: true, text: `${o.models.length} model(s) found${o.vision ? ", can read images" : ""}` };
+  }
   const has = Boolean(providerKeys[id]);
   return { ok: has, text: has ? "key saved" : "needs a key" };
 }
@@ -538,6 +547,14 @@ function renderProviders() {
       m.addEventListener("input", () => { p.model = m.value; });
       tools.append(m);
     }
+    if (spec.caps) {
+      for (const [k, label, def] of [["capDay", "Daily cap US$", 0.5], ["capMonth", "Monthly cap US$", 5]]) {
+        const c = document.createElement("input"); c.type = "number"; c.min = "0"; c.step = "0.25"; c.placeholder = `${label} (${def})`; c.value = p[k] ?? "";
+        c.setAttribute("aria-label", `${spec.label}: ${label}, default ${def}`);
+        c.addEventListener("input", () => { p[k] = c.value === "" ? undefined : Number(c.value); });
+        tools.append(c);
+      }
+    }
     const up = document.createElement("button"), down = document.createElement("button");
     up.type = down.type = "button"; up.textContent = "↑"; down.textContent = "↓";
     up.setAttribute("aria-label", "Try " + spec.label + " earlier"); down.setAttribute("aria-label", "Try " + spec.label + " later");
@@ -550,4 +567,12 @@ function renderProviders() {
   });
 }
 
+$("free-setup").addEventListener("click", () => {
+  document.querySelector('input[name="backend"][value="multi"]').checked = true;
+  const by = new Map(providerList.map((p) => [p.id, p]));
+  providerList = [...FREE_ORDER.map((id) => ({ ...by.get(id), enabled: true })), ...providerList.filter((p) => !FREE_ORDER.includes(p.id)).map((p) => ({ ...p, enabled: false }))];
+  providerList.find((p) => p.id === "openrouter").model ||= "openrouter/free";
+  showKeyBox();
+  say("Free setup chosen: add a key for each service you want (Ollama needs none), then Save.", false);
+});
 $("open-dashboard").addEventListener("click", () => window.setup.action("open-dashboard"));

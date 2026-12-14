@@ -7,10 +7,15 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export type Backend = "agy" | "claude" | "gemini-api" | "multi"; // multi: several providers at once, see ProviderSetting
-export const PROVIDER_IDS = ["agy", "claude", "codex", "gemini", "openrouter", "cohere"] as const;
+export const PROVIDER_IDS = ["agy", "claude", "codex", "gemini", "openrouter", "cohere", "ollama"] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 /** One connected provider. The list's ORDER is the priority; the next one answers when one is out of quota or down. */
-export interface ProviderSetting { id: ProviderId; enabled: boolean; model: string }
+export interface ProviderSetting { id: ProviderId; enabled: boolean; model: string; capDay?: number; capMonth?: number } // caps: US$ a paid provider may spend (unset = Dom's default)
+/** What "no subscription needed" sets up: free tiers first, the model on this computer last. No paid CLI is added. */
+export const FREE_FIRST: ProviderSetting[] = [
+  { id: "gemini", enabled: true, model: "" }, { id: "openrouter", enabled: true, model: "openrouter/free" },
+  { id: "cohere", enabled: true, model: "" }, { id: "ollama", enabled: true, model: "" },
+];
 export interface Settings {
   backend: Backend;
   model: string; // "" = the backend's default
@@ -33,7 +38,7 @@ export interface Settings {
 }
 
 const DEFAULTS: Settings = {
-  backend: OS === "linux" ? "agy" : "gemini-api", // agy and Claude Code need Linux pieces
+  backend: "multi", // free tiers first, then the local model (a person who connects a subscription CLI adds it in Setup)
   model: "",
   vault: join(homedir(), "Obsidian", "Main"),
   useNotes: true,
@@ -43,7 +48,7 @@ const DEFAULTS: Settings = {
   pos: null,
   activity: "normal",
   chatDays: 30,
-  providers: [],
+  providers: FREE_FIRST,
   models: [],
   permission: "plan",
   dailyLimit: 0,
@@ -226,6 +231,7 @@ export function readProviderKey(id: string): string {
 export const hasProviderKey = (id: string) => Boolean(readProviderKey(id));
 
 /** The providers a page may send: known ids once each, a bounded model name. */
+const capOf = (k: "capDay" | "capMonth", v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? { [k]: Math.min(v, 10000) } : {});
 export function cleanProviders(raw: unknown): ProviderSetting[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
@@ -234,7 +240,8 @@ export function cleanProviders(raw: unknown): ProviderSetting[] {
     if (typeof id !== "string" || !(PROVIDER_IDS as readonly string[]).includes(id) || seen.has(id)) return [];
     seen.add(id);
     return [{ id: id as ProviderId, enabled: (p as { enabled?: unknown }).enabled !== false,
-      model: typeof (p as { model?: unknown }).model === "string" ? (p as { model: string }).model.trim().slice(0, 100) : "" }];
+      model: typeof (p as { model?: unknown }).model === "string" ? (p as { model: string }).model.trim().slice(0, 100) : "",
+      ...capOf("capDay", (p as Record<string, unknown>).capDay), ...capOf("capMonth", (p as Record<string, unknown>).capMonth) }];
   });
 }
 

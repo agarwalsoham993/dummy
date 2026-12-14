@@ -10,7 +10,7 @@ import { CACHE_DIR, CHATS_DIR, FEEDBACK_DIR, LOGS_DIR, log as writeLog, newRid, 
 import { cleanNames, listenHooks, listenInstalled, listenState, resumeListening, startListening, stopListening, usableNames, calibrate } from "./companion-listen.js";
 import { effectiveActivity, onBattery } from "./companion-power.js";
 import { shrinkImage } from "./companion-image.js";
-import { aggregate, advice, parseEvents, chatMarkdown, chatRow, walkSize, safeChatId } from "./companion-dashboard.js";
+import { aggregate, advice, spendState, parseEvents, chatMarkdown, chatRow, walkSize, safeChatId } from "./companion-dashboard.js";
 import { describeLocal, parseLocal, runLocal } from "./companion-local.js";
 import { listGrants, revoke } from "./companion-grants.js";
 import { abortAct, act, askApproval, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
@@ -24,7 +24,7 @@ const assets = join(import.meta.dirname, "..", "mascot");
 const brain = join(import.meta.dirname, "..", "..", "pii", "brain.py");
 const screenshotScript = join(import.meta.dirname, "..", "scripts", "screenshot.py");
 const CLOSED = { width: 132, height: 124 }; // first paint only: the page then sizes the window to what it draws
-const PROVIDER_LABELS: Record<string, string> = { agy: "agy (Gemini CLI)", claude: "Claude Code", codex: "Codex", gemini: "Gemini API", openrouter: "OpenRouter", cohere: "Cohere" };
+const PROVIDER_LABELS: Record<string, string> = { agy: "agy (Gemini CLI)", claude: "Claude Code", codex: "Codex", gemini: "Gemini API", openrouter: "OpenRouter", cohere: "Cohere", ollama: "Ollama (this computer)" };
 const BACKEND_NAMES: Record<Backend, string> = { agy: "agy", claude: "Claude Code", "gemini-api": "Gemini API", multi: "Several providers" };
 
 app.setName("desktop-companion");
@@ -421,7 +421,7 @@ function brainConfig() {
     vault: settings.vault,
     use_notes: settings.useNotes,
     key: settings.backend === "agy" ? "" : readSecret(settings.backend),
-    providers: settings.backend === "multi" ? settings.providers.map((p) => ({ ...p, key: providerKey(p.id) })) : [],
+    providers: settings.backend === "multi" ? settings.providers.map(({ capDay, capMonth, ...p }) => ({ ...p, key: providerKey(p.id), cap_day: capDay, cap_month: capMonth })) : [],
     gemini_key: hasSecret("gemini-api") ? readSecret("gemini-api") : "", // voice input, whatever the brain
     chain: geminiChain(), // the ordered models to try; empty = the brain's own default order
     chat_days: settings.chatDays,
@@ -1129,12 +1129,13 @@ function registerIpc() {
     try { text = readFileSync(eventsFile, "utf8"); } catch {}
     const agg = aggregate(parseEvents(text), range);
     type Row = { cool_until?: number; last_error?: string };
-    let f: { prov?: Record<string, Row> } = {};
+    let f: { prov?: Record<string, Row>; day?: string; spend?: Parameters<typeof spendState>[0]["spend"] } = {};
     try { f = JSON.parse(readFileSync(join(CACHE_DIR, "usage.json"), "utf8")); } catch {}
     const now = Date.now() / 1000;
     const labels: Record<string, string> = Object.fromEntries(settings.providers.map((p) => [p.id, PROVIDER_LABELS[p.id] ?? p.id]));
     const providers = settings.providers.map((p) => ({ id: p.id, label: labels[p.id], enabled: p.enabled, model: p.model, hasKey: hasProviderKey(p.id),
-      cooling: Math.max(0, Math.round((f.prov?.[p.id]?.cool_until ?? 0) - now)), lastError: f.prov?.[p.id]?.last_error ?? "" }));
+      cooling: Math.max(0, Math.round((f.prov?.[p.id]?.cool_until ?? 0) - now)), lastError: f.prov?.[p.id]?.last_error ?? "",
+      spend: spendState(f, p), local: p.id === "ollama" }));
     let openrouter: { usageUsd?: number | undefined; dailyUsd?: number | undefined; limitUsd?: number | null | undefined; remainingUsd?: number | null } | null = null;
     const key = readProviderKey("openrouter");
     if (key && settings.providers.some((p) => p.id === "openrouter")) {
