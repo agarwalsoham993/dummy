@@ -34,9 +34,13 @@ jobs:
           npm run test:home
       - name: Install script syntax
         run: sh -n ../install.sh
-      - name: Whole brain and act suites (Linux-first, informational)
+      - name: Brain self-test (Linux-first, informational)
         continue-on-error: true
         run: |
           export COMPANION_DATA_DIR=$(mktemp -d) PII_STORE=$(mktemp -d)/none.json
           python3 -B ../pii/brain.py selftest
+      - name: Act suite (Linux-first, informational)
+        continue-on-error: true
+        run: |
+          export COMPANION_DATA_DIR=$(mktemp -d) PII_STORE=$(mktemp -d)/none.json
           npm run test:act

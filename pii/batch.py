@@ -77,7 +77,7 @@ def find_files(src):
             if any(part.lower() in SKIP_DIRS for part in os.path.relpath(os.path.realpath(full), os.path.realpath(src)).split(os.sep)):
                 continue
             out.append(os.path.relpath(full, src))
-    return out[:LIMIT_FILES]
+    return out  # the per-run limit is applied to the work list in run(), so files past it stay visible to resume
 
 
 def _sig(path):
@@ -85,7 +85,7 @@ def _sig(path):
         st = os.stat(path)
     except OSError:  # the file vanished meanwhile: a signature that never matches, so it is looked at again next run
         return "gone"
-    return f"{st.st_size}-{int(st.st_mtime)}"
+    return f"{st.st_size}-{st.st_mtime_ns}"
 
 
 def _save(path, data):
@@ -138,10 +138,10 @@ def run(src, out, task, ask, emit, cancel, redact=lambda t: t, fill=lambda t: t)
     suffix, instruction = TASKS[task]
     files = find_files(src)
     stats = {"done": 0, "failed": 0, "skipped": 0, "left": 0, "paused": ""}
-    todo = [r for r in files if not (ck["items"].get(r, {}).get("state") == "done" and ck["items"][r].get("sig") == _sig(os.path.join(src, r)))]
-    resumed = len(files) - len(todo)
+    pending = [r for r in files if not (ck["items"].get(r, {}).get("state") == "done" and ck["items"][r].get("sig") == _sig(os.path.join(src, r)))]
+    resumed = len(files) - len(pending)
+    todo = pending[:LIMIT_FILES]  # at most this many per run; the rest is counted as left and picked up by the next run
     emit(id="start", text=f"{len(files)} file(s) in the folder; {resumed} already done, {len(todo)} to do", state="info")
-    mine = {v.get("out") for v in ck["items"].values()}
     stems = {}
     for r in files:
         stems[os.path.splitext(r)[0]] = stems.get(os.path.splitext(r)[0], 0) + 1
@@ -152,12 +152,13 @@ def run(src, out, task, ask, emit, cancel, redact=lambda t: t, fill=lambda t: t)
         label = f"{i}/{len(todo)} {rel}"
         emit(id=rel, text=label, state="run")
         full = os.path.join(src, rel)
+        sig0 = _sig(full)  # the version that is read: the result is recorded against this one
         try:
             text = read_text(full).strip()
             if not text:
                 raise Unreadable("the file has no text")
         except Exception as e:  # any one bad file (a Word file without text, a damaged PDF...) is skipped, never the whole run
-            ck["items"][rel] = {"state": "skipped", "sig": _sig(full), "error": str(e)[:120]}
+            ck["items"][rel] = {"state": "skipped", "sig": sig0, "error": str(e)[:120]}
             _save(cpath, ck)
             stats["skipped"] += 1
             emit(id=rel, text=f"{label}: skipped, {str(e)[:100]}", state="fail")
@@ -186,7 +187,7 @@ def run(src, out, task, ask, emit, cancel, redact=lambda t: t, fill=lambda t: t)
             break
         if answer is None:
             stats["failed"] += 1
-            ck["items"][rel] = {"state": "failed", "sig": _sig(full), "error": str(err)[:120]}
+            ck["items"][rel] = {"state": "failed", "sig": sig0, "error": str(err)[:120]}
             _save(cpath, ck)
             emit(id=rel, text=f"{label}: failed, {str(err)[:100]}", state="fail")
             streak = streak + 1 if getattr(err, "status", 0) in (0, 402, 429, -1, 503) else 0
@@ -195,11 +196,17 @@ def run(src, out, task, ask, emit, cancel, redact=lambda t: t, fill=lambda t: t)
                 break
             continue
         streak = 0
+        if _sig(full) != sig0:  # the file changed while the answer was being made: that answer is about older text
+            ck["items"][rel] = {"state": "failed", "sig": sig0, "error": "changed while it was being read"}
+            _save(cpath, ck)
+            stats["failed"] += 1
+            emit(id=rel, text=f"{label}: the file changed while it was read; it will be done again next run", state="fail")
+            continue
         result = fill(answer.strip()) + ("\n\n(Only the start and end of a long file were read.)" if cut else "")
         stem = rel if stems.get(os.path.splitext(rel)[0], 0) > 1 else os.path.splitext(rel)[0]  # Notes.pdf and Notes.docx must not share one result
-        name = _write_new(dest, stem + f".{suffix}.md", f"# {rel}\n\n{result}\n", mine)
-        mine.add(name)
-        ck["items"][rel] = {"state": "done", "sig": _sig(full), "out": name}
+        own = {ck["items"].get(rel, {}).get("out")}  # only this file's own earlier result may be replaced, never another file's
+        name = _write_new(dest, stem + f".{suffix}.md", f"# {rel}\n\n{result}\n", own)
+        ck["items"][rel] = {"state": "done", "sig": sig0, "out": name}
         _save(cpath, ck)  # after the result file exists: a crash between the two only redoes this one file
         stats["done"] += 1
         emit(id=rel, text=f"{label}: done", state="ok")
@@ -212,9 +219,10 @@ def run(src, out, task, ask, emit, cancel, redact=lambda t: t, fill=lambda t: t)
                         rows += [f"{ln.strip()}  ({rel})" for ln in f.read().splitlines()[2:] if "|" in ln]
                 except OSError:  # the user deleted that result file: it is left out of the list
                     continue
-        if rows:
-            _write_new(dest, "ALL-deadlines.md", "# All deadlines\n\n" + "\n".join(sorted(rows)) + "\n", {"ALL-deadlines.md"})
-    stats["left"] = len([r for r in files if ck["items"].get(r, {}).get("state") not in ("done", "skipped")])
+        if any(v.get("state") == "done" for v in ck["items"].values()):  # also when none are left: a removed deadline must leave the list
+            ck["aggregate"] = _write_new(dest, "ALL-deadlines.md", "# All deadlines\n\n" + ("\n".join(sorted(rows)) if rows else "(none found)") + "\n", {ck.get("aggregate")})
+            _save(cpath, ck)
+    stats["left"] = len([r for r in files if not (ck["items"].get(r, {}).get("state") in ("done", "skipped") and ck["items"][r].get("sig") == _sig(os.path.join(src, r)))])
     return stats
 
 
@@ -344,6 +352,31 @@ def selftest():
         outs = sorted(os.listdir(o2 + "/summarize"))
         assert "Notes.txt.summary.md" in outs and "Notes.md.summary.md" in outs and r6["done"] == 3 and r6["skipped"] == 1, (outs, r6)
         assert any("=== {{name}}.txt ===" in g for g in got) and not any("Jane" in g for g in got)
+        # one source never replaces another's result; a file changed mid-answer is redone; files past the per-run limit stay "left"
+        s3, o3 = t + "/trio", t + "/trio-out"; os.makedirs(s3); os.makedirs(o3)
+        for n in ("a.md", "a.txt", "a.txt.md"): open(f"{s3}/{n}", "w").write(n)
+        r7 = run(s3, o3, "summarize", lambda p: "S", ev, threading.Event())
+        files3 = [f for f in os.listdir(o3 + "/summarize") if f.endswith(".md")]
+        assert r7["done"] == 3 and len(files3) == 3, (r7, files3)
+        os.makedirs(t + "/edit"); open(t + "/edit/f.txt", "w").write("v1")
+        r8 = run(t + "/edit", t + "/edit-out", "summarize", lambda p: (open(t + "/edit/f.txt", "w").write("version two"), "S")[1], ev, threading.Event())
+        assert r8["failed"] == 1 and r8["left"] == 1, r8
+        global LIMIT_FILES
+        LIMIT_FILES, old_limit = 2, LIMIT_FILES
+        s4 = t + "/many"; os.makedirs(s4)
+        for i in range(3): open(f"{s4}/f{i}.txt", "w").write("x")
+        r9 = run(s4, t + "/many-out", "summarize", lambda p: "S", ev, threading.Event())
+        r10 = run(s4, t + "/many-out", "summarize", lambda p: "S", ev, threading.Event())
+        LIMIT_FILES = old_limit
+        assert r9["done"] == 2 and r9["left"] == 1 and r10["done"] == 1 and r10["left"] == 0, (r9, r10)
+        # the combined deadline list never replaces the user's own file and follows the results when none remain
+        s5, o5 = t + "/dl", t + "/dl-out"; os.makedirs(s5); os.makedirs(o5 + "/deadlines")
+        open(s5 + "/a.txt", "w").write("a"); open(o5 + "/deadlines/ALL-deadlines.md", "w").write("USERS")
+        run(s5, o5, "deadlines", lambda p: "2026-03-01 | exam", ev, threading.Event())
+        assert open(o5 + "/deadlines/ALL-deadlines.md").read() == "USERS" and "exam" in open(o5 + "/deadlines/ALL-deadlines-1.md").read()
+        time.sleep(0.01); open(s5 + "/a.txt", "w").write("a changed")
+        run(s5, o5, "deadlines", lambda p: "none", ev, threading.Event())
+        assert "exam" not in open(o5 + "/deadlines/ALL-deadlines-1.md").read()
         # refusals
         for bad_out in (src + "/x", src, t + "/Confidential/o"):
             try: run(src, bad_out, "summarize", ask, ev, threading.Event()); raise AssertionError(bad_out)

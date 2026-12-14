@@ -573,7 +573,7 @@ $("free-setup").addEventListener("click", () => {
   document.querySelector('input[name="backend"][value="multi"]').checked = true;
   const by = new Map(providerList.map((p) => [p.id, p]));
   providerList = [...FREE_ORDER.map((id) => ({ ...by.get(id), enabled: true })), ...providerList.filter((p) => !FREE_ORDER.includes(p.id)).map((p) => ({ ...p, enabled: false }))];
-  providerList.find((p) => p.id === "openrouter").model ||= "openrouter/free";
+  { const or = providerList.find((p) => p.id === "openrouter"); if (!/(:free|^openrouter\/free)$/.test(or.model || "")) or.model = "openrouter/free"; } // keep a free model, replace a paid one
   showKeyBox();
   say("Free setup chosen: add a key for each service you want (Ollama needs none), then Save.", false);
 });
