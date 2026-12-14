@@ -192,3 +192,5 @@ async function loadStorage() {
 
 show(new URLSearchParams(location.search).get("tab") || "usage");
 load();
+
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented) window.close(); });

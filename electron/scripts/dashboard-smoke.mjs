@@ -3,6 +3,7 @@
 import { BrowserWindow, app, ipcMain } from "electron";
 import { join } from "node:path";
 import { aggregate, advice, parseEvents, chatRow, chatMarkdown, safeChatId, walkSize, spendState } from "../dist/companion-dashboard.js";
+import { UNNAMED } from "./a11y.mjs";
 const here = import.meta.dirname, failures = [];
 const check = (name, ok, extra = "") => { console.log(ok ? "  ok  " : "  FAIL", name, ok ? "" : extra); if (!ok) failures.push(name); };
 
@@ -72,6 +73,7 @@ app.whenReady().then(async () => {
   await wait(300);
   const st = await js(`document.getElementById('storage').innerText`);
   check("arrow keys move between tabs; Storage shows sizes and what each is", (await js(`document.getElementById('t-storage').getAttribute('aria-selected')`)) === "true" && st.includes("2 KB") && st.includes("5.0 MB") && (await js(`document.getElementById('p-storage').innerText`)).includes("details.json"), st);
+  check("every visible control on the dashboard has a name, and ids are unique", (await js(UNNAMED)).length === 0 && (await js(`new Set([...document.querySelectorAll('[id]')].map(e => e.id)).size === document.querySelectorAll('[id]').length`)), JSON.stringify(await js(UNNAMED)));
   check("no script errors", errs.length === 0, errs.join("|"));
   console.log(failures.length ? `${failures.length} FAILED` : "all ok");
   app.exit(failures.length ? 1 : 0);

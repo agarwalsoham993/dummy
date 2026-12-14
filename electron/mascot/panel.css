@@ -11,6 +11,7 @@
   :root { --bg: #faf9f5; --bg-2: #f0eee6; --line: #e1ddd2; --text: #1f1e1d; --muted: #6f6b62; --user: #efe6dc;
     --code: #efece4; --shadow: 0 8px 24px rgba(40, 30, 20, .18); --error: #b3261e; color-scheme: light; }
 }
+html { font-size: calc(16px * var(--ts, 1)); }
 html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
 body { font: .84375rem/1.5 "Inter", system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text); }
 [hidden] { display: none !important; }
@@ -43,7 +44,7 @@ body[data-h="left"] .row { flex-direction: row-reverse; }
 
 /* ---------- panel ---------- */
 #panel {
-  width: 340px; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line);
+  width: calc(340px * var(--ts, 1)); display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line);
   border-radius: 16px; box-shadow: var(--shadow); overflow: hidden;
   animation: panel-in .2s cubic-bezier(.2, .9, .3, 1.15) both;
 }
@@ -67,19 +68,19 @@ body.busy .dot { background: var(--accent); }
 /* ---------- previous chats ---------- */
 #chats { max-height: 340px; overflow-y: auto; padding: 0 8px 8px; }
 .chats-head { padding: 2px 6px 6px; font-weight: 600; }
-.muted { color: var(--muted); font-weight: 400; font-size: 12px; }
+.muted { color: var(--muted); font-weight: 400; font-size: calc(12px * var(--ts, 1)); }
 .chat-row { display: flex; align-items: center; gap: 4px; border-radius: 9px; padding: 2px 2px 2px 8px; }
 .chat-row:hover, .chat-row.current { background: var(--bg-2); }
 .chat-open { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 5px 0; cursor: pointer; }
 .chat-open b { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-open span { font-size: 11.5px; color: var(--muted); }
-.chat-row .icon { padding: 4px; font-size: 14px; line-height: 1; }
+.chat-open span { font-size: calc(11.5px * var(--ts, 1)); color: var(--muted); }
+.chat-row .icon { padding: 4px; font-size: calc(14px * var(--ts, 1)); line-height: 1; }
 .chat-row .star.on { color: #e7b84b; }
 .chat-empty { color: var(--muted); padding: 10px 6px; }
 #chats-btn[aria-pressed="true"] { color: var(--accent); }
 
 /* ---------- conversation ---------- */
-#log { position: relative; max-height: 340px; overflow-y: auto; padding: 2px 14px 10px; display: flex; flex-direction: column; gap: 10px; user-select: text; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+#log { position: relative; max-height: calc(340px * var(--ts, 1)); overflow-y: auto; padding: 2px 14px 10px; display: flex; flex-direction: column; gap: 10px; user-select: text; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 #panel.compact #head, #panel.compact #log { display: none; }
 .empty { display: flex; flex-direction: column; gap: 3px; color: var(--muted); padding: 2px 0 4px; }
 .empty b { color: var(--text); font-weight: 600; }
@@ -105,8 +106,8 @@ body.busy .dot { background: var(--accent); }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }
 .md p { margin: 0 0 8px; }
-.md h1, .md h2, .md h3 { font-size: 14px; margin: 10px 0 4px; font-weight: 650; }
-.md h1 { font-size: 15px; }
+.md h1, .md h2, .md h3 { font-size: calc(14px * var(--ts, 1)); margin: 10px 0 4px; font-weight: 650; }
+.md h1 { font-size: calc(15px * var(--ts, 1)); }
 .md ul, .md ol { margin: 0 0 8px; padding-left: 20px; }
 .md li { margin: 2px 0; }
 .md li::marker { color: var(--muted); }
@@ -116,7 +117,7 @@ body.busy .dot { background: var(--accent); }
 .md blockquote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
 .md .table { overflow-x: auto; margin: 0 0 8px; border: 1px solid var(--line); border-radius: 10px; }
-.md table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.md table { border-collapse: collapse; width: 100%; font-size: calc(12.5px * var(--ts, 1)); }
 .md th, .md td { padding: 5px 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
 .md th { background: var(--bg-2); font-weight: 600; }
 .md tr:last-child td { border-bottom: 0; }
@@ -124,13 +125,13 @@ body.busy .dot { background: var(--accent); }
 
 /* note files named in the answer */
 #files { display: flex; flex-wrap: wrap; gap: 6px; }
-.file { display: flex; align-items: center; gap: 6px; max-width: 100%; background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px; padding: 4px 9px; cursor: grab; font-size: 12.5px; }
+.file { display: flex; align-items: center; gap: 6px; max-width: 100%; background: var(--bg-2); border: 1px solid var(--line); border-radius: 9px; padding: 4px 9px; cursor: grab; font-size: calc(12.5px * var(--ts, 1)); }
 .file:hover { border-color: var(--accent); }
 .file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file::before { content: ""; flex: none; width: 10px; height: 13px; border-radius: 2px; background: linear-gradient(135deg, var(--muted) 70%, var(--line) 70%); }
 #actions { display: flex; gap: 6px; margin-top: -4px; }
 
-.chip { background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 3px 11px; cursor: pointer; font-size: 12.5px; color: var(--muted); transition: border-color .15s, color .15s; }
+.chip { background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 3px 11px; cursor: pointer; font-size: calc(12.5px * var(--ts, 1)); color: var(--muted); transition: border-color .15s, color .15s; }
 .chip:hover { color: var(--text); border-color: var(--muted); }
 .chip.accent { background: var(--btn); border-color: var(--btn); color: #fff; }
 .chip.accent:hover { background: var(--btn-hover); border-color: var(--btn-hover); }
@@ -140,9 +141,9 @@ body.busy .dot { background: var(--accent); }
 .card { margin: 10px 12px 0; padding: 10px 12px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; }
 #panel.compact .card { margin: 0; border: 0; background: transparent; padding: 12px 14px; }
 #act { border-color: var(--accent); }
-.card-label { font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+.card-label { font-size: calc(12px * var(--ts, 1)); color: var(--muted); margin-bottom: 3px; }
 #act-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; }
-#act.overview #act-text { max-height: 260px; font-size: 12.5px; line-height: 1.55; }
+#act.overview #act-text { max-height: 260px; font-size: calc(12.5px * var(--ts, 1)); line-height: 1.55; }
 .card-buttons { display: flex; gap: 6px; justify-content: flex-end; margin-top: 9px; }
 
 /* ---------- composer ---------- */
@@ -156,13 +157,13 @@ body.busy .dot { background: var(--accent); }
 .send:active { transform: scale(.94); }
 .send:disabled { opacity: .35; cursor: default; }
 .tools { display: flex; gap: 4px; align-items: center; margin-top: 7px; }
-.tool { display: flex; align-items: center; gap: 5px; background: none; border: 0; border-radius: 8px; padding: 4px 8px; cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.tool { display: flex; align-items: center; gap: 5px; background: none; border: 0; border-radius: 8px; padding: 4px 8px; cursor: pointer; color: var(--muted); font-size: calc(12.5px * var(--ts, 1)); }
 .tool:hover { background: var(--bg-2); color: var(--text); }
 .tool.live, .tool[aria-pressed="true"] { background: var(--btn); color: #fff; }
 #mascot { touch-action: none; }
 #mascot.dragging { cursor: grabbing; }
 .tool svg { width: 14px; height: 14px; }
-#shot-chip { margin-left: auto; font-size: 12px; color: var(--muted); }
+#shot-chip { margin-left: auto; font-size: calc(12px * var(--ts, 1)); color: var(--muted); }
 #shot-chip button { background: none; border: 0; color: inherit; cursor: pointer; }
 button:focus-visible, select:focus-visible, textarea:focus-visible, .chip:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
@@ -184,16 +185,16 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .chip:focus-
 
 /* ---------- permission mode + usage dial ---------- */
 .meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; }
-#perm { background: var(--bg-2); color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; font-size: 12px; max-width: 70%; }
+#perm { background: var(--bg-2); color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; font-size: calc(12px * var(--ts, 1)); max-width: 70%; }
 #perm:hover, #perm:focus-visible { color: var(--text); }
-.dial { display: flex; align-items: center; gap: 5px; background: none; border: 0; border-radius: 8px; padding: 3px 6px; cursor: pointer; color: var(--muted); font-size: 12px; }
+.dial { display: flex; align-items: center; gap: 5px; background: none; border: 0; border-radius: 8px; padding: 3px 6px; cursor: pointer; color: var(--muted); font-size: calc(12px * var(--ts, 1)); }
 .dial:hover { background: var(--bg-2); color: var(--text); }
 .dial svg { width: 16px; height: 16px; transform: rotate(-90deg); fill: none; stroke-width: 3; }
 .dial .track { stroke: var(--line); }
 .dial .arc { stroke: var(--accent); stroke-dasharray: 0 100; stroke-linecap: round; }
 .dial.warn .arc { stroke: var(--error); }
 .dial.warn { color: var(--error); }
-#usage-pop { white-space: pre-wrap; margin-top: 4px; padding: 6px 8px; font-size: 11.5px; color: var(--muted); background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px; }
+#usage-pop { white-space: pre-wrap; margin-top: 4px; padding: 6px 8px; font-size: calc(11.5px * var(--ts, 1)); color: var(--muted); background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px; }
 
 /* the ear: shown whenever the microphone is open for the wake name */
 #ear { position: absolute; top: 2px; right: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); pointer-events: none; }
@@ -203,9 +204,9 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .chip:focus-
 #fb-box { margin-top: 6px; padding: 8px; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; gap: 6px; }
 #fb-box select, #fb-box textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; font: inherit; }
 #fb-box textarea { resize: vertical; min-height: 3.6em; }
-#fb-note { color: var(--muted); font-size: 11px; }
+#fb-note { color: var(--muted); font-size: calc(11px * var(--ts, 1)); }
 .fb-row { display: flex; gap: 6px; align-items: center; }
-#fb-state { color: var(--muted); font-size: 11.5px; }
+#fb-state { color: var(--muted); font-size: calc(11.5px * var(--ts, 1)); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* header: screenshot and control next to the name; mic inside the composer; thumbs under an answer */
@@ -217,11 +218,19 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .chip:focus-
 .tools:has(#shot-chip[hidden]) { display: none; }
 
 /* the work log under an answer */
-.work { margin-top: 8px; font-size: 12px; opacity: 0.9; }
+.work { margin-top: 8px; font-size: calc(12px * var(--ts, 1)); opacity: 0.9; }
 .work summary { cursor: pointer; color: var(--muted, #aaa); }
 .work ul { list-style: none; margin: 4px 0 0; padding: 0; }
 .work li { margin: 2px 0; word-break: break-word; }
 .work li.fail { color: #ff8a80; }
 .work li.ok { color: inherit; }
 .work li.run { opacity: 0.75; }
-.via { margin-top: 6px; font-size: 11px; color: var(--muted, #aaa); }
+.via { margin-top: 6px; font-size: calc(11px * var(--ts, 1)); color: var(--muted, #aaa); }
+
+/* high contrast: stronger lines and secondary text; the system's forced colours keep every control visible */
+@media (prefers-contrast: more) { :root { --line: #8a867c; --muted: #d8d4c8; } }
+@media (prefers-contrast: more) and (prefers-color-scheme: light) { :root { --line: #5a564e; --muted: #3a372f; } }
+@media (forced-colors: active) {
+  button, select, textarea, .chip, .composer { border: 1px solid ButtonText; }
+  button:focus-visible, select:focus-visible, textarea:focus-visible, #mascot:focus-visible { outline: 3px solid Highlight; }
+}

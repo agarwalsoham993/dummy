@@ -17,7 +17,7 @@ import { allowedFolder, startBatch, BATCH_TASKS, type BatchTask } from "./compan
 import { abortAct, act, askApproval, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
 import {
   addKey, fetchModels, hasSecret, isFirstRun, listKeys, loadSettings, readKey, readSecret, removeKey, renameKey, saveSecret,
-  saveSettings, updateKey, type Backend, type Settings,
+  saveSettings, TEXT_SCALE, updateKey, type Backend, type Settings,
   cleanProviders, hasProviderKey, readProviderKey, saveProviderKey,
 } from "./companion-settings.js";
 
@@ -197,7 +197,7 @@ unplugged = onBatteryNow();
 
 function sendPrefs() {
   win?.webContents.send("prefs", { activity: effectiveActivity(settings.activity, saving()), battery: saving(), climb: settings.roam, screen: screenModeOn(), permission: settings.permission,
-    listening: listenState() === "listening", name: settings.name, screenControl: features().screenControl }); // the ear mark: only while the microphone is open for the name
+    textScale: TEXT_SCALE[settings.textSize] ?? 1, listening: listenState() === "listening", name: settings.name, screenControl: features().screenControl }); // the ear mark: only while the microphone is open for the name
 }
 
 function fit(width: number, height: number, open: boolean, form: boolean) {
@@ -1351,6 +1351,7 @@ function registerIpc() {
       wakeNames: wakeNames,
       name: cleanName(r.name),
       permission: settings.permission,
+      textSize: r.textSize === "large" || r.textSize === "larger" ? r.textSize : "normal",
       dailyLimit: Math.max(0, Math.min(1_000_000, Math.floor(Number(r.dailyLimit)) || 0)),
     });
     const auto = (raw as { autostart?: unknown }).autostart;

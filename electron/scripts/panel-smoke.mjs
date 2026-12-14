@@ -1,6 +1,7 @@
 // The permission selector and usage dial in the chat panel, against a stand-in bridge. Run: electron scripts/panel-smoke.mjs
 import { BrowserWindow, app, ipcMain } from "electron";
 import { join } from "node:path";
+import { UNNAMED } from "./a11y.mjs";
 const here = import.meta.dirname, failures = [];
 const check = (name, ok, extra = "") => { console.log(ok ? "  ok  " : "  FAIL", name, ok ? "" : extra); if (!ok) failures.push(name); };
 const sent = [];
@@ -67,6 +68,13 @@ app.whenReady().then(async () => {
   await js(`input.value = '/chats'; form.requestSubmit()`);
   await wait(200);
   check("typing /chats opens the dashboard on that tab instead of asking the model", opened.join() === "chats" && (await js(`input.value`)) === "");
+  await js(`document.getElementById('log').innerHTML = ''; for (const t of ['A long answer that has to wrap onto many lines when the text is large, with a veryveryveryverylongwordthatcouldoverflowthepanel inside it. '.repeat(6)]) { const d = document.createElement('div'); d.className = 'msg bot'; d.textContent = t; document.getElementById('log').append(d); }`);
+  const before = await js(`({ w: document.getElementById('stage').offsetWidth, f: parseFloat(getComputedStyle(document.querySelector('.msg')).fontSize) })`);
+  w.webContents.send("prefs", { textScale: 1.4 });
+  await wait(300);
+  const after = await js(`(() => { const p = document.getElementById('panel'), r = p.getBoundingClientRect(); return { w: document.getElementById('stage').offsetWidth, f: parseFloat(getComputedStyle(document.querySelector('.msg')).fontSize), over: p.scrollWidth > p.clientWidth + 1, out: [...document.querySelectorAll('#head button, #form button')].filter((b) => b.getClientRects().length && (b.getBoundingClientRect().right > r.right + 1 || b.getBoundingClientRect().left < r.left - 1)).length, logFits: document.getElementById('log').clientWidth <= p.clientWidth }; })()`);
+  check("text size 140%: the text and the panel grow by that factor, and no button or word is cut off sideways", after.f / before.f > 1.35 && after.w / before.w > 1.3 && !after.over && after.out === 0 && after.logFits, JSON.stringify({ before, after }));
+  check("every control in the chat panel has a name a screen reader can speak", (await js(UNNAMED)).length === 0, JSON.stringify(await js(UNNAMED)));
   console.log(failures.length ? `${failures.length} FAILED` : "all ok");
   app.exit(failures.length ? 1 : 0);
 });

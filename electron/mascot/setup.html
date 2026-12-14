@@ -55,7 +55,7 @@
 
   <fieldset id="key-box">
     <legend id="key-label">Key</legend>
-    <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste here">
+    <input id="key" aria-label="Claude Code token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste here">
     <small id="key-state" class="muted"></small>
     <label id="model-row" class="row"><span>Model (optional)</span><input id="model" placeholder="default (Gemini: gemini-flash-lite-latest, Claude: haiku)"></label>
   </fieldset>
@@ -67,8 +67,8 @@
     <div class="key-add">
       <div class="group-label">Add a key</div>
       <div class="row">
-        <input id="new-key-name" type="text" autocomplete="off" placeholder="Key name">
-        <input id="new-key-value" type="password" autocomplete="off" spellcheck="false" placeholder="Paste API key">
+        <input id="new-key-name" aria-label="Name for the new Gemini key" type="text" autocomplete="off" placeholder="Key name">
+        <input id="new-key-value" aria-label="Gemini API key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste API key">
         <button id="add-key" type="button">Add</button>
       </div>
     </div>
@@ -111,6 +111,16 @@
       <small>It reads only the tool name from Claude Code's own log files on this computer; nothing is sent anywhere.</small></span></label>
     <label class="row"><input id="water" type="checkbox"> <span><b>Drink-water reminder, hourly</b></span></label>
     <div class="btns"><button type="button" data-action="corner">Put Dom back in the corner</button></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Text size</legend>
+    <div class="group" role="radiogroup" aria-label="Text size in the chat panel">
+      <label class="opt"><input type="radio" name="textSize" value="normal"> <span>Normal</span></label>
+      <label class="opt"><input type="radio" name="textSize" value="large"> <span>Large</span></label>
+      <label class="opt"><input type="radio" name="textSize" value="larger"> <span>Larger</span></label>
+    </div>
+    <small class="muted">Makes the chat panel's text bigger; the panel grows with it and scrolls instead of cutting anything off.</small>
   </fieldset>
 
   <fieldset>

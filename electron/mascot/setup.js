@@ -301,6 +301,7 @@ function collect() {
     providers: providerList.map(({ id, enabled, model, capDay, capMonth }) => ({ id, enabled, model, capDay, capMonth })),
     model: $("model").value,
     models: order.map(({ keyId, model }) => ({ keyId, model })),
+    textSize: document.querySelector('input[name="textSize"]:checked')?.value ?? "normal",
     dailyLimit: Number($("dailyLimit").value) || 0,
     batterySaver: $("batterySaver").checked,
     wake: $("wake").checked,
@@ -359,6 +360,7 @@ async function load() {
   order = Array.isArray(settings.models) ? settings.models.map((m) => ({ keyId: m.keyId, model: m.model })) : [];
   if (data.firstRun) $("intro").textContent = "Welcome. Choose what answers your questions and what it may use, then Save. You can change this later from the tray icon (Setup…).";
   document.querySelector(`input[name="backend"][value="${settings.backend}"]`).checked = true;
+  (document.querySelector(`input[name="textSize"][value="${settings.textSize}"]`) ?? document.querySelector('input[name="textSize"][value="normal"]')).checked = true;
   $("model").value = settings.model;
   $("dailyLimit").value = settings.dailyLimit ? String(settings.dailyLimit) : "";
   $("batterySaver").checked = settings.batterySaver !== false;
@@ -533,7 +535,7 @@ function renderProviders() {
     const tools = document.createElement("div");
     tools.className = "tools";
     if (spec.key) {
-      const k = document.createElement("input"); k.type = "password"; k.placeholder = spec.key; k.autocomplete = "off"; k.spellcheck = false;
+      const k = document.createElement("input"); k.type = "password"; k.placeholder = spec.key; k.setAttribute("aria-label", spec.label + " key"); k.autocomplete = "off"; k.spellcheck = false;
       const sv = document.createElement("button"); sv.type = "button"; sv.textContent = "Save key";
       sv.addEventListener("click", async () => {
         const r = await window.setup.providerKey(p.id, k.value);
@@ -543,7 +545,7 @@ function renderProviders() {
       tools.append(k, sv);
     }
     if (spec.model) {
-      const m = document.createElement("input"); m.type = "text"; m.value = p.model; m.placeholder = spec.model; m.maxLength = 100; m.spellcheck = false;
+      const m = document.createElement("input"); m.type = "text"; m.value = p.model; m.placeholder = spec.model; m.setAttribute("aria-label", spec.label + " model"); m.maxLength = 100; m.spellcheck = false;
       m.addEventListener("input", () => { p.model = m.value; });
       tools.append(m);
     }
@@ -576,3 +578,5 @@ $("free-setup").addEventListener("click", () => {
   say("Free setup chosen: add a key for each service you want (Ollama needs none), then Save.", false);
 });
 $("open-dashboard").addEventListener("click", () => window.setup.action("open-dashboard"));
+
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented) window.close(); }); // keyboard: Escape closes this window

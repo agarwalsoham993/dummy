@@ -34,6 +34,7 @@ export interface Settings {
   wake: boolean; // listen (on this computer only) for the name below and then take a spoken request
   name: string; // what the assistant is called (shown everywhere, answered to by voice)
   wakeNames: string; // the name(s) Dom answers to, e.g. "claude, clawed"
+  textSize: "normal" | "large" | "larger"; // scale of the chat panel's text: 1, 1.2, 1.4 (the window sizes itself to the page, so nothing clips)
   dailyLimit: number; // requests per day the usage dial counts against when Google has not said (0 = unknown)
 }
 
@@ -51,6 +52,7 @@ const DEFAULTS: Settings = {
   providers: FREE_FIRST,
   models: [],
   permission: "plan",
+  textSize: "normal",
   dailyLimit: 0,
   wake: false,
   name: "Dom",
@@ -261,3 +263,5 @@ export function readSecret(backend: Backend): string {
     return "";
   }
 }
+
+export const TEXT_SCALE = { normal: 1, large: 1.2, larger: 1.4 } as const;

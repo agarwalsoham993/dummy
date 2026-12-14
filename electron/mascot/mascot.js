@@ -397,6 +397,7 @@ let prefs = { activity: "normal", climb: true, screen: false };
 const controlBtn = $("control");
 window.companion.onPrefs((p) => {
   prefs = { ...prefs, ...p };
+  if (p.textScale) document.documentElement.style.setProperty("--ts", String(Math.min(1.6, Math.max(1, Number(p.textScale) || 1)))); // the window follows the page size
   if ("battery" in p && p.battery !== onBattery) { onBattery = Boolean(p.battery); applyFps(); }
   controlBtn.setAttribute("aria-pressed", String(prefs.screen));
   input.placeholder = "Ask or tell me what to do…"; // Control is only access to the screen: the same chat either way
