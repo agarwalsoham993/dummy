@@ -219,6 +219,7 @@ def clear(what):
             if spend:
                 _usage_save({"limits": {}, "counts": {}, "spend": spend})
         rm(EVENTS)
+        rm(ANSWERS)
         rm(MIRROR, True)
         rm(LOGS, True)
         rm(TIMINGS)

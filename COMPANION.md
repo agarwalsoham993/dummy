@@ -133,7 +133,7 @@ or the panel by its header) and remembers where you left it.
 ## Several providers at once
 
 In Setup choose **Several providers at once** and connect any of: agy, Claude Code, Codex (all three Linux only), Gemini API,
-OpenRouter and Cohere. The list order is the priority. For each request Dom uses the first provider that can do the job:
+OpenRouter, Cohere and Ollama (a model on this computer). The list order is the priority. For each request Dom uses the first provider that can do the job:
 enabled, has a key, can read a screenshot when one is attached (agy and Codex are text only; voice input is Gemini only).
 If it fails (quota, overload, bad key, no answer in time) the next one answers, and the failed one goes to the back for a
 while (2 minutes after a quota error, 10 after "no credit", an hour after a rejected key) so the next questions do not wait
@@ -159,6 +159,80 @@ sign-ins; open or clear what is safe to clear). Open them from the tray (Dashboa
 
 **Pasting.** Ctrl+V of an image in the chat box attaches it like a screenshot. Pasted text of 500 characters or more stays out of
 the box as a `[Pasted text #1 · N chars]` chip and the full text goes with the question (up to 20,000 characters).
+
+## No subscription needed (free-first)
+
+Setup opens with **No subscription needed**: links to get each free key, plain limits, and one button, **Use the free setup**, that turns on
+Gemini, OpenRouter, Cohere and Ollama in that order and leaves Claude Code, Codex and agy off (add them in Setup only if you already have them).
+New installs start this way. Order of use: the first provider in your list that can do the job; a failed one goes to the back for a while.
+
+| Provider | What you need | Limit (from the provider's own docs, read 2026-12-15) |
+|---|---|---|
+| Gemini API | free key, aistudio.google.com/apikey | Google sets and changes it; **not verified here**, AI Studio shows yours |
+| OpenRouter | free key; Dom asks for `openrouter/free` (its router over free models) | 50 requests a day without credit, 1,000 a day after buying credit |
+| Cohere | trial key | 20 requests a minute, 1,000 a month; trial keys are for testing, not commercial use |
+| Ollama | install from ollama.com, `ollama pull llama3.2` | none; slower; works offline and on a Mac |
+
+**Ollama** (`pii/providers.py`): Dom finds it at `127.0.0.1:11434` (`COMPANION_OLLAMA_URL` changes it in tests), lists installed models (`/api/tags`) and
+asks each whether it has `vision` (`/api/show`); a screenshot only goes to a model that does. It is **always the last fallback**, whatever the saved
+order, so Dom still answers on a plane or when every free quota is used.
+
+**Cost guard.** Only OpenRouter can charge, and only for a model without `:free`. Dom reads the cost each answer reports, adds it up per day and
+per month, and skips OpenRouter once a cap is reached (default **$0.50 a day, $5 a month**; change in Setup > Providers; 0 means never spend). The next
+provider answers. The dashboard shows spend against the cap and "PAUSED". One request can overshoot a cap by its own cost. Free models never count.
+Clear cache keeps the spend record, so it cannot be used to lift a cap. A different model per task is already possible through the per-task order
+(`routing`); not exposed in Setup.
+
+## What data Dom uses and why
+
+| Data | Where | Why | Leaves the computer? |
+|---|---|---|---|
+| Your question, recent turns | chat file `~/.local/share/claude-companion/chats/` (redacted, 0600) | so a follow-up makes sense | Yes, to the provider that answers: the last turns (6,000 characters; only the newest 2 answers in full, older ones cut to 300) or a summary |
+| Chat summaries | in the chat file | cheaper than resending old turns | Made by the small Gemini model (needs a Gemini key) |
+| Your notes | redacted copy in the cache folder | answer about you | Only when the question is about you, and then only the matching paragraphs: up to 4 notes, 1,800 characters each, 6,000 in all (before: up to 6,000 each, 10,000 in all) |
+| Answer cache | `cache/answers.json` (0600) | the same prompt is answered once: 200 entries, 7 days; never with a screenshot, in Setup's Test, or for time-bound or "give me something new" questions | No. Cleared by **Clear cache** |
+| Usage and spend | `usage.json`, `events.jsonl` | dashboard, caps | No (counts and timings, never text) |
+| Screenshot | not kept | the Screen button and Control | Yes, as it is (not redacted), with that one question |
+| Voice | not kept | Speak | Yes, to Gemini |
+| Folder runs | files you choose; results and `.dom-batch.json` in the folder you choose | /batch | Yes: up to 24,000 characters of each file (redacted) to the provider that answers |
+| Keys | system keyring (Electron safeStorage: Keychain on a Mac) | sign in to providers | Only to their own provider |
+| Your details file | read by `pii/pii.py` only | hide and fill personal details | Never: only `{{placeholders}}` leave |
+| `Confidential/` folders | never opened, listed or searched, by chat or folder runs | | No |
+
+Free tiers can use what you send to improve their products (Google says so for its free Gemini tier; check each provider's terms: I did not verify OpenRouter's
+or Cohere's data terms). With only Ollama nothing leaves the computer.
+
+**Measured on synthetic data** (`npm run bench:ctx`, fake provider, tokens estimated as characters / 4, not a real tokenizer):
+a question that needs 4 of 6 long notes and a 10-turn chat: prompt **15,375 -> 10,977 characters (-29%)**, about 3,843 -> 2,744 tokens.
+40 questions drawn from 10 distinct ones: **40 -> 10 requests** with the cache (a real person's repeat rate will differ; not measured on real use).
+
+## Run on a folder (`/batch`)
+
+Type `/batch` in the chat: pick the folder with the files, a folder for the results, and what to make: **Summaries**, **Flashcards** or **Deadlines**
+(one combined `ALL-deadlines.md` too). It reads `.txt .md .rst .csv .tex .docx` and PDFs with text (needs `pdftotext`: `apt install poppler-utils` or `brew install poppler`;
+scans need OCR first and are skipped with a reason). Results go to `<results>/<task>/` as new files; your originals are never touched, a results folder inside the source
+is refused, and a file that is already there and not Dom's own is never replaced (it gets `-1`). `/batch stop` or the **Stop** button saves the place.
+It is **resumable**: `.dom-batch.json` records each file; run `/batch` again with the same folders and only the missing or changed files are done (failed ones are retried).
+Each file goes through the normal provider fail-over (and so the spend cap); a file is retried twice, and two files in a row failing for quota, credit or no provider
+**pause** the run instead of hammering. Progress, failures and the final count show live in the work log. It is `pii/batch.py` run as its own process,
+so the chat stays usable; tests: `python3 pii/batch.py selftest` (resume, failure, collision, quota pause, refusals) and `node electron/scripts/batch-smoke.mjs`
+(whole path against a stand-in Ollama). Long files: only the first two thirds and the last third of 24,000 characters are read, and the result says so.
+
+## macOS
+
+The free path is the Mac story: Gemini, OpenRouter, Cohere over HTTPS and Ollama locally. CLI providers (agy, Claude Code, Codex) are hidden on a Mac.
+`install.sh` finds Homebrew in `/opt/homebrew/bin` and `/usr/local/bin`, refuses the Xcode stub `/usr/bin/python3` until the command line tools exist
+(`xcode-select --install`), builds `~/Applications/Dom.app` (menu bar, no Dock icon), and `--uninstall` also removes the login item. Update: run the install line again.
+Permissions: **Screen Recording** (asked on the first screenshot; if refused Dom opens the pane and says so), **Microphone** (asked before the first recording), keys in the **Keychain**.
+No Accessibility permission is needed because Control screen is Linux-only. The ad-hoc signed app changes its signature on every update, so macOS may ask for Screen Recording again.
+**Not run on a Mac by me.** What is tested: the system-dependent decisions with the system passed in (`node electron/scripts/platform-smoke.mjs`), the Setup, chat and dashboard windows on Linux, and
+`.github/workflows/mac.yml`, which runs these checks on `macos-latest` when the branch is pushed. Unverified until that run: the `.app` bundle, the permission prompts, Keychain, login item, `osascript` removal.
+
+## Accessibility: names, keyboard, contrast, text size
+
+Every control has a name (a test fails if one has none: Setup, chat panel, dashboard), Escape closes Setup and the dashboard as well as the chat, focus is visible everywhere,
+`prefers-reduced-motion` and `prefers-contrast: more` are followed, and Windows high-contrast (`forced-colors`) keeps borders and focus. **Settings > Text size** (Normal, Large 120%, Larger 140%) scales the chat panel's text and width;
+the window sizes itself from the page, so it grows instead of clipping and the conversation scrolls inside it (tested at 140%: no button or word cut off sideways). Reasoned, not run with a screen reader (VoiceOver, Orca): the roles and labels are there, how they sound is not checked.
 
 ## Control screen: fill forms and act on the screen
 
