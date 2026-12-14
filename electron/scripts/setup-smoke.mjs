@@ -35,7 +35,8 @@ app.whenReady().then(async () => {
   await js(`document.querySelector('input[name="backend"][value="multi"]').click()`);
   await wait(300);
   const rows = () => js(`[...document.querySelectorAll('#providers-list .prov b')].map(e => e.textContent)`);
-  check("choosing several providers shows all six, and the usage table", (await rows()).length === 6 && !(await js(`document.getElementById('usage-box').hidden`)) && (await js(`document.getElementById('usage-table').textContent`)).includes("paused 90s"), JSON.stringify(await rows()));
+  await js(`document.getElementById('open-dashboard').click()`);
+  check("choosing several providers shows all six, and a button that opens the dashboard", (await rows()).length === 6 && !(await js(`document.getElementById('usage-box').hidden`)) && (await js(`__calls()`)).some((c) => c[0] === "action" && c[1] === "open-dashboard"), JSON.stringify(await rows()));
   await js(`(() => { const r = [...document.querySelectorAll('#providers-list .prov')].find(x => x.textContent.includes('Cohere')); r.querySelector('input[type=password]').value = 'co-secret'; [...r.querySelectorAll('button')].find(b => b.textContent === 'Save key').click(); })()`);
   await wait(200);
   check("a provider key goes to the bridge once and the input is cleared", JSON.stringify(await js(`window.__calls().filter(c => c[0] === 'providerKey')`)) === '[["providerKey","cohere","<secret>"]]' && (await js(`[...document.querySelectorAll('#providers-list input[type=password]')].every(i => i.value === '')`)));

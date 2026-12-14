@@ -84,12 +84,12 @@ function workEnd(failed) {
 
 async function doIt() {
   if (busy) return;
-  const text = input.value.trim();
+  const text = expandPastes(input.value.trim());
   if (!text) return;
   touch();
   archive();
   addUser(text);
-  input.value = "";
+  input.value = ""; pastes.length = 0;
   setBusy(true);
   Mascot.set(art, "work");
   showFiles([]);

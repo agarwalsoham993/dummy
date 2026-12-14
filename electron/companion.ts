@@ -10,6 +10,7 @@ import { CACHE_DIR, CHATS_DIR, log as writeLog, newRid, recentEvents } from "./c
 import { cleanNames, listenHooks, listenInstalled, listenState, resumeListening, startListening, stopListening, usableNames, calibrate } from "./companion-listen.js";
 import { effectiveActivity, onBattery } from "./companion-power.js";
 import { shrinkImage } from "./companion-image.js";
+import { aggregate, advice, parseEvents } from "./companion-dashboard.js";
 import { describeLocal, parseLocal, runLocal } from "./companion-local.js";
 import { listGrants, revoke } from "./companion-grants.js";
 import { abortAct, act, askApproval, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
@@ -23,6 +24,7 @@ const assets = join(import.meta.dirname, "..", "mascot");
 const brain = join(import.meta.dirname, "..", "..", "pii", "brain.py");
 const screenshotScript = join(import.meta.dirname, "..", "scripts", "screenshot.py");
 const CLOSED = { width: 132, height: 124 }; // first paint only: the page then sizes the window to what it draws
+const PROVIDER_LABELS: Record<string, string> = { agy: "agy (Gemini CLI)", claude: "Claude Code", codex: "Codex", gemini: "Gemini API", openrouter: "OpenRouter", cohere: "Cohere" };
 const BACKEND_NAMES: Record<Backend, string> = { agy: "agy", claude: "Claude Code", "gemini-api": "Gemini API", multi: "Several providers" };
 
 app.setName("desktop-companion");
@@ -117,6 +119,20 @@ function createWindow() {
     updatePolling();
   });
   asleep = false; // a new page starts awake
+}
+
+// The dashboard is its own window, created only when asked for and destroyed when closed: nothing of it runs otherwise.
+let dashWin: BrowserWindow | null = null;
+function openDashboard() {
+  if (dashWin) return dashWin.focus();
+  dashWin = new BrowserWindow({
+    icon: join(assets, "dom-icon.png"), width: 1000, height: 780, title: "Dom dashboard", autoHideMenuBar: true,
+    webPreferences: { preload: join(assets, "dashboard-preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
+  });
+  dashWin.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith("https://")) shell.openExternal(url); return { action: "deny" }; });
+  dashWin.webContents.on("will-navigate", (event) => event.preventDefault());
+  dashWin.loadFile(join(assets, "dashboard.html"));
+  dashWin.on("closed", () => { dashWin = null; });
 }
 
 function openSetup() {
@@ -932,7 +948,7 @@ function registerIpc() {
     if (resetAfterAnswer) { resetAfterAnswer = false; win?.webContents.send("new-chat"); } // a Delete All that came meanwhile
   };
   handleMascot("companion:ask", async (_event, question: unknown) => {
-    if (typeof question !== "string" || !question.trim() || question.length > 4000) return { error: "Empty or too long." };
+    if (typeof question !== "string" || !question.trim() || question.length > 24000) return { error: "Empty or too long." }; // typed text is capped at 4000 by the box; pasted text is kept as a chip and joins here
     if (busy) return { error: "Still thinking about the last one.", shotUsed: false }; // the screenshot stays pending
     busy = true;
     buildMenu();
@@ -975,6 +991,16 @@ function registerIpc() {
 
   handleMascot("companion:screenshot", async () => (busy ? { error: "Still thinking." } : takeScreenshot()));
   onMascot("companion:clear-shot", () => (shot = null));
+  // an image pasted into the box (Ctrl+V): it becomes the pending screenshot, the same as one from the picker
+  handleMascot("companion:paste-shot", (_event, bytes: unknown) => {
+    if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 20_000_000) return { error: "That image is too large or not an image." };
+    const img = nativeImage.createFromBuffer(Buffer.from(bytes));
+    if (img.isEmpty()) return { error: "That is not an image Dom can read." };
+    const small = shrinkImage(img.toPNG());
+    shot = small.data;
+    shotMime = small.mime;
+    return { ok: true };
+  });
   handleMascot("companion:transcribe", async (_event, wav: unknown) => {
     if (!(wav instanceof Uint8Array) || wav.length < 1000 || wav.length > 10_000_000) return { error: "No usable recording." };
     if (busy) return { error: "Still thinking about the last one." };
@@ -1090,30 +1116,57 @@ function registerIpc() {
     };
   });
   ipcMain.handle("setup:provider-key", (event, id: unknown, value: unknown) => (fromSetup(event) ? { error: id === "claude" && typeof value === "string" && value.trim() ? saveSecret("claude", value) : saveProviderKey(id, value) } : { error: "Bad request." }));
-  // the usage dashboard: this computer's ledger (usage.json, counts only) plus OpenRouter's own spend figure when a key is saved
-  ipcMain.handle("setup:dashboard", async (event) => {
-    if (!fromSetup(event)) return null;
-    type Row = { n: number; err: number; fallback?: number; ms?: number; in: number; out: number; last_error?: string; last_ok?: number; cool_until?: number };
-    let f: { prov?: Record<string, Row>; pday?: Record<string, Row>; pday_for?: string; day?: string; reset_at?: number } = {};
+  // the dashboard window (companion-dashboard.ts): the event log, the ledger's live state and OpenRouter's own spend figure
+  const fromDash = (event: Electron.IpcMainInvokeEvent) => dashWin && event.sender === dashWin.webContents;
+  const eventsFile = join(CACHE_DIR, "events.jsonl");
+  ipcMain.handle("dash:get", async (event, days: unknown) => {
+    if (!fromDash(event)) return null;
+    const range = [1, 7, 30, 0].includes(Number(days)) ? Number(days) : 7;
+    let text = "";
+    try { text = readFileSync(eventsFile, "utf8"); } catch {}
+    const agg = aggregate(parseEvents(text), range);
+    type Row = { cool_until?: number; last_error?: string };
+    let f: { prov?: Record<string, Row> } = {};
     try { f = JSON.parse(readFileSync(join(CACHE_DIR, "usage.json"), "utf8")); } catch {}
-    const today = f.pday_for === f.day && typeof f.reset_at === "number" && f.reset_at * 1000 > Date.now() ? f.pday ?? {} : {};
     const now = Date.now() / 1000;
-    const rows = settings.providers.map((p) => {
-      const t = f.prov?.[p.id], d = today[p.id], ok = t ? Math.max(0, t.n - t.err) : 0;
-      return { id: p.id, enabled: p.enabled, model: p.model,
-        today: { n: d?.n ?? 0, err: d?.err ?? 0, tokens: (d?.in ?? 0) + (d?.out ?? 0) },
-        total: { n: t?.n ?? 0, err: t?.err ?? 0, fallback: t?.fallback ?? 0, tokens: (t?.in ?? 0) + (t?.out ?? 0), avgMs: t && ok ? Math.round((t.ms ?? 0) / ok) : 0 },
-        lastError: t?.last_error ?? "", cooling: Math.max(0, Math.round((t?.cool_until ?? 0) - now)) };
-    });
-    let openrouter: { usageUsd?: number | undefined; dailyUsd?: number | undefined; remainingUsd?: number | null } | null = null;
+    const labels: Record<string, string> = Object.fromEntries(settings.providers.map((p) => [p.id, PROVIDER_LABELS[p.id] ?? p.id]));
+    const providers = settings.providers.map((p) => ({ id: p.id, label: labels[p.id], enabled: p.enabled, model: p.model, hasKey: hasProviderKey(p.id),
+      cooling: Math.max(0, Math.round((f.prov?.[p.id]?.cool_until ?? 0) - now)), lastError: f.prov?.[p.id]?.last_error ?? "" }));
+    let openrouter: { usageUsd?: number | undefined; dailyUsd?: number | undefined; limitUsd?: number | null | undefined; remainingUsd?: number | null } | null = null;
     const key = readProviderKey("openrouter");
     if (key && settings.providers.some((p) => p.id === "openrouter")) {
       try {
         const r = await fetch("https://openrouter.ai/api/v1/key", { headers: { Authorization: "Bearer " + key }, signal: AbortSignal.timeout(8000) });
-        if (r.ok) { const d = ((await r.json()) as { data?: Record<string, number | null> }).data ?? {}; openrouter = { usageUsd: d.usage ?? undefined, dailyUsd: d.usage_daily ?? undefined, remainingUsd: d.limit_remaining ?? null }; }
+        if (r.ok) { const d = ((await r.json()) as { data?: Record<string, number | null> }).data ?? {}; openrouter = { usageUsd: d.usage ?? undefined, dailyUsd: d.usage_daily ?? undefined, limitUsd: d.limit, remainingUsd: d.limit_remaining ?? null }; }
       } catch {}
     }
-    return { rows, openrouter, resetAt: f.reset_at ? f.reset_at * 1000 : 0 };
+    return { agg, providers, advice: advice(agg, labels), openrouter, gemini: readUsage(), backend: settings.backend, hasEvents: text.length > 0 };
+  });
+  // management from the dashboard: on/off and order of the providers (keys stay in Settings)
+  ipcMain.handle("dash:providers", (event, ids: unknown, off: unknown) => {
+    if (!fromDash(event) || !Array.isArray(ids) || !Array.isArray(off)) return { error: "Bad request." };
+    const by = new Map<string, (typeof settings.providers)[number]>(settings.providers.map((p) => [p.id, p]));
+    const next = ids.filter((i): i is string => typeof i === "string" && by.has(i)).map((i) => ({ ...by.get(i)!, enabled: !off.includes(i) }));
+    if (next.length !== by.size) return { error: "Bad request." };
+    if (!next.some((p) => p.enabled)) return { error: "Keep at least one provider on." };
+    applySettings({ ...settings, providers: next });
+    return { ok: true };
+  });
+  ipcMain.handle("dash:action", async (event, name: unknown) => {
+    if (!fromDash(event)) return null;
+    if (name === "settings") { openSetup(); return { ok: true }; }
+    if (name === "reset") { try { unlinkSync(eventsFile); } catch {} return { ok: true }; }
+    if (name === "export") {
+      const r = await dialog.showSaveDialog(dashWin!, { defaultPath: "dom-usage.csv", filters: [{ name: "CSV", extensions: ["csv"] }] });
+      if (r.canceled || !r.filePath) return { ok: true };
+      let text = "";
+      try { text = readFileSync(eventsFile, "utf8"); } catch {}
+      const csv = ["time,provider,model,ok,ms,tokens_in,tokens_out,task,backup,error_class,error"].concat(parseEvents(text).map((e) =>
+        [new Date(e.t * 1000).toISOString(), e.id, e.model ?? "", e.ok, e.ms ?? "", e.i ?? "", e.o ?? "", e.task ?? "", e.fb ?? "", e.cls ?? "", JSON.stringify(e.msg ?? "")].join(","))).join("\n");
+      writeFileSync(r.filePath, csv + "\n");
+      return { ok: true, message: "Saved." };
+    }
+    return null;
   });
   const fromHome = (event: Electron.IpcMainInvokeEvent) => homeWin && event.sender === homeWin.webContents;
   ipcMain.handle("home:get", (event) => (fromHome(event) ? homeState() : null));
@@ -1127,6 +1180,7 @@ function registerIpc() {
     if (!fromSetup(event)) return null;
     switch (name) {
       case "install-shortcuts": return installShortcuts();
+      case "open-dashboard": openDashboard(); return { ok: true };
       case "open-chats": mkdirSync(CHATS_DIR, { recursive: true, mode: 0o700 }); return shell.openPath(CHATS_DIR).then((e) => (e ? { error: e } : { ok: true }));
       case "open-logs": mkdirSync(join(CACHE_DIR, "logs"), { recursive: true, mode: 0o700 }); return shell.openPath(join(CACHE_DIR, "logs")).then((e) => (e ? { error: e } : { ok: true }));
       case "delete-chats": return clearData("chats");

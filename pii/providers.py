@@ -52,6 +52,30 @@ def _blank():
     return {"n": 0, "err": 0, "fallback": 0, "ms": 0, "in": 0, "out": 0, "last_error": "", "last_ok": 0, "last_err_at": 0}
 
 
+ERR_CLASS = {401: "auth", 403: "auth", 402: "credits", 429: "quota", 408: "timeout", 0: "network/timeout", -1: "unavailable"}
+EVENTS_MAX = 600_000  # bytes; the event log keeps its newest half when it grows past this
+
+
+def error_class(status):
+    return ERR_CLASS.get(status) or ("server" if status >= 500 else "other")
+
+
+def log_event(path, **ev):
+    """One line per attempt (counts and error text only, never prompts or answers) for the dashboard's charts."""
+    if not path:
+        return
+    with _lock, contextlib.suppress(OSError):
+        ev["t"] = int(time.time())
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(json.dumps(ev, separators=(",", ":")) + "\n")
+        if os.path.getsize(path) > EVENTS_MAX:
+            with open(path, encoding="utf-8") as f:
+                lines = f.readlines()
+            with open(path, "w", encoding="utf-8") as f:
+                f.writelines(lines[len(lines) // 2:])
+
+
 def record(pid, ok, ms=0, tokens_in=0, tokens_out=0, error="", fallback=False, load=None, save=None, cool=0):
     """One attempt by a provider. load/save are brain.py's usage-file helpers (so the file is shared and day-aware)."""
     with _lock, contextlib.suppress(OSError):
@@ -127,11 +151,12 @@ class Router:
     turns = 0
     stateless = True  # a different provider may answer each time: every prompt carries the chat history itself
 
-    def __init__(self, entries, makers, os_name="linux", ledger=None, budget=75, order=None):
+    def __init__(self, entries, makers, os_name="linux", ledger=None, budget=75, order=None, events=None):
         """entries: the saved providers in priority order. makers: id -> fn(entry) returning an object with
         turn(prompt, image, task) and close(). ledger: (load, save) usage-file helpers. order: {"plan": [ids], ...}
         a per-task preference that goes in front of the saved order."""
         self.entries, self.makers, self.os, self.ledger, self.budget, self.order = entries, makers, os_name, ledger, budget, order or {}
+        self.events = events  # path of the dashboard's event log (optional)
         self.live = {}  # id -> the session of a provider that keeps a process
         self.last = None  # {"id", "model", "tried"}: who answered the last request
 
@@ -181,6 +206,7 @@ class Router:
             self.last = {"id": e["id"], "model": e.get("model") or SPECS[e["id"]].get("model", ""), "tried": tried, "errors": errors}
             if self.ledger:
                 record(e["id"], True, ms, tin, tout, fallback=bool(tried), load=self.ledger[0], save=self.ledger[1])
+            log_event(self.events, id=e["id"], model=self.last["model"], ok=1, ms=int(ms), i=int(tin or 0), o=int(tout or 0), task=task, fb=int(bool(tried)))
             _cool.pop(e["id"], None)
             return answer
         raise last or ProviderError("No provider answered", 0)
@@ -190,6 +216,7 @@ class Router:
         _cool[pid] = time.monotonic() + secs
         if self.ledger:
             record(pid, False, ms, error=str(x), load=self.ledger[0], save=self.ledger[1], cool=secs)
+        log_event(self.events, id=pid, ok=0, ms=int(ms), cls=error_class(x.status), status=x.status, msg=re.sub(r"\s+", " ", str(x))[:120])
 
     def _call(self, entry, prompt, image, task, timeout):
         pid = entry["id"]
@@ -393,6 +420,17 @@ def selftest():
     row = {p["id"]: p for p in dash["providers"]}
     assert row["claude"]["total"]["n"] == 2 and row["gemini"]["total"]["err"] >= 1 and row["gemini"]["cooling_secs"] >= 0
     assert "key" not in json.dumps(dash)
+    # the event log: one line per attempt, no prompt text, and it stays bounded
+    ev = tempfile.mktemp(suffix=".jsonl")
+    _cool.clear()
+    r5 = Router([E("gemini", "quota"), E("claude", "ok")], makers, ledger=(load, save), events=ev)
+    r5.turn("secret prompt")
+    rows = [json.loads(l) for l in open(ev)]
+    assert [(x["id"], x["ok"]) for x in rows] == [("gemini", 0), ("claude", 1)] and rows[0]["cls"] == "quota" and rows[1]["fb"] == 1
+    assert "secret" not in open(ev).read() and oct(os.stat(ev).st_mode & 0o777) == "0o600"
+    for _ in range(5000): log_event(ev, id="x", ok=1, ms=1, pad="y" * 40)
+    assert os.path.getsize(ev) < EVENTS_MAX * 1.1
+    os.remove(ev)
     print("selftest ok")
 
 

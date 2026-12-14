@@ -215,6 +215,7 @@ def clear(what):
     elif what == "cache":
         with _usage_lock:  # not between a counter's read and its write: the old counts would come back
             rm(USAGE)
+        rm(EVENTS)
         rm(MIRROR, True)
         rm(LOGS, True)
         rm(TIMINGS)
@@ -686,6 +687,7 @@ class GeminiError(RuntimeError):
 
 # ---------- usage: counted here (Google has no call that reports the remaining quota of a key) ----------
 USAGE = CACHE + "/usage.json"
+EVENTS = CACHE + "/events.jsonl"  # one line per provider attempt, for the dashboard
 _usage_lock = threading.Lock()
 
 
@@ -1110,7 +1112,7 @@ class Brain:
                       "codex": lambda e: CodexSession(e.get("model")),
                       "gemini": lambda e: GeminiAPI(e.get("key"), e.get("model"), c.get("chain"))}
             return providers.Router(c.get("providers") or [], makers, "linux" if sys.platform.startswith("linux") else sys.platform,
-                                    (_usage_load, _usage_save), order=c.get("routing"))
+                                    (_usage_load, _usage_save), order=c.get("routing"), events=EVENTS)
         return Session()
 
     def warm(self):

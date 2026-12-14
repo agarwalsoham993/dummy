@@ -704,14 +704,16 @@ $("remind-later").addEventListener("click", () => closeRemind(true));
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const question = input.value.trim();
-  if (!question || busy) return;
+  const typed = input.value.trim();
+  if (!typed || busy) return;
+  const question = expandPastes(typed);
   if (!chatsBox.hidden) showChats(false);
   if (prefs.screen && Intent.isAction(question)) return doIt(); // control mode: a request to DO something acts on the screen (act.js); a question is just answered
   touch();
   archive();
-  addUser(question);
+  addUser(typed);
   input.value = "";
+  pastes.length = 0;
   setBusy(true);
   Mascot.set(art, "work"); // Clawd at its laptop while it works on your request
   showFiles([]);
@@ -722,7 +724,7 @@ form.addEventListener("submit", async (e) => {
   setBusy(false);
   lastUse = Date.now();
   if (reply.error) {
-    if (!input.value) input.value = question; // easy to retry
+    if (!input.value) input.value = typed; // easy to retry (the paste chips come back as typed)
     Mascot.set(art, "sad");
     say(reply.error, "error");
     setTimeout(() => art.dataset.state === "sad" && rest(), 4000);
@@ -767,6 +769,30 @@ shotBtn.addEventListener("click", async () => {
   if (r.error) return say(r.error, "error");
   shotChip.hidden = false;
   input.focus();
+});
+// ---------- paste: an image becomes the screenshot; long text stays out of the box as a "[Pasted text #1]" chip ----------
+const pastes = []; // the full texts behind the chips, in order
+const PASTE_MIN = 500, PASTE_MAX = 20000;
+const expandPastes = (t) => t.replace(/\[Pasted text #(\d+)[^\]]*\]/g, (m, n) => (pastes[n - 1] !== undefined ? `\n"""\n${pastes[n - 1]}\n"""\n` : m));
+input.addEventListener("paste", async (e) => {
+  const cd = e.clipboardData;
+  if (!cd || busy) return;
+  const img = [...cd.items].find((i) => i.kind === "file" && i.type.startsWith("image/"));
+  if (img) {
+    e.preventDefault();
+    const r = await window.companion.pasteShot(new Uint8Array(await img.getAsFile().arrayBuffer()));
+    if (r.error) return say(r.error, "error");
+    shotChip.hidden = false;
+    return;
+  }
+  const text = cd.getData("text/plain");
+  if (text.length < PASTE_MIN) return; // short text pastes as usual
+  e.preventDefault();
+  const kept = text.slice(0, PASTE_MAX);
+  pastes.push(kept);
+  const tag = `[Pasted text #${pastes.length} · ${kept.length.toLocaleString()} chars]`;
+  input.setRangeText(tag, input.selectionStart, input.selectionEnd, "end");
+  input.dispatchEvent(new Event("input"));
 });
 $("shot-x").addEventListener("click", () => {
   window.companion.clearShot();

@@ -61,7 +61,7 @@ function showKeyBox() {
   const b = backend();
   $("providers-box").hidden = b !== "multi";
   $("usage-box").hidden = b !== "multi";
-  if (b === "multi") { renderProviders(); renderUsage(); }
+  if (b === "multi") renderProviders();
   $("key-box").hidden = b !== "claude";
   $("model-row").hidden = b === "gemini-api";
   $("model").hidden = b === "gemini-api";
@@ -550,23 +550,4 @@ function renderProviders() {
   });
 }
 
-const secsText = (ms) => (ms ? (ms / 1000).toFixed(1) + " s" : "-");
-async function renderUsage() {
-  const d = await window.setup.dashboard().catch(() => null);
-  const box = $("usage-table");
-  if (!d) { box.textContent = "Could not read the usage."; return; }
-  const t = document.createElement("table");
-  const head = t.insertRow();
-  for (const h of ["Provider", "Today", "All time", "Speed", "State"]) { const c = document.createElement("th"); c.textContent = h; head.append(c); }
-  for (const r of d.rows) {
-    const tr = t.insertRow();
-    const state = !r.enabled ? "off" : r.cooling ? `paused ${r.cooling}s: ${r.lastError}` : "ready";
-    for (const text of [PROVIDERS[r.id]?.label ?? r.id, `${r.today.n} req, ${r.today.err} err, ${r.today.tokens} tok`,
-      `${r.total.n} req, ${r.total.err} err, ${r.total.fallback} as backup`, secsText(r.total.avgMs), state]) tr.insertCell().textContent = text;
-  }
-  box.textContent = ""; box.append(t);
-  $("usage-note").textContent = (d.openrouter ? `OpenRouter spend: $${(d.openrouter.usageUsd ?? 0).toFixed(4)} total, $${(d.openrouter.dailyUsd ?? 0).toFixed(4)} today`
-    + (d.openrouter.remainingUsd != null ? `, $${d.openrouter.remainingUsd.toFixed(2)} left on the key. ` : ". ") : "")
-    + "Counts are kept on this computer (no text). Gemini's own request counts are in the usage dial under the chat.";
-}
-$("usage-refresh").addEventListener("click", renderUsage);
+$("open-dashboard").addEventListener("click", () => window.setup.action("open-dashboard"));

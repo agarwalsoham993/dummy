@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dom dashboard</title>
+<link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+<header>
+  <h1>Dom dashboard</h1>
+  <div class="bar">
+    <label>Period <select id="range"><option value="1">Today</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="0">All kept</option></select></label>
+    <button id="refresh" type="button">Refresh</button>
+    <button id="export" type="button">Export CSV</button>
+    <button id="reset" type="button" title="Deletes the request history this page is built from">Clear history</button>
+    <button id="settings" type="button">Settings</button>
+  </div>
+</header>
+<main>
+  <p id="state" class="muted">Loading…</p>
+  <section id="advice" hidden><h2>Worth a look</h2><ul id="advice-list"></ul></section>
+  <section class="kpis" id="kpis"></section>
+  <section><h2>Requests per day <span class="muted legend">green: all tries · red: failed</span></h2><div id="chart"></div></section>
+  <section><h2>Providers</h2><div id="providers"></div></section>
+  <section><h2>Credits and billing</h2><div id="credits"></div></section>
+  <section class="two">
+    <div><h2>Models</h2><div id="models"></div></div>
+    <div><h2>What was asked</h2><div id="tasks"></div></div>
+  </section>
+  <section><h2>Errors</h2><div id="errors"></div></section>
+  <p class="muted foot">Only counts, timings and error messages are kept, on this computer (no questions or answers). This page runs only while this window is open.</p>
+</main>
+<script src="dashboard.js"></script>
+</body>
+</html>

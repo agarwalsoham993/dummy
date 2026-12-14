@@ -145,6 +145,16 @@ answered as a backup, its average speed and whether it is paused. OpenRouter als
 from its key endpoint). Counts are kept on this computer in `usage.json` (no text). Keys for OpenRouter and Cohere are stored
 encrypted with the system keyring and are never shown again.
 
+**Dashboard.** Settings → **Open dashboard** opens a separate window (created on click, gone when closed; no background work).
+It shows requests, success rate, tokens, typical and slow times, a per-day chart, each provider's state with on/off and order,
+credits and spend (OpenRouter reports real spend and remaining balance; Gemini shows today's request count; subscriptions and
+Cohere have no per-token balance to show, so there is a link to each billing page), models used, and error analysis with plain hints.
+It is built from `events.jsonl` in the cache folder: one line per provider attempt with counts, timings and error text only,
+never questions or answers; the file stays under 600 KB. **Export CSV** and **Clear history** are in the window.
+
+**Pasting.** Ctrl+V of an image in the chat box attaches it like a screenshot. Pasted text of 500 characters or more stays out of
+the box as a `[Pasted text #1 · N chars]` chip and the full text goes with the question (up to 20,000 characters).
+
 ## Control screen: fill forms and act on the screen
 
 Turn it on with the panel's **Control** button, the tray or Super+Shift+X. GNOME asks once (turn on **Allow remote

@@ -1,0 +1,70 @@
+// The dashboard's numbers: the event log (one line per provider attempt, counts only) turned into totals, a daily series,
+// per-provider and per-model rows and an error breakdown. Pure: the caller reads the file, so it is easy to test.
+export type Ev = { t: number; id: string; model?: string; ok: 0 | 1; ms?: number; i?: number; o?: number; task?: string; fb?: number; cls?: string; status?: number; msg?: string };
+
+export function parseEvents(text: string): Ev[] {
+  const out: Ev[] = [];
+  for (const line of text.split("\n")) {
+    try {
+      const e = JSON.parse(line) as Ev;
+      if (typeof e.t === "number" && typeof e.id === "string") out.push(e);
+    } catch {} // a half-written last line
+  }
+  return out;
+}
+
+const pct = (xs: number[], p: number) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))]! : 0);
+const dayKey = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+
+/** days: 1 = today, 7, 30; 0 = everything kept. */
+export function aggregate(all: Ev[], days: number, now = Date.now()) {
+  const from = days > 0 ? new Date(new Date(now).setHours(0, 0, 0, 0) - (days - 1) * 864e5).getTime() : 0;
+  const evs = all.filter((e) => e.t * 1000 >= from);
+  const oks = evs.filter((e) => e.ok), lat = oks.map((e) => e.ms ?? 0);
+  const tokens = (e: Ev) => (e.i ?? 0) + (e.o ?? 0);
+  const totals = {
+    n: evs.length, ok: oks.length, err: evs.length - oks.length, tin: oks.reduce((a, e) => a + (e.i ?? 0), 0), tout: oks.reduce((a, e) => a + (e.o ?? 0), 0),
+    avgMs: lat.length ? Math.round(lat.reduce((a, b) => a + b, 0) / lat.length) : 0, p50: pct(lat, 0.5), p95: pct(lat, 0.95), backup: oks.filter((e) => e.fb).length,
+  };
+  const span = days > 0 ? days : Math.min(30, Math.max(1, Math.ceil((now - (evs[0]?.t ?? now / 1000) * 1000) / 864e5) + 1));
+  const daily: { day: string; n: number; err: number; tokens: number }[] = [];
+  for (let k = span - 1; k >= 0; k--) daily.push({ day: dayKey(now - k * 864e5), n: 0, err: 0, tokens: 0 });
+  const byDay = new Map(daily.map((d) => [d.day, d]));
+  const prov: Record<string, { n: number; err: number; tin: number; tout: number; lat: number[]; backup: number }> = {};
+  const models: Record<string, { id: string; model: string; n: number; tokens: number; lat: number[] }> = {};
+  const byClass: Record<string, number> = {}, tasks: Record<string, number> = {};
+  for (const e of evs) {
+    const d = byDay.get(dayKey(e.t * 1000));
+    if (d) { d.n++; d.err += e.ok ? 0 : 1; d.tokens += tokens(e); }
+    const p = (prov[e.id] ??= { n: 0, err: 0, tin: 0, tout: 0, lat: [], backup: 0 });
+    p.n++;
+    if (e.ok) { p.tin += e.i ?? 0; p.tout += e.o ?? 0; p.lat.push(e.ms ?? 0); p.backup += e.fb ? 1 : 0; tasks[e.task ?? "chat"] = (tasks[e.task ?? "chat"] ?? 0) + 1; }
+    else { p.err++; byClass[e.cls ?? "other"] = (byClass[e.cls ?? "other"] ?? 0) + 1; }
+    if (e.ok && e.model) {
+      const m = (models[e.id + "/" + e.model] ??= { id: e.id, model: e.model, n: 0, tokens: 0, lat: [] });
+      m.n++; m.tokens += tokens(e); m.lat.push(e.ms ?? 0);
+    }
+  }
+  const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0);
+  return {
+    days, totals, daily,
+    providers: Object.fromEntries(Object.entries(prov).map(([id, p]) => [id, { n: p.n, err: p.err, tin: p.tin, tout: p.tout, avgMs: avg(p.lat), p95: pct(p.lat, 0.95), backup: p.backup }])),
+    models: Object.values(models).map((m) => ({ id: m.id, model: m.model, n: m.n, tokens: m.tokens, avgMs: avg(m.lat) })).sort((a, b) => b.n - a.n).slice(0, 12),
+    errors: { byClass, recent: evs.filter((e) => !e.ok).slice(-12).reverse().map((e) => ({ t: e.t, id: e.id, cls: e.cls ?? "other", msg: e.msg ?? "" })) },
+    tasks,
+  };
+}
+
+/** Plain-language hints from the numbers; the dashboard shows them above the tables. */
+export function advice(a: ReturnType<typeof aggregate>, labels: Record<string, string>): string[] {
+  const out: string[] = [];
+  const lab = (id: string) => labels[id] ?? id;
+  for (const e of a.errors.recent) if (e.cls === "auth" && !out.some((o) => o.startsWith(lab(e.id) + " rejected"))) out.push(`${lab(e.id)} rejected its key: save a new one in Settings.`);
+  for (const [id, p] of Object.entries(a.providers)) {
+    if (p.n >= 5 && p.err / p.n > 0.5) out.push(`${lab(id)} failed ${p.err} of ${p.n} tries in this period. Move it down the list or turn it off.`);
+    if (p.avgMs > 20000) out.push(`${lab(id)} averages ${(p.avgMs / 1000).toFixed(0)} s per answer. A faster provider placed first would help.`);
+  }
+  if (a.errors.byClass.quota) out.push(`${a.errors.byClass.quota} ${a.errors.byClass.quota === 1 ? "request was" : "requests were"} refused for quota. Another provider took over where one was available.`);
+  if (a.errors.byClass.credits) out.push("A provider ran out of credit. Top it up or move it down the list.");
+  return out.slice(0, 6);
+}
