@@ -979,6 +979,7 @@ function registerIpc() {
   handleMascot("companion:batch", async (_event, action: unknown) => {
     if (action === "stop") { if (!batch) return { error: "No folder run is going." }; batch.stop(); return { ok: true }; }
     if (batch || batchStarting) return { error: "A folder run is already going. Type /batch stop to stop it." };
+    const startGen = lifeGen, origin = win; // Sleep or Quit while the dialogs are open must not let the run start
     batchStarting = true; // reserved before the first dialog: a second /batch cannot pass this check while the folders are being chosen
     try {
     const pick = async (title: string, make: boolean) => {
@@ -986,17 +987,17 @@ function registerIpc() {
       return r.canceled ? null : r.filePaths[0] ?? null;
     };
     const src = await pick("Folder with the files to go through", false);
-    if (!src) return { error: "Cancelled." };
+    if (!src || lifeGen !== startGen) return { error: "Cancelled." };
     const out = await pick("Folder where Dom may put the results (your originals are never changed)", true);
-    if (!out) return { error: "Cancelled." };
+    if (!out || lifeGen !== startGen) return { error: "Cancelled." };
     if (!allowedFolder(src) || !allowedFolder(out)) return { error: "A folder named Confidential is never used." };
     const kinds = Object.keys(BATCH_TASKS) as BatchTask[];
     const choice = await dialog.showMessageBox(win!, { type: "question", message: "What should Dom make for each file?", buttons: [...kinds.map((k) => BATCH_TASKS[k]), "Cancel"], cancelId: kinds.length, defaultId: 0,
       detail: "Text, Markdown, Word and PDF files. It can be stopped at any time and picks up where it left off." });
-    if (choice.response >= kinds.length) return { error: "Cancelled." };
+    if (choice.response >= kinds.length || lifeGen !== startGen) return { error: "Cancelled." };
     const task = kinds[choice.response]!;
     const run = startBatch({ python: PY, script: join(import.meta.dirname, "..", "..", "pii", "batch.py"), config: brainConfig(), src, out, task,
-      onProgress: (e) => win?.webContents.send("act-progress", e) });
+      onProgress: (e) => { if (win === origin && lifeGen === startGen) win?.webContents.send("act-progress", e); } }); // not to a page woken up later
     batch = run;
     buildMenu();
     const end = await run.done;

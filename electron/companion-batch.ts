@@ -10,7 +10,8 @@ export interface BatchEnd { done?: number; failed?: number; skipped?: number; le
 
 /** A folder path is refused here as well as in batch.py: nothing named Confidential is ever a source or a destination. */
 export function allowedFolder(p: string): boolean {
-  try { return !realpathSync(p).split(/[\\/]/).some((x) => x.toLowerCase() === "confidential"); } catch { return false; }
+  const named = (q: string) => q.split(/[\\/]/).some((x) => x.toLowerCase() === "confidential");
+  try { return !named(p) && !named(realpathSync(p)); } catch { return false; } // the path as given AND where it really leads
 }
 
 export function startBatch(o: {

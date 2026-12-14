@@ -268,6 +268,7 @@ def cache_put(key, answer, now=None):
         assert isinstance(data, dict)
     except (OSError, ValueError, AssertionError):
         data = {}
+    data = {k: v for k, v in data.items() if isinstance(v, dict) and isinstance(v.get("t"), (int, float)) and isinstance(v.get("a"), str)}  # a damaged entry is dropped, not fatal
     data[key] = {"a": answer, "t": int(now or time.time())}
     for k in sorted(data, key=lambda k: data[k]["t"], reverse=True)[ANSWERS_MAX:]:
         del data[k]
@@ -446,6 +447,8 @@ def snippet(text, terms, limit):
         if buf: paras.append(buf)
     score = [(sum(p.lower().count(t) for t in terms), -i) for i, p in enumerate(paras)]
     keep, used = {0}, len(paras[0][:limit // 3])
+    if not any(sc[0] for sc in score[1:]):  # chosen by its name or alias, nothing in the body matches: the opening of the note is the best guess
+        score = [(1, -i) for i in range(len(paras))]  # equal scores, so the leading paragraphs fill the budget in order
     for i in sorted(range(1, len(paras)), key=lambda i: score[i], reverse=True):
         if score[i][0] and used + len(paras[i]) <= limit:
             keep.add(i)
@@ -2009,14 +2012,17 @@ def bench():
 
 
 def selftest_cache():
-    # one long block with the answer far down still yields it (the old cut kept only the first third)
-    block = "\n".join(f"- point {i} about nothing" for i in range(200)) + "\n- the exam deadline is friday"
-    assert "deadline is friday" in snippet(block, {"deadline", "friday"}, 1800) and len(snippet(block, {"deadline"}, 1800)) <= 1800
     """Same prompt, same answer, no second request; never for anything time-bound, with a picture, or in Setup's test."""
     global ANSWERS, CHATS
+    # one long block with the answer far down still yields it (the old cut kept only the first third)
+    block = "\n".join(f"- point {i} about nothing" for i in range(200)) + "\n- the exam deadline is friday"
+    assert len(snippet(block.replace("deadline", "x"), {"nomatchword"}, 1800)) > 1200  # no body match: the opening of the note, not just its title
+    assert "deadline is friday" in snippet(block, {"deadline", "friday"}, 1800) and len(snippet(block, {"deadline"}, 1800)) <= 1800
     saved = (ANSWERS, CHATS)
     with tempfile.TemporaryDirectory() as t:
         ANSWERS, CHATS = t + "/answers.json", t + "/chats"
+        with open(ANSWERS, "w") as f: f.write(json.dumps({"bad": 5, "worse": {"a": "x"}}))
+        cache_put("k", "answer"); assert cache_get("k") == "answer"  # damaged entries do not break the cache
         try:
             calls = []
 

@@ -433,15 +433,25 @@ def ollama_info(entry=None, fresh=False):
 
 def ollama_call(entry, prompt, image, timeout):
     """POST /api/chat, not streaming. No key. A screenshot goes only to a model that reports vision."""
+    def pick(info):
+        names = [m for m in info["models"] if (m["vision"] or not image)]
+        model = entry.get("model") or (names[0]["name"] if names else "")
+        ok = info["running"] and model and not (image and not any(m["name"] == model and m["vision"] for m in info["models"]))
+        return model, ok
     info = ollama_info(entry)
+    model, ok = pick(info)
+    if not ok:  # the user may have just started Ollama or pulled a model: look again once before giving up
+        info = ollama_info(entry, fresh=True)
+        model, ok = pick(info)
     if not info["running"]:
         raise ProviderError("Ollama is not running on this computer (start it, or install it from ollama.com)", 0)
-    names = [m for m in info["models"] if (m["vision"] or not image)]
-    model = entry.get("model") or (names[0]["name"] if names else "")
-    if not model or (image and not any(m["name"] == model and m["vision"] for m in info["models"])):
+    if not ok:
         raise ProviderError("Ollama has no installed model" + (" that can read images" if image else "") + " (run: ollama pull <model>)", -1 if not image else 0)
     msg = {"role": "user", "content": prompt, **({"images": [image["data"]]} if image else {})}
-    status, text = _post(OLLAMA_URL + "/api/chat", {}, {"model": model, "messages": [msg], "stream": False}, timeout)
+    # Ollama's default window is 4096 tokens on a laptop and it cuts a longer prompt WITHOUT an error (the middle goes, with the rules):
+    # ask for a window that fits this prompt (about 3 characters a token plus room for the answer), at most 16384 to keep memory sane
+    ctx = min(16384, max(4096, 1 << (len(prompt) // 3 + 1024).bit_length()))
+    status, text = _post(OLLAMA_URL + "/api/chat", {}, {"model": model, "messages": [msg], "stream": False, "options": {"num_ctx": ctx}}, timeout)
     if status != 200:
         raise ProviderError(f"Ollama {status}: {_reason(text)}", status)
     try:
@@ -592,6 +602,9 @@ def selftest_free():
         assert info["running"] and [m["name"] for m in info["models"]] == ["llama3.2:latest", "llava:latest"] and info["vision"]
         assert not ollama_info({"model": "llama3.2:latest"})["vision"]
         assert ollama_call({"id": "ollama"}, "hi", None, 5) == ("local says hi", 4, 3, 0.0) and H.last["model"] == "llama3.2:latest" and H.last["stream"] is False
+        assert H.last["options"]["num_ctx"] == 4096                                                  # a short prompt: the default-sized window
+        ollama_call({"id": "ollama"}, "x" * 24000, None, 5)
+        assert H.last["options"]["num_ctx"] == 16384, H.last["options"]                              # a long document asks for a window that fits it
         ollama_call({"id": "ollama"}, "what is this", {"mime": "image/png", "data": "QQ=="}, 5)
         assert H.last["model"] == "llava:latest" and H.last["messages"][0]["images"] == ["QQ=="]   # the vision model is picked for a screenshot
         assert not usable({"id": "ollama", "model": "llama3.2:latest"}, "darwin", "plan", True)[0]  # that one cannot read it

@@ -274,8 +274,8 @@ def main():
         res = run(first["src"], first["out"], first["task"], ask, emit, cancel,
                   lambda t: brain.pii.redact(t, store), lambda t: brain.fill_reply(t, store)[0])
         emit(end={**res, "stopped": cancel.is_set(), "folder": os.path.join(os.path.realpath(first["out"]), first["task"])})
-    except ValueError as e:
-        emit(end={"error": str(e)})
+    except (ValueError, OSError) as e:  # a read-only results folder, a full disk: the app still gets its final line
+        emit(end={"error": str(e)[:200]})
     finally:
         b.drop()
 

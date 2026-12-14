@@ -8,6 +8,9 @@ export const UNNAMED = `(() => {
     if ((e.getAttribute('aria-label') || '').trim()) return true;
     const ids = (e.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean);
     if (ids.some((id) => { const t = document.getElementById(id); return t && text(t, true); })) return true;
+    const type = (e.getAttribute('type') || '').toLowerCase();
+    if (e.tagName === 'INPUT' && ['button', 'submit', 'reset'].includes(type)) return true; // the value (or the browser's own "Submit"/"Reset") names it
+    if (e.tagName === 'INPUT' && type === 'image' && (e.getAttribute('alt') || '').trim()) return true;
     const field = /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName);
     if (field) {
       const labels = [...(e.labels || [])];
