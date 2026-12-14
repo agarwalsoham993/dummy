@@ -154,7 +154,7 @@ class Router:
             why = "; ".join(f"{k}: {v}" for k, v in self.skipped(task, image).items()) or "no provider connected"
             raise ProviderError(f"No provider can answer this ({why}). Add one in Setup.", -1)
         deadline = time.monotonic() + self.budget
-        last, tried = None, []
+        last, tried, errors = None, [], []
         for i, e in enumerate(todo):
             left = deadline - time.monotonic()
             if i and left < 8:
@@ -165,6 +165,7 @@ class Router:
             except ProviderError as x:
                 last = x
                 tried.append(e["id"])
+                errors.append({"id": e["id"], "error": str(x)[:100]})
                 self._failed(e["id"], x, i < len(todo) - 1, (time.monotonic() - started) * 1000)
                 if x.status not in RETRYABLE and x.status != -1:
                     raise  # a bad request: no other provider would accept it either
@@ -172,11 +173,12 @@ class Router:
             except (RuntimeError, ValueError, OSError) as x:  # a CLI session that died or hung
                 last = ProviderError(str(x)[:160] or type(x).__name__, 0)
                 tried.append(e["id"])
+                errors.append({"id": e["id"], "error": str(last)[:100]})
                 self._failed(e["id"], last, i < len(todo) - 1, (time.monotonic() - started) * 1000)
                 self._drop(e["id"])
                 continue
             ms = (time.monotonic() - started) * 1000
-            self.last = {"id": e["id"], "model": e.get("model") or SPECS[e["id"]].get("model", ""), "tried": tried}
+            self.last = {"id": e["id"], "model": e.get("model") or SPECS[e["id"]].get("model", ""), "tried": tried, "errors": errors}
             if self.ledger:
                 record(e["id"], True, ms, tin, tout, fallback=bool(tried), load=self.ledger[0], save=self.ledger[1])
             _cool.pop(e["id"], None)

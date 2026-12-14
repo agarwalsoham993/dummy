@@ -52,6 +52,36 @@ actAll.addEventListener("click", () => decide("all"));
 actAlways.addEventListener("click", () => decide("always"));
 
 // Control screen mode sends every request here (mascot.js); a web address in it uses Dom's own browser
+// the work log: every look, plan and step as it happens, kept under the answer (open when something failed)
+const ICON = { run: "⏳", ok: "✓", fail: "✕", info: "•" };
+let work = null;
+function workStart() {
+  work = document.createElement("details");
+  work.className = "work";
+  work.open = true;
+  work.append(Object.assign(document.createElement("summary"), { textContent: "What I'm doing" }), document.createElement("ul"));
+  bubble.append(work);
+}
+window.companion.onActProgress((e) => {
+  if (!work) return;
+  if (!bubble.contains(work)) bubble.append(work);
+  const list = work.querySelector("ul");
+  let li = list.querySelector(`li[data-id="${CSS.escape(String(e.id))}"]`);
+  if (!li) { li = document.createElement("li"); li.dataset.id = e.id; list.append(li); }
+  li.className = e.state;
+  li.textContent = `${ICON[e.state] ?? "•"} ${e.text}`; // textContent: model text is never run as HTML
+  scrollDown();
+});
+function workEnd(failed) {
+  if (!work) return;
+  const n = work.querySelectorAll("li").length, bad = work.querySelectorAll("li.fail").length;
+  work.querySelector("summary").textContent = bad ? `What I did (${bad} failed of ${n})` : `What I did (${n} step${n === 1 ? "" : "s"})`;
+  work.querySelectorAll("li.run").forEach((li) => { li.className = "info"; li.textContent = li.textContent.replace(ICON.run, ICON.info); });
+  work.open = failed || bad > 0;
+  if (!bubble.contains(work)) bubble.append(work);
+  work = null;
+}
+
 async function doIt() {
   if (busy) return;
   const text = input.value.trim();
@@ -64,17 +94,29 @@ async function doIt() {
   Mascot.set(art, "work");
   showFiles([]);
   actions.hidden = true;
-  thinking("Planning");
+  thinking("Working");
+  workStart();
   const r = await window.companion.act(text);
   setBusy(false);
   actBox.hidden = true;
   if (r.error) {
     if (!input.value) input.value = text; // easy to retry
     Mascot.set(art, "sad");
+    const log = work;
     say(r.error, "error");
+    if (log) { bubble.append(log); work = log; }
+    workEnd(true);
     setTimeout(() => art.dataset.state === "sad" && rest(), 4000);
     return;
   }
-  speak([r.say, r.done.length ? "**Done**\n- " + r.done.join("\n- ") : "Nothing done.",
-    r.skipped.length ? "**Skipped**\n- " + r.skipped.join("\n- ") : ""].filter(Boolean).join("\n\n"));
+  currentChat = r.chat ?? currentChat;
+  draft = false;
+  const lines = [r.answer || r.say, r.done.length ? "**Done**\n- " + r.done.join("\n- ") : "",
+    r.skipped.length ? "**Not done**\n- " + r.skipped.join("\n- ") : ""].filter(Boolean);
+  const log = work;
+  speak(lines.length ? lines.join("\n\n") : "I did not do anything: the AI planned no steps. Try saying what you want in other words, or look at the steps above.");
+  if (log) { bubble.append(log); work = log; }
+  workEnd(false);
+  actions.hidden = false; // copy, read aloud and the feedback buttons, as after any answer
+  speakBtn.textContent = "Read aloud";
 }

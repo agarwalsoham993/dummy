@@ -740,8 +740,8 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const grants = await import("../dist/companion-grants.js");
     setPermission("plan");
     const apps = [{ id: "spotify_spotify.desktop", name: "Spotify", generic: "Music Player" }];
-    const planOf = (actions) => { let looks = 0; return async () => looks++ ? { say: "", skipped: [], actions: [] } : JSON.parse(execFileSync("python3", ["-I", "-c", `import json, sys; sys.path.insert(0, ${JSON.stringify(join(here, "..", "..", "pii"))}); import brain
-d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"], None, d["apps"])))`], { input: JSON.stringify({ raw: JSON.stringify({ say: "", more: false, actions }), store: STORE, apps }) })); }; // a launch asks for a second look: that one has nothing left to do
+    const planOf = (actions, extra = {}) => { let looks = 0; return async () => looks++ ? { say: "", skipped: [], actions: [] } : JSON.parse(execFileSync("python3", ["-I", "-c", `import json, sys; sys.path.insert(0, ${JSON.stringify(join(here, "..", "..", "pii"))}); import brain
+d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"], None, d["apps"])))`], { input: JSON.stringify({ raw: JSON.stringify({ say: "", more: false, actions, ...extra }), store: STORE, apps }) })); }; // a launch asks for a second look: that one has nothing left to do
     const run1 = async (req, actions) => {
       const w = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "..", "mascot", "preload.cjs"), sandbox: true } });
       await w.loadURL("data:text/html," + encodeURIComponent(`<script>window.cards = []; window.offers = [];
@@ -767,6 +767,22 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const f = await run1("reply hi to sam", send);
     check("hard floor: Return that may send still asks when return-unknown is remembered", f.cards.some((t) => /Return/.test(t)), JSON.stringify(f));
     grants.revoke("return-unknown");
+
+    // the work log: every look, plan and step is reported as it happens; an answer-only plan returns its answer
+    {
+      const w9 = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "..", "mascot", "preload.cjs"), sandbox: true } });
+      await w9.loadURL("data:text/html," + encodeURIComponent(`<script>window.companion.onActCard((id, t, o) => id && window.companion.actDecide(id, o.overview ? "all" : true));</script>`));
+      registerAct(() => w9);
+      await closePageWindow();
+      const ev1 = [];
+      const r1 = await act("summarize the screen", { request: planOf([], { say: "Here it is.", answer: "# Notes\n- a" }), mascot: () => w9, progress: (e) => ev1.push(e) });
+      check("answer-only plan: the full answer comes back with no steps", r1.answer === "# Notes\n- a" && r1.done.length === 0 && r1.say === "Here it is.", JSON.stringify(r1));
+      check("progress: the look and the plan are reported, in order", ev1.map((e) => e.id + ":" + e.state).join() === "look0:run,look0:ok,plan0:run,plan0:ok", JSON.stringify(ev1));
+      const ev2 = [];
+      await act("type hello", { request: planOf([{ do: "type", text: "hello" }]), mascot: () => w9, progress: (e) => ev2.push(e) });
+      const step = ev2.filter((e) => e.id === "s0-0");
+      check("progress: a step that could not run is shown as failed with the reason", step.length === 2 && step[0].state === "run" && step[1].state === "fail" && /clicked first/.test(step[1].text), JSON.stringify(step));
+    }
     setPermission("plan");
   }
   server.close();

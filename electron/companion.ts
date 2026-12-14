@@ -959,7 +959,13 @@ function registerIpc() {
         const r = await askTracked(local.ai);
         return r.error ? { error: r.error } : { say: r.answer ?? "", done: [], skipped: [] };
       }
-      return await act(text, { request, mascot: () => win });
+      const r = await act(text, { request, mascot: () => win, progress: (e) => win?.webContents.send("act-progress", e) });
+      if ("error" in r) return r;
+      // keep the exchange in the chat, so the history and the feedback form can see what was asked and done
+      const a = [r.answer || r.say, ...(r.done.length ? ["Done: " + r.done.join("; ")] : []), ...(r.skipped.length ? ["Skipped: " + r.skipped.join("; ")] : [])].filter(Boolean).join("\n");
+      const saved = (await request({ turn: { q: text, a, chat: chatId } })) as { chat?: string };
+      if (saved.chat) chatId = saved.chat;
+      return { ...r, chat: chatId };
     } catch (e) {
       return { error: (e as Error).message };
     } finally {

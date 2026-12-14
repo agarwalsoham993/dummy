@@ -215,3 +215,13 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .chip:focus-
 .composer .mic { flex: none; width: 28px; height: 28px; padding: 0; justify-content: center; border-radius: 8px; }
 .composer .mic svg { width: 16px; height: 16px; }
 .tools:has(#shot-chip[hidden]) { display: none; }
+
+/* the work log under an answer */
+.work { margin-top: 8px; font-size: 12px; opacity: 0.9; }
+.work summary { cursor: pointer; color: var(--muted, #aaa); }
+.work ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.work li { margin: 2px 0; word-break: break-word; }
+.work li.fail { color: #ff8a80; }
+.work li.ok { color: inherit; }
+.work li.run { opacity: 0.75; }
+.via { margin-top: 6px; font-size: 11px; color: var(--muted, #aaa); }

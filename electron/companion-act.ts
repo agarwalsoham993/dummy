@@ -27,11 +27,14 @@ const secs = (t: number) => ((Date.now() - t) / 1000).toFixed(1);
 
 type Step = { do: "fill" | "click" | "type" | "key" | "scroll" | "launch"; ref?: number; value?: string; x?: number; y?: number;
   what?: string; text?: string; name?: string; personal?: boolean; amount?: number; app?: string; id?: string };
-type Plan = { say?: string; actions?: Step[]; skipped?: string[]; error?: string; more?: boolean };
+type Plan = { say?: string; answer?: string; actions?: Step[]; skipped?: string[]; error?: string; more?: boolean };
+/** One line of the chat's work log: what is being done, and whether it worked. */
+export type Progress = { id: string; text: string; state: "run" | "ok" | "fail" | "info" };
 const MAX_PASSES = 8; // screen: plan what is visible, scroll, look again; a long form ends well before this
 export type ActContext = {
   request: (msg: object) => Promise<unknown>; // the brain, one request at a time
   mascot: () => BrowserWindow | null;
+  progress?: (e: Progress) => void; // shown in the chat as it happens: every look, plan and step, and what went wrong
 };
 
 // ---------- approval cards ----------
@@ -372,7 +375,7 @@ export const screenModeOn = () => Boolean(screenSession);
 
 // ---------- the plan ----------
 
-export async function act(text: string, ctx: ActContext): Promise<{ say: string; done: string[]; skipped: string[] } | { error: string }> {
+export async function act(text: string, ctx: ActContext): Promise<{ say: string; answer?: string; done: string[]; skipped: string[] } | { error: string }> {
   const t0 = Date.now();
   const rid = (currentRid = newRid());
   const gen = actGen; // taken before anything is awaited: a Sleep during the page open must stop the action too
@@ -399,6 +402,8 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
   const skipped: string[] = [];
   const filled: string[] = []; // screen: field labels already filled, so later passes do not repeat them
   const says: string[] = [];
+  const answers: string[] = [];
+  const p = (id: string, line: string, state: Progress["state"]) => ctx.progress?.({ id, text: line.slice(0, 160), state });
   const label = (ref?: number) => fields.find((f) => f.ref === ref)?.name || `element ${ref}`;
   // Anything that may submit, send or pay always gets its own card, even after "Approve all": a click on a form's
   // submit control (checked in the page, not by its label), a click whose label says so, Return or Enter, and typed
@@ -462,13 +467,16 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
       // ---- look and plan ----
       let plan: Plan;
       let t = Date.now();
+      p(`look${pass}`, onPage ? "Reading the page" : "Looking at your screen", "run");
       if (onPage) {
         const snap = await browser.snapshotPage({ includeOffscreen: true }); // the whole page: one pass is enough
         fields = snap.nodes.slice(0, 200).map((n) => ({ ref: n.ref, role: n.role, name: n.name.slice(0, 120) }));
         log("snapshot", { secs: secs(t), nodes: snap.nodes.length, sent: fields.length });
+        p(`look${pass}`, `Read the page (${fields.length} fields)`, "ok");
         if (gone()) break; // Sleep while the page was read: nothing is sent to the brain
         nodeOf = new Map(fields.map((f) => [f.ref, browser.refNode(f.ref)])); // the nodes the plan will be about
         t = Date.now();
+        p(`plan${pass}`, "Asking the AI for a plan", "run");
         // what was done, by label and action only: a filled value never goes back to the model
         const record = done.map((d) => d.replace(/^Fill (“.*?”) with “[\s\S]*”$/, "Filled $1").split("\n")[0]!);
         plan = (await ctx.request({ act: text, page: { title: snap.page.title, fields }, done: record, rid })) as Plan;
@@ -478,19 +486,25 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
           image = await fullScreenshot(ctx.mascot(), pass ? LATER_SHOT_WIDTH : undefined);
         } catch (e) {
           log("screenshot-failed", { secs: secs(t) });
+          p(`look${pass}`, "Could not take a screenshot (refused, cancelled or no portal)", "fail");
           if (pass) break; // keep what earlier passes did
           return { error: (e as Error).message };
         }
         log("screenshot", { pass, secs: secs(t), kb: Math.round(image.data.length * 0.75 / 1024), mime: image.mime });
+        p(`look${pass}`, `Looked at your screen (${secs(t)} s)`, "ok");
         if (gone()) break; // Sleep during the capture: the image is never handed to the brain
         t = Date.now();
+        p(`plan${pass}`, "Asking the AI for a plan", "run");
         plan = (await ctx.request({ act: text, image, done: [...filled], rid })) as Plan;
       }
       log("plan", { mode: onPage ? "page" : "screen", pass, secs: secs(t), steps: plan.actions?.length ?? 0, more: Boolean(plan.more), error: Boolean(plan.error) });
       if (plan.error) {
+        p(`plan${pass}`, "The AI could not make a plan: " + plan.error, "fail");
         if (pass) break;
         return { error: plan.error };
       }
+      p(`plan${pass}`, plan.answer ? "The AI answered from what it saw" : (plan.actions?.length ? `Plan ready: ${plan.actions.length} step${plan.actions.length === 1 ? "" : "s"} (${secs(t)} s)` : "The AI planned no steps"), plan.actions?.length || plan.answer ? "ok" : "info");
+      if (plan.answer) answers.push(plan.answer);
       if (gone()) break;
       if (plan.say) says.push(plan.say);
       skipped.push(...(plan.skipped ?? []));
@@ -527,7 +541,17 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
       // ---- run it ----
       let clicked = false; // on the screen, typing goes only into what one of our clicks just focused
       let stop = false;
+      let open: { id: string; text: string; sk: number } | null = null; // the step being shown as "running"
+      const closeStep = () => { // finished: a reason was added to `skipped` when it did not happen
+        if (!open) return;
+        const failed = skipped.length > open.sk;
+        p(open.id, failed ? skipped[skipped.length - 1]! : open.text, failed ? "fail" : "ok");
+        open = null;
+      };
       for (const step of steps) {
+        closeStep();
+        open = { id: `s${pass}-${steps.indexOf(step)}`, text: describe(step), sk: skipped.length };
+        p(open.id, open.text, "run");
         if (gone()) {
           skipped.push("Stopped: Dom went to sleep.");
           stop = true;
@@ -756,6 +780,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
         // what a later look must not repeat: a Return that started a search, a click that is not part of a field
         if (!onPage && (step.do === "key" || (step.do === "click" && steps[steps.indexOf(step) + 1]?.do !== "type"))) filled.push(describe(step));
       }
+      closeStep();
       if (hidden) ctx.mascot()?.showInactive();
       hidden = false;
       if (stop || !plan.more) break;
@@ -768,5 +793,5 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
     if (remote !== screenSession) remote?.close(); // the mode's session stays open
     finish();
   }
-  return { say: says[0] ?? "", done, skipped };
+  return { say: says[0] ?? "", ...(answers.length ? { answer: answers.join("\n\n") } : {}), done, skipped };
 }

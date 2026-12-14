@@ -399,7 +399,7 @@ window.companion.onPrefs((p) => {
   prefs = { ...prefs, ...p };
   if ("battery" in p && p.battery !== onBattery) { onBattery = Boolean(p.battery); applyFps(); }
   controlBtn.setAttribute("aria-pressed", String(prefs.screen));
-  input.placeholder = prefs.screen ? "Tell me what to do on your screen…" : "Ask anything…";
+  input.placeholder = "Ask or tell me what to do…"; // Control is only access to the screen: the same chat either way
 });
 let controlBusy = false; // GNOME's dialog can take a while: a second click must not start a second request
 controlBtn.addEventListener("click", async () => {
@@ -735,6 +735,12 @@ form.addEventListener("submit", async (e) => {
   actions.hidden = false;
   speakBtn.textContent = "Read aloud";
   speak((reply.answer || "(no answer)") + missing);
+  if (reply.via) { // several providers: say who answered and who failed first, so a switch is never silent
+    const via = document.createElement("div");
+    via.className = "via";
+    via.textContent = `via ${reply.via}` + (reply.trail?.length ? ` · skipped: ${reply.trail.join("; ")}` : "");
+    bubble.append(via);
+  }
 });
 
 // ---------- copy and read aloud (local speech-dispatcher: nothing leaves the laptop) ----------

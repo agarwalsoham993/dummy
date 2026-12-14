@@ -36,6 +36,17 @@ app.whenReady().then(async () => {
   await js(`document.getElementById('fb-cat').value = 'permission'; document.getElementById('fb-text').value = 'it asked three times'; document.getElementById('fb-send').click()`);
   await wait(300);
   check("feedback goes out with its category and text, and the write-up is shown", fbSeen.at(-1)?.category === "permission" && fbSeen.at(-1)?.text === "it asked three times" && (await js(`document.getElementById('fb-state').textContent`)).includes("asked too often"), JSON.stringify(fbSeen));
+  // the work log: events from the main process become lines in the chat, then stay under the answer
+  await js(`workStart()`);
+  w.webContents.send("act-progress", { id: "look0", text: "Looking at your screen", state: "run" });
+  w.webContents.send("act-progress", { id: "look0", text: "Looked at your screen (0.4 s)", state: "ok" });
+  w.webContents.send("act-progress", { id: "s0-0", text: "Click “Search”", state: "run" });
+  w.webContents.send("act-progress", { id: "s0-0", text: "Click “Search”: nothing was clicked first", state: "fail" });
+  await wait(200);
+  const lines = await js(`[...document.querySelectorAll('#bubble .work li')].map(li => li.className + '|' + li.textContent)`);
+  check("work log: one line per step, updated in place, failures marked", JSON.stringify(lines) === JSON.stringify(["ok|✓ Looked at your screen (0.4 s)", "fail|✕ Click “Search”: nothing was clicked first"]), JSON.stringify(lines));
+  await js(`workEnd(false)`);
+  check("work log: opens by itself when something failed, and says how many", (await js(`document.querySelector('#bubble .work').open`)) && (await js(`document.querySelector('#bubble .work summary').textContent`)).includes("1 failed of 2"));
   console.log(failures.length ? `${failures.length} FAILED` : "all ok");
   app.exit(failures.length ? 1 : 0);
 });
