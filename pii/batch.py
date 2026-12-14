@@ -140,6 +140,7 @@ def run(src, out, task, ask, emit, cancel, redact=lambda t: t, fill=lambda t: t)
     stats = {"done": 0, "failed": 0, "skipped": 0, "left": 0, "paused": ""}
     pending = [r for r in files if not (ck["items"].get(r, {}).get("state") == "done" and ck["items"][r].get("sig") == _sig(os.path.join(src, r)))]
     resumed = len(files) - len(pending)
+    pending.sort(key=lambda r: r in ck["items"])  # files never tried come first: always-skipped or always-failing ones cannot starve the limit
     todo = pending[:LIMIT_FILES]  # at most this many per run; the rest is counted as left and picked up by the next run
     emit(id="start", text=f"{len(files)} file(s) in the folder; {resumed} already done, {len(todo)} to do", state="info")
     stems = {}

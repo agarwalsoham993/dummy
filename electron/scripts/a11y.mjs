@@ -2,11 +2,12 @@
 // A form field is named by aria-label, aria-labelledby, a <label> or a title; a button, switch or tab also by its own text.
 // A select's option text does not name the select. aria-labelledby must point at elements that really have text.
 export const UNNAMED = `(() => {
-  const text = (n) => (n.textContent || '').replace(/\\s+/g, ' ').trim();
+  // visible text only: aria-hidden and hidden parts (an "×" icon) do not name a control. A label an aria-labelledby points at counts as it is.
+  const text = (n, deep) => { const c = n.cloneNode(true); if (!deep) c.querySelectorAll('[aria-hidden="true"], [hidden]').forEach((x) => x.remove()); return (c.textContent || '').replace(/\\s+/g, ' ').trim(); };
   const named = (e) => {
     if ((e.getAttribute('aria-label') || '').trim()) return true;
     const ids = (e.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean);
-    if (ids.some((id) => { const t = document.getElementById(id); return t && text(t); })) return true;
+    if (ids.some((id) => { const t = document.getElementById(id); return t && text(t, true); })) return true;
     const field = /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName);
     if (field) {
       const labels = [...(e.labels || [])];

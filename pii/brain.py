@@ -113,6 +113,9 @@ def forget_mine():
             chat = load_chat(cid)
             if chat and not chat.get("starred"):
                 os.remove(chat_path(cid))
+    if SAVED_BY_ME:  # the cached answers were made from those chats
+        with contextlib.suppress(OSError):
+            os.remove(ANSWERS)
 
 
 def save_chat(chat):
@@ -212,17 +215,21 @@ def clear(what):
 
     if what == "chats":
         rm(CHATS, True)
+        rm(ANSWERS)  # answers made from a deleted chat's notes and history must not outlive it
     elif what == "cache":
-        with _usage_lock:  # not between a counter's read and its write: the old counts would come back
-            spend = _usage_load().get("spend")  # money spent is not a "count": clearing the cache must not lift the spend cap
-            rm(USAGE)
-            if spend:
-                _usage_save({"limits": {}, "counts": {}, "spend": spend})
         rm(EVENTS)
         rm(ANSWERS)
         rm(MIRROR, True)
         rm(LOGS, True)
         rm(TIMINGS)
+        with _usage_lock:  # not between a counter's read and its write: the old counts would come back
+            spend = _usage_load().get("spend")  # money spent is not a "count": clearing the cache must not lift the spend cap
+            rm(USAGE)
+            if spend:
+                try:
+                    _usage_save({"limits": {}, "counts": {}, "spend": spend})
+                except OSError:  # reported, not raised: the other targets are already cleared
+                    failed.append(os.path.basename(USAGE))
     return failed
 
 
@@ -1381,7 +1388,7 @@ class Brain:
                 self.drop()  # the first answer still stands
         if self.session and self.session.turns >= TURNS_PER_SESSION:
             self.drop()
-        if ck and cached is None and route in ("plain", "notes") and not again and answer.strip():
+        if ck and cached is None and route in ("plain", "notes") and not again and answer.strip() and self.config.get("chat_days") != -1:  # "forget at quit": no answer text is kept
             cache_put(ck, answer)
         chat["turns"].append({"q": pii.redact(question, store), "a": pii.redact(answer, store), "t": int(time.time()),
                               **({"image": True} if image else {})})
@@ -1791,7 +1798,9 @@ def selftest_privacy():
             assert clear("cache") == [] and not os.path.exists(USAGE)
             assert clear("cache") == []  # already gone is not a failure
             shutil.rmtree(CHATS); open(CHATS, "w").write("a file where the chats folder should be")  # cannot be removed as a folder: reported
+            open(ANSWERS, "w").write("{}")
             assert clear("chats") == [os.path.basename(CHATS)], clear("chats")
+            assert not os.path.exists(ANSWERS)  # answers made from deleted chats do not outlive them
             body = json.dumps({"error": {"code": 503, "message": "This model is\n currently experiencing high demand.", "status": "UNAVAILABLE"}})
             assert _api_reason(body) == "This model is currently experiencing high demand." and _api_reason("<html>secret</html>") == "request failed"
         finally:
