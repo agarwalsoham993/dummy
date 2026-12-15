@@ -6,7 +6,8 @@ const failures = [];
 const check = (name, ok, extra = "") => { console.log(ok ? "  ok  " : "  FAIL", name, ok ? "" : extra); if (!ok) failures.push(name); };
 
 const mac = features("darwin");
-check("macOS hides what needs Linux pieces and keeps chat, screenshots and the HTTPS providers", !mac.agyBackend && !mac.screenControl && !mac.wakeWord && !mac.gnomeShortcuts && !mac.xdgAutostart);
+check("macOS has the CLI backends (sandbox-exec); Windows does not", mac.agyBackend && !features("win32").agyBackend);
+check("macOS hides what still needs GNOME pieces", !mac.screenControl && !mac.wakeWord && !mac.gnomeShortcuts && !mac.xdgAutostart);
 check("Linux keeps everything", Object.values(features("linux")).every(Boolean));
 check("Screen Recording: granted or first use goes ahead (macOS asks by itself)", accessPlan("darwin", "screen", "granted").act === "go" && accessPlan("darwin", "screen", "not-determined").act === "go");
 const denied = accessPlan("darwin", "screen", "denied");

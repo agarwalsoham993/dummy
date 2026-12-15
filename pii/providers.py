@@ -21,7 +21,7 @@ import threading
 import time
 
 # id -> what it is. vision: can read a screenshot; tasks: what it may be used for. needs_key: a key/token must be saved.
-# cli: runs a local program in the Linux sandbox (so Linux only). A model name left empty means the provider's default.
+# cli: runs a local program in a sandbox (bwrap on Linux, sandbox-exec on macOS; not on Windows). A model name left empty means the provider's default.
 SPECS = {
     "agy": dict(label="agy (Gemini CLI)", cli=True, needs_key=False, vision=False, tasks={"chat", "plan"}),
     "claude": dict(label="Claude Code", cli=True, needs_key=True, vision=True, tasks={"chat", "plan"}),
@@ -178,8 +178,8 @@ def usable(entry, os_name, task, image):
         return False, "unknown provider"
     if entry.get("enabled", True) is False:
         return False, "off"
-    if spec["cli"] and os_name != "linux":
-        return False, "Linux only"
+    if spec["cli"] and os_name not in ("linux", "darwin"):
+        return False, "Linux and macOS only"
     if spec["needs_key"] and not entry.get("key"):
         return False, "no key"
     if task not in spec["tasks"]:
@@ -499,7 +499,8 @@ def selftest():
     E = lambda i, model="ok", **kw: {"id": i, "model": model, "key": "k", **kw}
     # capability and key filters
     assert usable({"id": "agy"}, "linux", "chat", False)[0]
-    assert not usable({"id": "agy"}, "darwin", "chat", False)[0]            # CLI: Linux only
+    assert usable({"id": "agy"}, "darwin", "chat", False)[0]                # CLI: Linux and macOS
+    assert not usable({"id": "agy"}, "win32", "chat", False)[0]
     assert not usable({"id": "agy"}, "linux", "plan", True)[0]             # a screenshot needs vision
     assert usable({"id": "cohere", "key": "k"}, "linux", "plan", True)[0]   # Cohere has a vision model
     assert not usable({"id": "gemini"}, "linux", "chat", False)[0]          # no key
@@ -523,7 +524,7 @@ def selftest():
     assert r3.turn("x") == "hello" and "claude" not in r3.live
     # nothing usable: a clear message, not a crash
     try: Router([E("agy")], makers, os_name="win32").turn("x"); raise AssertionError("must raise")
-    except ProviderError as x: assert x.status == -1 and "Linux only" in str(x)
+    except ProviderError as x: assert x.status == -1 and "Linux and macOS only" in str(x)
     _cool.clear()
     # per-task preference goes in front
     r4 = Router([E("claude"), E("gemini")], makers, order={"plan": ["gemini"]})

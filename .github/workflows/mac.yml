@@ -26,6 +26,8 @@ jobs:
           python3 -B ../pii/batch.py selftest
           node scripts/platform-smoke.mjs
           node scripts/batch-smoke.mjs
+      - name: CLI sandbox (sandbox-exec - a fake CLI writes inside its home, is refused outside, cannot read your home)
+        run: python3 -B ../pii/macbox.py selftest
       - name: Window checks (Setup, chat panel, dashboard, home)
         run: |
           npm run test:setup

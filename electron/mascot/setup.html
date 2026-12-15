@@ -29,10 +29,10 @@
     <label class="choice"><input type="radio" name="backend" value="multi">
       <span><b>Several providers at once</b> <em id="st-multi"></em><br>
       <small>Connect any of Gemini, OpenRouter, Cohere, Ollama, agy, Claude Code and Codex. Dom uses the first one in your list that can do the job and switches to the next when one is out of quota or down. Screenshots only go to providers that can read them.</small></span></label>
-    <label class="choice linux-only"><input type="radio" name="backend" value="agy">
+    <label class="choice cli-only"><input type="radio" name="backend" value="agy">
       <span><b>Antigravity CLI (agy)</b> <em id="st-agy"></em><br>
       <small>Uses your Google sign-in in agy. About 3–7 s per answer. Runs in a sandbox that sees none of your files.</small></span></label>
-    <label class="choice linux-only"><input type="radio" name="backend" value="claude">
+    <label class="choice cli-only"><input type="radio" name="backend" value="claude">
       <span><b>Claude Code</b> <em id="st-claude"></em><br>
       <small>Uses your Claude subscription. In a terminal run <code>claude setup-token</code>, then paste the token below. Runs sandboxed with no tools, no hooks and no plugins.</small></span></label>
     <label class="choice"><input type="radio" name="backend" value="gemini-api">
@@ -139,7 +139,7 @@
     <small class="muted">Shown on the panel, the tray and in answers. With the wake word on, this is also the word it listens for.</small>
   </fieldset>
 
-  <fieldset class="linux-only">
+  <fieldset class="wake-only">
     <legend>Hands-free</legend>
     <label><input type="checkbox" id="wake"> Listen for my name, then take a spoken request</label>
     <label class="row"><span>Also answer to</span><input id="wakeNames" maxlength="80" placeholder="other spellings, e.g. dum, dome" autocomplete="off" spellcheck="false"></label>
@@ -178,9 +178,9 @@
   <fieldset>
     <legend>System</legend>
     <label class="row"><input id="autostart" type="checkbox"> <span><b>Start at login</b></span></label>
-    <div class="btns linux-only"><button type="button" data-action="install-shortcuts">Install keyboard shortcuts in GNOME</button></div>
+    <div class="btns gnome-only"><button type="button" data-action="install-shortcuts">Install keyboard shortcuts in GNOME</button></div>
     <p class="muted other-os" hidden>Keyboard shortcuts: <kbd>Ctrl/Cmd+Alt+C</kbd> open, <kbd>V</kbd> speak, <kbd>S</kbd> screenshot. On Windows and macOS, Control screen and the wake word are not available yet.</p>
-    <table class="keys linux-only">
+    <table class="keys gnome-only">
       <tr><td><kbd>Super+Shift+C</kbd></td><td>Open / close</td></tr>
       <tr><td><kbd>Super+Shift+V</kbd></td><td>Speak</td></tr>
       <tr><td><kbd>Super+Shift+S</kbd></td><td>Screenshot for the next question</td></tr>

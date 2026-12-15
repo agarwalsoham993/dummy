@@ -22,7 +22,7 @@
     "test:voice": "sh scripts/headless.sh electron scripts/voice-smoke.mjs",
     "test:home": "sh scripts/headless.sh electron scripts/home-smoke.mjs",
     "feedback": "python3 -B ../pii/feedback.py",
-    "test:act": "npm run build && export COMPANION_DATA_DIR=$(mktemp -d) && COMPANION_FAKE_SCREEN=1 sh scripts/headless.sh electron scripts/companion-act-smoke.mjs && sh scripts/uninstall-smoke.sh && node scripts/intent-smoke.mjs && python3 -I scripts/remote.py selftest && python3 -B ../pii/providers.py selftest && python3 -B ../pii/batch.py selftest && node scripts/batch-smoke.mjs && node scripts/platform-smoke.mjs && python3 -B ../pii/brain.py selftest && python3 -B ../pii/listen.py selftest && python3 -B ../pii/pii.py selftest && python3 -B ../pii/desk_apps.py selftest",
+    "test:act": "npm run build && export COMPANION_DATA_DIR=$(mktemp -d) && COMPANION_FAKE_SCREEN=1 sh scripts/headless.sh electron scripts/companion-act-smoke.mjs && sh scripts/uninstall-smoke.sh && node scripts/intent-smoke.mjs && python3 -I scripts/remote.py selftest && python3 -B ../pii/providers.py selftest && python3 -B ../pii/macbox.py selftest && python3 -B ../pii/batch.py selftest && node scripts/batch-smoke.mjs && node scripts/platform-smoke.mjs && python3 -B ../pii/brain.py selftest && python3 -B ../pii/listen.py selftest && python3 -B ../pii/pii.py selftest && python3 -B ../pii/desk_apps.py selftest",
     "bench:ctx": "export COMPANION_DATA_DIR=$(mktemp -d) && python3 -B ../pii/brain.py bench",
     "test:batch": "npm run build && node scripts/batch-smoke.mjs",
     "bench:act": "export COMPANION_DATA_DIR=$(mktemp -d) && COMPANION_FAKE_SCREEN=1 sh scripts/headless.sh ./node_modules/.bin/electron scripts/act-bench.mjs",

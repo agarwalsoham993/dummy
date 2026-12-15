@@ -347,10 +347,12 @@ async function load() {
   }
   const { settings, status } = data;
   saved = data.saved ?? {};
-  if (data.features && !data.features.agyBackend) { // macOS and Windows: only what works there is shown
-    document.querySelectorAll(".linux-only").forEach((n) => (n.hidden = true));
-    document.querySelectorAll(".other-os").forEach((n) => (n.hidden = false));
-    if (["agy", "claude"].includes(data.settings.backend)) data.settings.backend = "gemini-api";
+  if (data.features) { // only what works on this system is shown
+    const f = data.features;
+    for (const [cls, on] of [["cli-only", f.agyBackend], ["wake-only", f.wakeWord], ["gnome-only", f.gnomeShortcuts]])
+      document.querySelectorAll("." + cls).forEach((n) => (n.hidden = !on));
+    document.querySelectorAll(".other-os").forEach((n) => (n.hidden = Boolean(f.gnomeShortcuts)));
+    if (!f.agyBackend && ["agy", "claude"].includes(data.settings.backend)) data.settings.backend = "gemini-api";
   }
   keys = Array.isArray(data.keys) ? data.keys : [];
   providerKeys = data.providerKeys ?? {};
@@ -522,7 +524,7 @@ function renderProviders() {
     const spec = PROVIDERS[p.id];
     if (!spec || (spec.cli && noCli)) return; // macOS and Windows: no CLI providers
     const row = document.createElement("div");
-    row.className = "prov" + (spec.cli ? " linux-only" : "");
+    row.className = "prov" + (spec.cli ? " cli-only" : "");
     const on = document.createElement("input");
     on.type = "checkbox"; on.checked = p.enabled; on.setAttribute("aria-label", "Use " + spec.label);
     on.addEventListener("change", () => { p.enabled = on.checked; });

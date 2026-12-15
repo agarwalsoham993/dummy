@@ -13,6 +13,7 @@ questions, and this file picks the notes itself and puts them in the prompt: one
 import contextlib, ctypes, json, math, os, queue, re, shutil, signal, subprocess, sys, tempfile, threading, time
 
 import pii
+import macbox
 import providers
 import desk_apps as apps_mod
 
@@ -23,6 +24,8 @@ VAULT = os.environ.get("COMPANION_VAULT", HOME + "/Obsidian/Main")
 DATA = os.environ.get("COMPANION_DATA_DIR", "")
 CACHE = (DATA + "/cache") if DATA else HOME + "/.cache/claude-companion"
 MIRROR, AGY_HOME = CACHE + "/vault", CACHE + "/agy-home"
+MAC = sys.platform == "darwin"  # the CLI backends run in sandbox-exec (macbox.py) instead of bwrap
+KEYCHAINS = HOME + "/Library/Keychains"  # agy signs in through it
 AGY = os.environ.get("COMPANION_AGY", HOME + "/.local/bin/agy")
 MODEL = os.environ.get("COMPANION_MODEL", "gemini-4-hydrogen-low")
 SKIP_DIRS = {"confidential"}
@@ -616,9 +619,10 @@ class Session:
     def __init__(self):
         prepare_agy_home()
         self.proxy = contextlib.ExitStack()
-        bus = self.proxy.enter_context(keyring_proxy())
-        self.proc = subprocess.Popen(sandbox(bus) + [
-            "/opt/agy", "--model", MODEL, "--mode", "plan", "--input-format", "stream-json",
+        bus = None if MAC else self.proxy.enter_context(keyring_proxy())
+        box = (macbox.prefix(AGY_HOME, [AGY], extra_reads=[KEYCHAINS]) + [os.path.realpath(AGY)]) if MAC else sandbox(bus) + ["/opt/agy"]
+        self.proc = subprocess.Popen(box + [
+            "--model", MODEL, "--mode", "plan", "--input-format", "stream-json",
             "--output-format", "stream-json", "-p="], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, text=True)
         self.lines, self.turns = queue.Queue(), 0
@@ -691,13 +695,12 @@ class ClaudeSession(Session):
         home = CACHE + "/claude-home"
         os.makedirs(home, mode=0o700, exist_ok=True)
         binary = os.path.realpath(shutil.which("claude") or HOME + "/.local/bin/claude")
-        cmd = [c if c != AGY_HOME else home for c in sandbox()]
-        cmd += ["--ro-bind", binary, "/opt/claude"]
+        cmd = macbox.prefix(home, [binary]) if MAC else [c if c != AGY_HOME else home for c in sandbox()] + ["--ro-bind", binary, "/opt/claude"]
         self.proxy = contextlib.ExitStack()
         # the token is the first stdin line (never argv or a file, which other processes could read);
         # sh's `read` takes exactly that line, the JSON turns that follow go to claude
         self.proc = subprocess.Popen(cmd + [
-            "/bin/sh", "-c", 'read -r CLAUDE_CODE_OAUTH_TOKEN; export CLAUDE_CODE_OAUTH_TOKEN; exec /opt/claude "$@"', "sh",
+            "/bin/sh", "-c", 'read -r CLAUDE_CODE_OAUTH_TOKEN; export CLAUDE_CODE_OAUTH_TOKEN; exec "$@"', "sh", binary if MAC else "/opt/claude",
             "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--model", model or "haiku", "--tools", "", "--strict-mcp-config", "--no-session-persistence"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -728,7 +731,7 @@ class ClaudeSession(Session):
 
 class CodexSession:
     """Codex CLI in the same sandbox, one `codex exec` per request (it keeps no process, so nothing stays warm).
-    Its own empty home holds only a copy of the sign-in file. Text only. Linux only, like the other CLI backends."""
+    Its own empty home holds only a copy of the sign-in file. Text only. Linux and macOS, like the other CLI backends."""
     turns = 0
 
     def __init__(self, model=""):
@@ -750,10 +753,16 @@ class CodexSession:
         last = home + "/last.txt"
         with contextlib.suppress(OSError):
             os.remove(last)
-        cmd = [c if c != AGY_HOME else home for c in sandbox()] + [
-            "--ro-bind", self.release, "/opt/codex", "--setenv", "CODEX_HOME", "/home/agent/.codex",
-            "--setenv", "PATH", "/opt/codex/bin:/usr/bin:/bin", "/opt/codex/bin/codex", "exec", "--skip-git-repo-check",
-            "--ephemeral", "--ignore-user-config", "-s", "read-only", "-o", "/home/agent/last.txt"]
+        if MAC:  # no bind mounts: the program and the home are used where they are
+            real = os.path.realpath(home)
+            cmd = macbox.prefix(home, [self.release], {"CODEX_HOME": real + "/.codex", "PATH": self.release + "/bin:" + macbox.PATH}) + [
+                self.release + "/bin/codex", "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
+                "-s", "read-only", "-o", real + "/last.txt"]
+        else:
+            cmd = [c if c != AGY_HOME else home for c in sandbox()] + [
+                "--ro-bind", self.release, "/opt/codex", "--setenv", "CODEX_HOME", "/home/agent/.codex",
+                "--setenv", "PATH", "/opt/codex/bin:/usr/bin:/bin", "/opt/codex/bin/codex", "exec", "--skip-git-repo-check",
+                "--ephemeral", "--ignore-user-config", "-s", "read-only", "-o", "/home/agent/last.txt"]
         cmd += (["-m", self.model] if self.model else []) + ["-"]
         try:
             run = subprocess.run(cmd, input=prompt, text=True, capture_output=True, timeout=TURN_TIMEOUT)
@@ -1525,10 +1534,15 @@ def status():
            "vault": VAULT, "vault_exists": os.path.isdir(VAULT),
            "details_file": os.path.exists(pii.STORE)}
     try:
-        out["agy"]["signed_in"] = bool(proxy_rules())
+        out["agy"]["signed_in"] = signed_in_mac() if MAC else bool(proxy_rules())
     except Exception:
         out["agy"]["signed_in"] = False
     return out
+
+
+def signed_in_mac():
+    """agy's Keychain entry exists (the same service name the Linux keyring search uses). Asks for no secret, so no prompt."""
+    return subprocess.run(["/usr/bin/security", "find-generic-password", "-s", "gemini"], capture_output=True, timeout=20).returncode == 0
 
 
 def check():

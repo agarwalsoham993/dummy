@@ -11,7 +11,7 @@ export type OS = "linux" | "darwin" | "win32";
 export const OS: OS = process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
 
 export const features = (os: OS = OS) => ({
-  agyBackend: os === "linux",    // bwrap sandbox and the Secret Service keyring
+  agyBackend: os === "linux" || os === "darwin", // bwrap (Linux) or sandbox-exec (macOS) around the CLIs; keyring or Keychain sign-in
   screenControl: os === "linux", // GNOME remote-desktop portal (pii/../scripts/remote.py)
   wakeWord: os === "linux",      // arecord
   gnomeShortcuts: os === "linux",
