@@ -44,3 +44,47 @@ jobs:
         run: |
           export COMPANION_DATA_DIR=$(mktemp -d) PII_STORE=$(mktemp -d)/none.json
           npm run test:act
+  install:
+    # The real thing on a real Mac: run install.sh from this commit like a user would, check the app it builds and that it starts,
+    # then --uninstall and --purge and check nothing is left.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install from this commit
+        run: CLAWD_REPO="file://$GITHUB_WORKSPACE" CLAWD_REF="$GITHUB_REF_NAME" sh install.sh
+      - name: The app bundle is right
+        run: |
+          B="$HOME/Applications/Dom.app"; P="$B/Contents/Info.plist"
+          test -d "$B"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$P")" = com.clawd.companion
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$P")" = true
+          /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$P"
+          codesign --verify --deep "$B" && echo "signature ok"
+          test -f "$B/Contents/Resources/app/package.json"
+      - name: It starts and stays up
+        run: |
+          sleep 12
+          PIDS=$(pgrep -f "Dom.app/Contents/MacOS" || true)
+          echo "pids: $PIDS"
+          test -n "$PIDS"
+          ls "$HOME/Library/Application Support" | grep -i desktop-companion || ls "$HOME/Library/Application Support"
+          for p in $PIDS; do kill "$p" 2>/dev/null || true; done
+          sleep 3
+      - name: Update runs again over an existing install
+        run: CLAWD_REPO="file://$GITHUB_WORKSPACE" CLAWD_REF="$GITHUB_REF_NAME" sh install.sh && test -d "$HOME/Applications/Dom.app"
+      - name: Uninstall keeps data, purge removes it
+        run: |
+          for p in $(pgrep -f "Dom.app/Contents/MacOS" || true); do kill "$p" 2>/dev/null || true; done
+          sleep 3
+          mkdir -p "$HOME/.local/share/claude-companion/chats" "$HOME/.cache/claude-companion"
+          sh install.sh --uninstall
+          test ! -e "$HOME/Applications/Dom.app" && test ! -e "$HOME/.clawd/app"
+          test -d "$HOME/.local/share/claude-companion"
+          sh install.sh --purge
+          test ! -e "$HOME/.local/share/claude-companion" && test ! -e "$HOME/.cache/claude-companion"
+          test ! -e "$HOME/Library/Application Support/desktop-companion"
+          echo "clean"
