@@ -51,7 +51,9 @@ def prefix(home, programs=(), env=None, extra_reads=()):
     tmp = os.path.join(home, "tmp")
     os.makedirs(tmp, exist_ok=True)
     variables = {"HOME": home, "TMPDIR": tmp, "PATH": PATH, **(env or {})}
-    return [SANDBOX_EXEC, "-p", profile(home, reads), "/usr/bin/env", "-i", *[f"{k}={v}" for k, v in variables.items()]]
+    # starts in its own home: the caller's folder (inside your home) is unreadable in there
+    return [SANDBOX_EXEC, "-p", profile(home, reads), "/usr/bin/env", "-i", *[f"{k}={v}" for k, v in variables.items()],
+            "/bin/sh", "-c", 'cd "$HOME" && exec "$@"', "sh"]
 
 
 def selftest():
@@ -73,6 +75,7 @@ def selftest():
         cli = os.path.join(tools, "fake-cli")
         with open(cli, "w") as f:  # a fake CLI: reports what it may do, then echoes stdin like the real ones answer
             f.write(f"""#!/bin/sh
+[ "$(pwd -P)" = "$HOME" ] && echo cwd-is-home
 echo "$HOME" > "$HOME/inside.txt" && echo inside-write-ok
 echo x > "$TMPDIR/t.txt" && echo tmp-write-ok
 echo x > "{outside}/out.txt" 2>/dev/null && echo OUTSIDE-WRITE-LEAK || echo outside-write-refused
@@ -92,9 +95,9 @@ read line; echo "got:$line"
         out = run.stdout.split()
         print(run.stdout, run.stderr)
         for want in ("inside-write-ok", "tmp-write-ok", "outside-write-refused", "home-write-refused", "home-read-refused",
-                     "own-folder-read-ok", "env-clean", "network-ok", "got:hello"):
+                     "own-folder-read-ok", "cwd-is-home", "env-clean", "network-ok", "got:hello"):
             assert want in out, (want, run.stdout, run.stderr)
-        assert not any("LEAK" in w for w in out), run.stdout
+        assert not any("LEAK" in w for w in out) and "getcwd" not in run.stderr, (run.stdout, run.stderr)
         assert not os.path.exists(os.path.join(outside, "out.txt")) and not os.path.exists(os.path.join(user, ".dom-macbox-probe"))
         assert open(os.path.join(home, "inside.txt")).read().strip() == os.path.realpath(home)
     print("macbox selftest ok (real sandbox-exec)")
