@@ -44,8 +44,13 @@ def _inside(child, parent):
         return False
 
 
+MAX_BYTES = 20_000_000  # a bigger file (or a Word file that unpacks bigger) is skipped, not loaded: only 24 000 characters of it would be sent anyway
+
+
 def read_text(path):
     ext = os.path.splitext(path)[1].lower()
+    if os.path.getsize(path) > MAX_BYTES:
+        raise Unreadable("the file is larger than 20 MB")
     if ext in TEXT_EXT:
         with open(path, encoding="utf-8", errors="replace") as f:
             return f.read()
@@ -63,6 +68,8 @@ def read_text(path):
             raise Unreadable("reading PDFs needs pdftotext (poppler) or the Python package pypdf")
     if ext == ".docx":
         with zipfile.ZipFile(path) as z:
+            if z.getinfo("word/document.xml").file_size > MAX_BYTES:
+                raise Unreadable("the Word file unpacks to more than 20 MB")
             xml = z.read("word/document.xml").decode("utf-8", "replace")
         return re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", xml))
     raise Unreadable("unsupported type " + (ext or "(none)"))
@@ -192,7 +199,8 @@ def run(src, out, task, ask, emit, cancel, redact=lambda t: t, fill=lambda t: t)
                     break  # a bad request: trying again would not change it
                 if getattr(e, "status", 0) == -1:
                     break  # no provider can take it now (none connected, or the spend cap): waiting will not help
-                cancel.wait(min(2 ** attempt * 2, 8))
+                if attempt < RETRIES:  # no waiting after the last try
+                    cancel.wait(min(2 ** attempt * 2, 8))
         if cancel.is_set() and answer is None:
             emit(id=rel, text=f"{label}: stopped", state="info")
             break
@@ -247,6 +255,7 @@ def run(src, out, task, ask, emit, cancel, redact=lambda t: t, fill=lambda t: t)
 
 def main():
     import brain, providers
+    sys.stdin.reconfigure(encoding="utf-8")  # the app writes UTF-8; a Windows pipe would otherwise decode paths like "Zoë" with the ANSI code page
     first = json.loads(sys.stdin.readline())
     cancel = threading.Event()
     emit_lock = threading.Lock()
@@ -412,6 +421,13 @@ def selftest():
         r11 = run(s7, o7, "summarize", lambda p: "S", ev, threading.Event())
         assert open(s7 + "/sub/a.summary.md").read() == "ORIGINAL" and r11["failed"] == 1, r11
         assert _inside("/tmp/x/y", "/") and not _inside("/tmp/xy", "/tmp/x") and _inside("/tmp/x/y", "/tmp/x")
+        # a huge file is skipped, not loaded
+        os.makedirs(t + "/big"); open(t + "/big/h.txt", "w").write("x")
+        global MAX_BYTES
+        MAX_BYTES, old_max = 0, MAX_BYTES
+        r12 = run(t + "/big", t + "/big-out", "summarize", ask, ev, threading.Event())
+        MAX_BYTES = old_max
+        assert r12["skipped"] == 1 and r12["done"] == 0, r12
         # refusals
         for bad_out in (src + "/x", src, t + "/Confidential/o"):
             try: run(src, bad_out, "summarize", ask, ev, threading.Event()); raise AssertionError(bad_out)
