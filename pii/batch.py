@@ -13,6 +13,7 @@ How it stays safe:
 - <out>/<task>/.dom-batch.json records each file as done or failed with its size and time. A run that stops (quota,
   crash, Cancel) continues from there; a changed file is done again; a failed one is tried again on the next run.
 """
+import html
 import json, os, re, shutil, subprocess, sys, tempfile, threading, time, zipfile
 
 TASKS = {
@@ -71,7 +72,7 @@ def read_text(path):
             if z.getinfo("word/document.xml").file_size > MAX_BYTES:
                 raise Unreadable("the Word file unpacks to more than 20 MB")
             xml = z.read("word/document.xml").decode("utf-8", "replace")
-        return re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", xml))
+        return html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"</w:p>", "\n", xml)))  # &amp; back to & so a stored "AT&T" is found and redacted
     raise Unreadable("unsupported type " + (ext or "(none)"))
 
 
@@ -421,6 +422,9 @@ def selftest():
         r11 = run(s7, o7, "summarize", lambda p: "S", ev, threading.Event())
         assert open(s7 + "/sub/a.summary.md").read() == "ORIGINAL" and r11["failed"] == 1, r11
         assert _inside("/tmp/x/y", "/") and not _inside("/tmp/xy", "/tmp/x") and _inside("/tmp/x/y", "/tmp/x")
+        # Word stores & as &amp;: the model (and the redaction) must see the real character
+        with zipfile.ZipFile(t + "/amp.docx", "w") as z: z.writestr("word/document.xml", "<w:p>AT&amp;T R&amp;D</w:p>")
+        assert read_text(t + "/amp.docx").strip() == "AT&T R&D"
         # a huge file is skipped, not loaded
         os.makedirs(t + "/big"); open(t + "/big/h.txt", "w").write("x")
         global MAX_BYTES

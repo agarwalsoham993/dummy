@@ -3,7 +3,7 @@
 // A select's option text does not name the select. aria-labelledby must point at elements that really have text.
 export const UNNAMED = `(() => {
   // visible text only: aria-hidden and hidden parts (an "×" icon) do not name a control. A label an aria-labelledby points at counts as it is.
-  const text = (n, deep) => { const c = n.cloneNode(true); if (!deep) c.querySelectorAll('[aria-hidden="true"], [hidden]').forEach((x) => x.remove()); return (c.textContent || '').replace(/\\s+/g, ' ').trim(); };
+  const text = (n, deep) => { const c = n.cloneNode(true); if (!deep) c.querySelectorAll('[aria-hidden="true"], [hidden]').forEach((x) => x.remove()); c.querySelectorAll('img[alt]').forEach((i) => i.replaceWith(i.getAttribute('alt'))); return (c.textContent || '').replace(/\\s+/g, ' ').trim(); };
   const named = (e) => {
     if ((e.getAttribute('aria-label') || '').trim()) return true;
     const ids = (e.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean);
