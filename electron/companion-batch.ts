@@ -44,7 +44,7 @@ export function startBatch(o: {
       child.stdin.write(JSON.stringify({ cancel: true }) + "\n"); // it finishes or abandons the current file, saves, and ends
       // it ends by itself between files; if one file is stuck in a slow read, SIGKILL after 15 s (the pid is ours; the checkpoint is
       // written with an atomic rename, so a kill never leaves it half written). The run is reported as stopped, not as a crash.
-      const t = setTimeout(() => { if (child.exitCode === null) { end ??= { stopped: true }; // no counts: the worker never got to report them child.kill("SIGKILL"); } }, 15000);
+      const t = setTimeout(() => { if (child.exitCode === null) { end ??= { stopped: true }; child.kill("SIGKILL"); } }, 15000); // no counts: the worker never got to report them
       t.unref();
     },
   };
