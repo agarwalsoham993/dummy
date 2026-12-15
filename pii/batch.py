@@ -38,7 +38,10 @@ class Unreadable(Exception):
 
 def _inside(child, parent):
     child, parent = os.path.realpath(child), os.path.realpath(parent)
-    return child == parent or child.startswith(parent + os.sep)
+    try:
+        return os.path.commonpath([child, parent]) == parent  # also right for a filesystem root, where parent + os.sep would be "//"
+    except ValueError:  # another drive (Windows)
+        return False
 
 
 def read_text(path):
@@ -104,6 +107,8 @@ def _write_new(folder, rel_name, text, mine):
         name = f"{base}-{n}{ext}"
     full = os.path.join(folder, name)
     os.makedirs(os.path.dirname(full), exist_ok=True)
+    if not _inside(os.path.dirname(full), folder):  # a sub-folder that became a link elsewhere (even into the source) is never written through
+        raise OSError("the output folder changed under the run: " + os.path.dirname(name))
     tmp = f"{full}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
@@ -140,7 +145,12 @@ def run(src, out, task, ask, emit, cancel, redact=lambda t: t, fill=lambda t: t)
     stats = {"done": 0, "failed": 0, "skipped": 0, "left": 0, "paused": ""}
     pending = [r for r in files if not (ck["items"].get(r, {}).get("state") == "done" and ck["items"][r].get("sig") == _sig(os.path.join(src, r)))]
     resumed = len(files) - len(pending)
-    pending.sort(key=lambda r: r in ck["items"])  # files never tried come first: always-skipped or always-failing ones cannot starve the limit
+    def rank(r):  # never tried, then failed or changed, then skipped-and-unchanged (retried last, in case support for the type arrived)
+        it = ck["items"].get(r)
+        if it is None:
+            return 0
+        return 2 if it.get("state") == "skipped" and it.get("sig") == _sig(os.path.join(src, r)) else 1
+    pending.sort(key=rank)
     todo = pending[:LIMIT_FILES]  # at most this many per run; the rest is counted as left and picked up by the next run
     emit(id="start", text=f"{len(files)} file(s) in the folder; {resumed} already done, {len(todo)} to do", state="info")
     stems = {}
@@ -205,22 +215,30 @@ def run(src, out, task, ask, emit, cancel, redact=lambda t: t, fill=lambda t: t)
             continue
         result = fill(answer.strip()) + ("\n\n(Only the start and end of a long file were read.)" if cut else "")
         stem = rel if stems.get(os.path.splitext(rel)[0], 0) > 1 else os.path.splitext(rel)[0]  # Notes.pdf and Notes.docx must not share one result
-        own = {ck["items"].get(rel, {}).get("out")}  # only this file's own earlier result may be replaced, never another file's
-        name = _write_new(dest, stem + f".{suffix}.md", f"# {rel}\n\n{result}\n", own)
+        own = {ck["items"].get(rel, {}).get("out")}
+        try:  # only this file's own earlier result may be replaced, never another file's
+            name = _write_new(dest, stem + f".{suffix}.md", f"# {rel}\n\n{result}\n", own)
+        except OSError as e:  # a full disk or a redirected output folder fails this file, not the run
+            ck["items"][rel] = {"state": "failed", "sig": sig0, "error": str(e)[:120]}
+            _save(cpath, ck)
+            stats["failed"] += 1
+            emit(id=rel, text=f"{label}: could not write the result, {str(e)[:100]}", state="fail")
+            continue
         ck["items"][rel] = {"state": "done", "sig": sig0, "out": name}
         _save(cpath, ck)  # after the result file exists: a crash between the two only redoes this one file
         stats["done"] += 1
         emit(id=rel, text=f"{label}: done", state="ok")
     if task == "deadlines":  # one list for all files, rebuilt from what is done
         rows = []
+        current = set(files)
         for rel, v in sorted(ck["items"].items()):
-            if v.get("state") == "done":
+            if rel in current and v.get("state") == "done":  # a deleted source's deadlines leave the list
                 try:
                     with open(os.path.join(dest, v["out"]), encoding="utf-8") as f:
                         rows += [f"{ln.strip()}  ({rel})" for ln in f.read().splitlines()[2:] if "|" in ln]
                 except OSError:  # the user deleted that result file: it is left out of the list
                     continue
-        if any(v.get("state") == "done" for v in ck["items"].values()):  # also when none are left: a removed deadline must leave the list
+        if ck.get("aggregate") or any(v.get("state") == "done" for r, v in ck["items"].items() if r in current):  # also when none are left: a removed deadline must leave the list
             ck["aggregate"] = _write_new(dest, "ALL-deadlines.md", "# All deadlines\n\n" + ("\n".join(sorted(rows)) if rows else "(none found)") + "\n", {ck.get("aggregate")})
             _save(cpath, ck)
     stats["left"] = len([r for r in files if not (ck["items"].get(r, {}).get("state") in ("done", "skipped") and ck["items"][r].get("sig") == _sig(os.path.join(src, r)))])
@@ -378,6 +396,22 @@ def selftest():
         time.sleep(0.01); open(s5 + "/a.txt", "w").write("a changed")
         run(s5, o5, "deadlines", lambda p: "none", ev, threading.Event())
         assert "exam" not in open(o5 + "/deadlines/ALL-deadlines-1.md").read()
+        # deleted sources leave the deadline list; failed work is retried before unchanged skipped files; a root source is refused cleanly
+        s6, o6 = t + "/gone", t + "/gone-out"; os.makedirs(s6)
+        open(s6 + "/a.txt", "w").write("a"); open(s6 + "/b.txt", "w").write("b")
+        run(s6, o6, "deadlines", lambda p: "2026-03-01 | exam " + re.search(r"=== (\S+)", p)[1], ev, threading.Event())
+        os.remove(s6 + "/b.txt")
+        run(s6, o6, "deadlines", lambda p: "x", ev, threading.Event())
+        agg = open(o6 + "/deadlines/ALL-deadlines.md").read()
+        assert "(a.txt)" in agg and "(b.txt)" not in agg, agg
+        s7, o7 = t + "/lnk", t + "/lnk-out"; os.makedirs(s7 + "/sub")
+        open(s7 + "/sub/a.txt", "w").write("a"); open(s7 + "/sub/a.summary.md", "w").write("ORIGINAL")
+        run(s7, o7, "summarize", lambda p: "S", ev, threading.Event())
+        import shutil as _sh; _sh.rmtree(o7 + "/summarize/sub"); os.symlink(s7 + "/sub", o7 + "/summarize/sub")  # the output folder now leads into the source
+        time.sleep(0.01); open(s7 + "/sub/a.txt", "w").write("a changed")
+        r11 = run(s7, o7, "summarize", lambda p: "S", ev, threading.Event())
+        assert open(s7 + "/sub/a.summary.md").read() == "ORIGINAL" and r11["failed"] == 1, r11
+        assert _inside("/tmp/x/y", "/") and not _inside("/tmp/xy", "/tmp/x") and _inside("/tmp/x/y", "/tmp/x")
         # refusals
         for bad_out in (src + "/x", src, t + "/Confidential/o"):
             try: run(src, bad_out, "summarize", ask, ev, threading.Event()); raise AssertionError(bad_out)
