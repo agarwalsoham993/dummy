@@ -35,20 +35,20 @@ Click the tray or menu-bar icon (Windows, macOS) or open Dom again (Linux) to br
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | Chat with Gemini API keys, model order, usage dial | yes | yes | yes |
-| agy and Claude Code brains (sandboxed) | yes | no | no |
+| agy, Claude Code and Codex brains (sandboxed: bwrap on Linux, `sandbox-exec` on a Mac) | yes | yes | no |
 | Screenshot for the next question | yes | yes (asks for Screen Recording once) | yes |
 | Form filling in Dom's own browser | yes | yes | yes |
-| Control screen (mouse and keyboard on any app) | yes | no | no |
-| Wake word ("Hey Claude") | yes | no | no |
+| Control screen (mouse and keyboard on any app) | yes (GNOME portal) | yes (needs the Accessibility permission; one monitor) | no |
+| Wake word ("Hey Claude") | yes (`arecord`) | yes (Dom's own microphone page; asks for Microphone) | no |
 | Open apps by name | yes | yes | yes |
 | Pause / next / what's playing | any MPRIS player | Spotify, Music | one play/pause key (it toggles), next, previous; no "what's playing" |
 | Volume, mute | yes | yes | steps of 2% by key press; mute toggles |
 | Dark / light mode | GNOME | yes | yes |
 | Timers and reminders | work even if Dom is closed | only while Dom runs (it can start at sign-in) | same as Mac |
 | Speak answers | speech-dispatcher | `say` | built-in Windows voice |
-| Global keys | GNOME shortcuts | Cmd+Alt+C / V / S | Ctrl+Alt+C / V / S |
+| Global keys | GNOME shortcuts: Super+Shift+C / V / S / X | Cmd+Option+C / V / S / X | Ctrl+Alt+C / V / S |
 
-macOS and Windows were written against their documented commands and are checked by tests that assert exactly which command would run; they have not been run on a real Mac or PC yet. Feedback from there is welcome (use the Feedback button).
+The Mac column is checked on a real Mac runner on every push (`.github/workflows/mac.yml`, see the macOS section for exactly what that proves and what it cannot). Windows was written against its documented commands and is checked by tests that assert which command would run; it has not been run on a real PC yet. Feedback from there is welcome (use the Feedback button).
 
 
 A small mascot that floats on the desktop and answers questions from your Obsidian vault.
@@ -58,7 +58,7 @@ The model reads a copy of the notes outside `Confidential/`, with the values fro
 
 1. `pii/brain.py` copies every note outside `Confidential/` into a cache, replacing your personal details with `{{key}}` names.
 2. For each question it picks the few notes that share the question's rarer words and puts them, plus a list of all note names, in the prompt.
-3. The Antigravity CLI (`agy`) runs inside `bwrap` and stays running between questions. It sees no files of yours at all, only the prompt.
+3. The Antigravity CLI (`agy`) runs inside `bwrap` (on a Mac: `sandbox-exec`, see the macOS section) and stays running between questions. It sees no files of yours at all, only the prompt.
 4. The reply comes back with `{{key}}` names; local code fills in the values for display. If the reply names a note it was not given, that note is sent and the question asked once more.
 
 Speed: about 3-4 s per answer (8 s when the follow-up runs). The first question after start-up waits for `agy` to warm up (~10 s). A fresh `agy` session starts every 6 questions so prompts stay small.
@@ -84,7 +84,7 @@ Sprout, an original character (`electron/mascot/art.js`, `art.css`). Open `elect
 
 ## Set up
 
-Needs Linux, `bwrap`, `xdg-dbus-proxy`, Python 3, Node 22, and one of: a signed-in `agy`, Claude Code, or a Gemini API key.
+Needs Python 3, Node 22, and one of: a signed-in `agy`, Claude Code, or a Gemini API key. On Linux also `bwrap` and `xdg-dbus-proxy`; macOS uses its own `sandbox-exec`.
 
 Put your details in `~/Obsidian/Main/Confidential/Severity1/details.json` (flat JSON, for example
 `{"name.full": "…", "email.primary": "…", "phone.primary": "…", "dob": "YYYY-MM-DD"}`).
@@ -147,7 +147,7 @@ or the panel by its header) and remembers where you left it.
 
 ## Several providers at once
 
-In Setup choose **Several providers at once** and connect any of: agy, Claude Code, Codex (all three Linux only), Gemini API,
+In Setup choose **Several providers at once** and connect any of: agy, Claude Code, Codex (all three on Linux and macOS, not Windows), Gemini API,
 OpenRouter, Cohere and Ollama (a model on this computer). The list order is the priority. For each request Dom uses the first provider that can do the job:
 enabled, has a key, can read a screenshot when one is attached (agy and Codex are text only; voice input is Gemini only).
 If it fails (quota, overload, bad key, no answer in time) the next one answers, and the failed one goes to the back for a
@@ -235,13 +235,25 @@ so the chat stays usable; tests: `python3 pii/batch.py selftest` (resume, failur
 
 ## macOS
 
-The free path is the Mac story: Gemini, OpenRouter, Cohere over HTTPS and Ollama locally. CLI providers (agy, Claude Code, Codex) are hidden on a Mac.
+Everything on Linux is on a Mac too. How each piece is done, and what has and has not been shown to work on a real Mac
+(the runner is GitHub's `macos-latest`; `.github/workflows/mac.yml`, jobs `mac` and `install`, on every push):
+
+| Feature | How it works on a Mac | Proven on the Mac runner (hard-failing steps) | Not proven |
+|---|---|---|---|
+| agy, Claude Code, Codex | `pii/macbox.py` runs them under `sandbox-exec` with a generated profile: writes only in their private home under `~/.cache/claude-companion` and temp, your home folder unreadable (file names still visible), network open, clean environment, starts in its own home. Keys stay in Electron safeStorage (Keychain); Claude's token goes in on stdin, never a file | step "CLI sandbox": a fake CLI writes inside its home and temp, is refused outside it, cannot write to or read your home, cannot see the parent's environment, can use the network and answers on stdin | the real CLIs' sign-in, and that each CLI still works with your home unreadable (agy needs `~/Library/Keychains`, which is allowed read-only) |
+| Control screen | `electron/scripts/remote_mac.py` (Python and ctypes, no packages) posts CGEvents with the same JSON-lines protocol as `remote.py` (they share one command loop). Positions use points, so Retina works. Needs **Accessibility** for Dom | step "Control screen helper": CoreGraphics loads, the Accessibility check runs and its answer matches what the helper reports, mouse, key and scroll events are built and read back, coordinates scale correctly on fake Retina and side-by-side displays, the protocol round-trips against a fake backend (including cancel) | **real clicks, typing and scrolling were never posted**; scroll direction (natural scrolling) and clicking in other apps |
+| Wake word | no `arecord`: a hidden page (`mascot/tap.html`, getUserMedia and an AudioWorklet) sends 16 kHz mono audio to `pii/listen.py` on fd 3 only while listening; Vosk runs locally as on Linux. Install the recogniser once with `sh electron/scripts/install-listener.sh` | steps "Wake word pipeline" (Chromium's fake microphone arrives as exact 100 ms blocks; framing, silence skipping, draining) and "Wake word with the real speech model" (macOS `say` speaks the name, the real Vosk model reports it) | **a real microphone**, the Microphone prompt, hearing you across a room |
+| Shortcuts | `Cmd+Option+C` open, `V` speak, `S` screenshot, `X` Control screen, registered by Electron while Dom is awake | step "Global shortcuts": all four register with macOS | pressing them (needs a person) |
+| Start at login, menu bar, no Dock icon | Electron login item, tray template icon, `LSUIElement` | job `install`: bundle id, `LSUIElement`, microphone text, signature, starts and stays up, update over an existing install, uninstall and purge | the login item firing at a real sign-in; the menu-bar click |
+| Installer | `install.sh` | job `install` (the same run) | Homebrew and the Xcode python stub paths (the runner has them already) |
+
+**Permissions you will see on a Mac:** *Screen Recording* (first screenshot), *Microphone* (first voice or wake word use), *Accessibility* (first Control screen; Dom opens
+the pane and says so if it was refused) and the *Keychain* prompt of a CLI's own sign-in. The ad-hoc signed app changes its signature on every update, so macOS may ask
+again after an update. Control screen needs one monitor, as on Linux.
+
+`sandbox-exec` is marked deprecated by Apple but still ships and is what Chrome and Bazel use. It is weaker than `bwrap`: it hides file contents, not the process list or the Keychain service.
 `install.sh` finds Homebrew in `/opt/homebrew/bin` and `/usr/local/bin`, refuses the Xcode stub `/usr/bin/python3` until the command line tools exist
 (`xcode-select --install`), builds `~/Applications/Dom.app` (menu bar, no Dock icon), and `--uninstall` also removes the login item. Update: run the install line again.
-Permissions: **Screen Recording** (asked on the first screenshot; if refused Dom opens the pane and says so), **Microphone** (asked before the first recording), keys in the **Keychain**.
-No Accessibility permission is needed because Control screen is Linux-only. The ad-hoc signed app changes its signature on every update, so macOS may ask for Screen Recording again.
-**Not run on a Mac by me.** What is tested: the system-dependent decisions with the system passed in (`node electron/scripts/platform-smoke.mjs`), the Setup, chat and dashboard windows on Linux, and
-`.github/workflows/mac.yml`, which runs these checks on `macos-latest` when the branch is pushed. Unverified until that run: the `.app` bundle, the permission prompts, Keychain, login item, `osascript` removal.
 
 ## Accessibility: names, keyboard, contrast, text size
 
@@ -483,7 +495,7 @@ Measured idle on one laptop:
 - Redaction only catches what is in your details file, plus patterns for email, phone, Aadhaar, PAN, SSN, IBAN and
   card numbers (Luhn-checked).
 - Note picking is word matching, not meaning: a question worded differently from the note can miss it.
-- `agy` signs in through the system keyring. The sandbox may read that one entry only; `check` verifies others are refused.
+- `agy` signs in through the system keyring. On Linux the sandbox may read that one entry only; `check` verifies others are refused. On a Mac the Keychain is reached through a system service that the sandbox cannot filter, so agy's sandbox can in principle ask for other Keychain items (macOS shows its own approval prompt for items another app owns).
 - City, state and the GitHub handle are not replaced.
 - The sandbox shares the network.
 - Screenshots (📷 Screen and Control screen) and voice recordings go to the model as they are; they cannot be redacted.
@@ -491,4 +503,4 @@ Measured idle on one laptop:
   of them while remote control targets one (clicks would land in the wrong place).
 - Dom cannot check where a screen click landed before it types; the card says what it aims at, you approve it.
 - Claude Code reactions cannot tell when Claude is waiting for your input; the logs do not show it reliably.
-- Codex is not offered as a brain yet: it would need its login copied into the sandbox.
+- Codex runs in the sandbox with its own copy of the sign-in file (`~/.codex/auth.json`), refreshed when the original changes.
