@@ -224,12 +224,13 @@ def clear(what):
         rm(TIMINGS)
         with _usage_lock:  # not between a counter's read and its write: the old counts would come back
             spend = _usage_load().get("spend")  # money spent is not a "count": clearing the cache must not lift the spend cap
-            rm(USAGE)
-            if spend:
+            if spend:  # written over the old file (an atomic replace): a failure leaves the old record, never none
                 try:
                     _usage_save({"limits": {}, "counts": {}, "spend": spend})
                 except OSError:  # reported, not raised: the other targets are already cleared
                     failed.append(os.path.basename(USAGE))
+            else:
+                rm(USAGE)
     return failed
 
 
@@ -240,7 +241,7 @@ OLD_ANSWER = 300  # only the newest 2 answers go word for word; older ones keep 
 ANSWERS = CACHE + "/answers.json"
 ANSWERS_MAX, ANSWERS_DAYS = 200, 7  # entries kept, days an entry may be reused
 # never cached: anything about now, or that asks for something new each time
-FRESH = re.compile(r"\b(today|tonight|now|current|currently|latest|news|weather|time|date|price|score|stock|recent|tomorrow|"
+FRESH = re.compile(r"\b(what day|which day|what year|what month|day of the week|weekday|o'clock|today|tonight|now|current|currently|latest|news|weather|time|date|price|score|stock|recent|tomorrow|"
                    r"yesterday|this (week|month|year)|joke|random|another|story|poem|idea|ideas|brainstorm|suggest|generate|"
                    r"surprise|again|retry|different)\b", re.I)
 
@@ -434,6 +435,8 @@ def snippet(text, terms, limit):
     (the first paragraph, usually the title, always stays). A short note is returned whole."""
     if len(text) <= limit:
         return text
+    if not text.strip():
+        return ""
     paras = []
     for p in re.split(r"\n\s*\n", text):  # one long block (a list of bullets, a pasted page) is cut into small pieces so a later match is still found
         buf = ""
@@ -445,6 +448,8 @@ def snippet(text, terms, limit):
                 paras.append(buf); buf = ""
             buf = f"{buf}\n{line}" if buf else line
         if buf: paras.append(buf)
+    if not paras:  # only blank lines
+        return text[:limit]
     score = [(sum(p.lower().count(t) for t in terms), -i) for i, p in enumerate(paras)]
     keep, used = {0}, len(paras[0][:limit // 3])
     if not any(sc[0] for sc in score[1:]):  # chosen by its name or alias, nothing in the body matches: the opening of the note is the best guess
@@ -1392,7 +1397,7 @@ class Brain:
         if self.session and self.session.turns >= TURNS_PER_SESSION:
             self.drop()
         if ck and cached is None and route in ("plain", "notes") and not again and answer.strip() and self.config.get("chat_days") != -1:  # "forget at quit": no answer text is kept
-            cache_put(ck, answer)
+            cache_put(ck, pii.redact(answer, store))  # redacted like the chat record: no personal value rests in the cache file
         chat["turns"].append({"q": pii.redact(question, store), "a": pii.redact(answer, store), "t": int(time.time()),
                               **({"image": True} if image else {})})
         if not chat.get("ephemeral"):
@@ -2018,6 +2023,8 @@ def selftest_cache():
     block = "\n".join(f"- point {i} about nothing" for i in range(200)) + "\n- the exam deadline is friday"
     assert len(snippet(block.replace("deadline", "x"), {"nomatchword"}, 1800)) > 1200  # no body match: the opening of the note, not just its title
     assert "deadline is friday" in snippet(block, {"deadline", "friday"}, 1800) and len(snippet(block, {"deadline"}, 1800)) <= 1800
+    assert FRESH.search("What day is it?") and FRESH.search("which day of the week") and not FRESH.search("explain recursion")  # a calendar question is never cached across midnight
+    assert snippet("\n" * 1801, {"schedule"}, 1800) == "" or len(snippet("\n" * 1801, {"schedule"}, 1800)) <= 1800  # blank-only note: no crash
     saved = (ANSWERS, CHATS)
     with tempfile.TemporaryDirectory() as t:
         ANSWERS, CHATS = t + "/answers.json", t + "/chats"
