@@ -51,9 +51,9 @@ def prefix(home, programs=(), env=None, extra_reads=()):
     tmp = os.path.join(home, "tmp")
     os.makedirs(tmp, exist_ok=True)
     variables = {"HOME": home, "TMPDIR": tmp, "PATH": PATH, **(env or {})}
-    # starts in its own home: the caller's folder (inside your home) is unreadable in there
-    return [SANDBOX_EXEC, "-p", profile(home, reads), "/usr/bin/env", "-i", *[f"{k}={v}" for k, v in variables.items()],
-            "/bin/sh", "-c", 'cd "$HOME" && exec "$@"', "sh"]
+    # cd first, outside the sandbox: the caller's folder (inside your home) is unreadable in there and the shells would complain
+    return ["/bin/sh", "-c", 'cd "$1" && shift && exec "$@"', "sh", home, SANDBOX_EXEC, "-p", profile(home, reads),
+            "/usr/bin/env", "-i", *[f"{k}={v}" for k, v in variables.items()]]
 
 
 def selftest():
