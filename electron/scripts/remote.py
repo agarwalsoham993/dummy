@@ -16,6 +16,7 @@ Replies one JSON line each: first {"ready": true, "size": [w, h]} or {"error": .
 remote.py selftest   checks the pure parts (no portal)
 """
 import json
+import os
 import queue
 import secrets
 import sys
@@ -98,10 +99,100 @@ def selftest():
     assert keysym("a") == 0x61 and keysym("@") == 0x40 and keysym("\n") == 0xFF0D and keysym("é") == 0x10000E9
     assert scale(500, 1920) == 960 and scale(1000, 1080) == 1079 and scale(-5, 100) == 0
     assert "@" in SHIFTED and "a" not in SHIFTED
+    # the protocol round trip against a fake backend: what goes in as JSON lines reaches the backend, one reply each
+    seen, out = [], []
+    class Fake:
+        keys = {"Tab": 1}
+        def move(self, x, y): seen.append(("move", x, y))
+        def click(self, x, y): seen.append(("click", x, y))
+        def wheel(self, d): seen.append(("wheel", d))
+        def key(self, name): seen.append(("key", name))
+        def type(self, text, cancelled): seen.append(("type", text)); return len(text)
+    lines = ['{"click": [500, 250]}\n', '{"type": "héllo"}\n', '{"scroll": [10, 20, -2]}\n', '{"key": "Tab"}\n', '{"key": "Nope"}\n', "not json\n"]
+    def feed(items):  # like a pipe that stays open: the next line comes after the last one was answered (EOF cancels)
+        for i, line in enumerate(items):
+            while len(out) < i: time.sleep(0.005)
+            yield line
+        while len(out) < len(items): time.sleep(0.005)
+    serve(Fake(), feed(lines), out.append)
+    assert seen == [("move", 500, 250), ("click", 500, 250), ("type", "héllo"), ("move", 10, 20), ("wheel", -1), ("wheel", -1), ("key", "Tab")], seen
+    assert out[:4] == [{"ok": True}] * 4 and "unknown key" in out[4]["error"] and "error" in out[5], out
+    seen.clear(); out.clear()
+    serve(Fake(), iter(['{"cancel": true}\n', '{"click": [1, 1]}\n']), out.append)  # after a cancel everything is refused
+    assert not seen and out == [{"error": "RuntimeError: cancelled"}], (seen, out)
     print("selftest ok")
 
 
+def serve(b, lines_in, reply):
+    """The command loop, the same for every system. b is a backend: keys, move(x, y), click(x, y), wheel(dir),
+    key(name), type(text, cancelled) -> count (x, y are 0-1000). Commands are read by a thread, so a {"cancel": true}
+    (or the companion closing stdin) reaches a command that is still running, not only the next one. After a cancel
+    every later command is refused."""
+    cancelled, lines = threading.Event(), queue.Queue()
+
+    def reader():
+        for line in lines_in:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                msg = None
+            if isinstance(msg, dict) and msg.get("cancel"):
+                cancelled.set()
+                continue
+            lines.put(line)
+        cancelled.set()  # EOF: the companion closed us; the session ends with this connection
+        lines.put(None)
+
+    threading.Thread(target=reader, daemon=True).start()
+    while True:
+        line = lines.get()
+        if line is None:
+            break
+        try:
+            if cancelled.is_set():
+                raise RuntimeError("cancelled")
+            msg = json.loads(line)
+            if "click" in msg:
+                x, y = msg["click"]
+                b.move(x, y)
+                time.sleep(0.03)
+                if cancelled.is_set():  # after the move, before the press
+                    raise RuntimeError("cancelled")
+                b.click(x, y)
+            elif "type" in msg:
+                text = str(msg["type"])
+                if b.type(text, cancelled.is_set) < len(text):
+                    raise RuntimeError("cancelled")
+            elif "scroll" in msg:
+                x, y, n = msg["scroll"]
+                b.move(x, y)
+                time.sleep(0.03)
+                for _ in range(min(15, abs(int(n)))):  # one detent at a time: pages scroll smoothly and reliably
+                    if cancelled.is_set():
+                        raise RuntimeError("cancelled")
+                    b.wheel(1 if n > 0 else -1)
+                    time.sleep(0.02)
+            elif "key" in msg:
+                if msg["key"] not in b.keys:
+                    raise ValueError(f"unknown key {msg['key']!r}")
+                b.key(msg["key"])
+            reply({"ok": True})
+        except Exception as e:
+            reply({"error": f"{type(e).__name__}: {e}"})
+
+
 def main():
+    def reply(obj):
+        print(json.dumps(obj), flush=True)
+
+    if sys.platform == "darwin":
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # python -I does not
+        import remote_mac
+        backend, why = remote_mac.connect()
+        if not backend:
+            return reply({"error": why})
+        reply({"ready": True, "size": backend.size})
+        return serve(backend, sys.stdin, reply)
     import gi
     gi.require_version("Gio", "2.0")
     from gi.repository import Gio, GLib
@@ -110,9 +201,6 @@ def main():
     sender = bus.get_unique_name()[1:].replace(".", "_")
     desktop, path = "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop"
     RD, SC = "org.freedesktop.portal.RemoteDesktop", "org.freedesktop.portal.ScreenCast"
-
-    def reply(obj):
-        print(json.dumps(obj), flush=True)
 
     def request(iface, method, fmt, args, options, timeout=120):
         """Portal calls answer later with a Response signal on a request object we name ourselves."""
@@ -159,61 +247,27 @@ def main():
         return reply({"error": f"Screen control not started: {e}"})
     reply({"ready": True, "size": [width, height]})
 
-    # Commands are read by a thread, so a {"cancel": true} (or the companion closing stdin) reaches a command that is
-    # still running, not only the next one. After a cancel every later command is refused.
-    cancelled, lines = threading.Event(), queue.Queue()
+    class Portal:
+        keys = KEYS
 
-    def reader():
-        for line in sys.stdin:
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                msg = None
-            if isinstance(msg, dict) and msg.get("cancel"):
-                cancelled.set()
-                continue
-            lines.put(line)
-        cancelled.set()  # EOF: the companion closed us; the session ends with this connection
-        lines.put(None)
+        def move(self, x, y):
+            notify("NotifyPointerMotionAbsolute", "(oa{sv}udd)", node, scale(x, width), scale(y, height))
 
-    threading.Thread(target=reader, daemon=True).start()
-    while True:
-        line = lines.get()
-        if line is None:
-            break
-        try:
-            if cancelled.is_set():
-                raise RuntimeError("cancelled")
-            msg = json.loads(line)
-            if "click" in msg:
-                x, y = msg["click"]
-                notify("NotifyPointerMotionAbsolute", "(oa{sv}udd)", node, scale(x, width), scale(y, height))
-                time.sleep(0.03)
-                if cancelled.is_set():  # after the move, before the press
-                    raise RuntimeError("cancelled")
-                notify("NotifyPointerButton", "(oa{sv}iu)", BTN_LEFT, 1)
-                notify("NotifyPointerButton", "(oa{sv}iu)", BTN_LEFT, 0)
-            elif "type" in msg:
-                text = str(msg["type"])
-                if type_text(text, press, cancelled.is_set) < len(text):
-                    raise RuntimeError("cancelled")
-            elif "scroll" in msg:
-                x, y, n = msg["scroll"]
-                notify("NotifyPointerMotionAbsolute", "(oa{sv}udd)", node, scale(x, width), scale(y, height))
-                time.sleep(0.03)
-                for _ in range(min(15, abs(int(n)))):  # one detent at a time: pages scroll smoothly and reliably
-                    if cancelled.is_set():
-                        raise RuntimeError("cancelled")
-                    notify("NotifyPointerAxisDiscrete", "(oa{sv}ui)", 0, 1 if n > 0 else -1)
-                    time.sleep(0.02)
-            elif "key" in msg:
-                if msg["key"] not in KEYS:
-                    raise ValueError(f"unknown key {msg['key']!r}")
-                press(KEYS[msg["key"]], True)
-                press(KEYS[msg["key"]], False)
-            reply({"ok": True})
-        except Exception as e:
-            reply({"error": f"{type(e).__name__}: {e}"})
+        def click(self, x, y):
+            notify("NotifyPointerButton", "(oa{sv}iu)", BTN_LEFT, 1)
+            notify("NotifyPointerButton", "(oa{sv}iu)", BTN_LEFT, 0)
+
+        def wheel(self, direction):
+            notify("NotifyPointerAxisDiscrete", "(oa{sv}ui)", 0, direction)
+
+        def key(self, name):
+            press(KEYS[name], True)
+            press(KEYS[name], False)
+
+        def type(self, text, cancelled):
+            return type_text(text, press, cancelled)
+
+    serve(Portal(), sys.stdin, reply)
 
 
 if __name__ == "__main__":

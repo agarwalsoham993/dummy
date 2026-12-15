@@ -2,8 +2,8 @@
 // The model plans once, from placeholders only (pii/brain.py fills the values locally). Every step is then
 // shown on a card in the mascot window and runs only after the user clicks Approve for that exact step.
 // A deny or a 2-minute silence stops the whole plan. Nothing that happens afterwards goes back to the model.
-import { PY, OS, type OS as Os } from "./platform.js";
-import { BrowserWindow, ipcMain, screen, shell } from "electron";
+import { PY, OS, accessPlan, type OS as Os } from "./platform.js";
+import { BrowserWindow, ipcMain, screen, shell, systemPreferences } from "electron";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync } from "node:fs";
@@ -252,6 +252,14 @@ function startRemote(onExit?: () => void) {
       cancel: () => {},
       kill: () => { fakeStats.kills++; settle({ error: "screen control stopped" }); }, // a killed helper ends its prompt
       close: () => { fakeStats.closes++; onExit?.(); } };
+  }
+  if (OS === "darwin") { // posting clicks and keys needs Accessibility: ask macOS, and say where to allow it if it is not yet
+    const plan = accessPlan(OS, "accessibility", systemPreferences.isTrustedAccessibilityClient(true) ? "granted" : "denied");
+    if (plan.act === "settings") {
+      void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?" + plan.pane);
+      const no = { error: plan.message! };
+      return { ready: Promise.resolve(no as { ok?: true; ready?: true; error?: string }), send: async (_: object) => no as { ok?: true; error?: string }, cancel: () => {}, kill: () => {}, close: () => { onExit?.(); } };
+    }
   }
   const proc = spawn(PY, ["-I", join(scripts, "remote.py")], { stdio: ["pipe", "pipe", "ignore"] });
   const handle = { cancel: () => { try { proc.stdin.write('{"cancel": true}\n'); } catch {} } };

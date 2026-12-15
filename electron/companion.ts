@@ -738,7 +738,7 @@ function setOn(next: boolean) {
 const SHORTCUTS = "Super+Shift+C open · V speak · S screenshot · X control screen";
 
 async function toggleScreenMode(want = !screenModeOn()) {
-  if (!features().screenControl) return void win?.webContents.send("notice", "Control screen works on Linux only for now. Form filling in Dom's own browser works everywhere.");
+  if (!features().screenControl) return void win?.webContents.send("notice", "Control screen is not available on Windows yet. Form filling in Dom's own browser works everywhere.");
   const r = await setScreenMode(want, () => { sendPrefs(); buildMenu(); }); // GNOME asks when it turns on
   if (r.error) win?.webContents.send("notice", "Control screen was not allowed: " + r.error);
   sendPrefs();
