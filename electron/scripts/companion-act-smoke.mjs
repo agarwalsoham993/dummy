@@ -8,6 +8,7 @@
  * date), the password field was refused, the denied submit did not run, and the cards stopped at the denial.
  */
 import { BrowserWindow, app } from "electron";
+const APP_ID = process.platform === "darwin" ? "Spotify.app" : "spotify_spotify.desktop"; // the id format of the OS the test runs on (launchPlan checks it per OS)
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -404,7 +405,7 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const { setPermission, fakeLaunched } = await import("../dist/companion-act.js");
     setPermission(mode);
     fakeLaunched.length = 0; fakeSent.length = 0;
-    const apps = [{ id: "spotify_spotify.desktop", name: "Spotify", generic: "Music Player" }];
+    const apps = [{ id: APP_ID, name: "Spotify", generic: "Music Player" }];
     const looks = [
       { say: "Opening Spotify.", more: true, actions: [{ do: "launch", app: "spotify" }, { do: "click", x: 1, y: 1, what: "blind" }] },
       { say: "Searching.", more: true, actions: [{ do: "click", x: 500, y: 100, what: "Search" }, { do: "type", text: "diljit dosanjh" }, { do: "key", name: "Return" }] },
@@ -427,7 +428,7 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const cards = await w2.webContents.executeJavaScript("window.cards");
     setPermission("plan");
     if (wantLaunched) {
-      check("open an app and play: three looks, launched once, the blind step dropped", seen.length === 3 && fakeLaunched.join() === "spotify_spotify.desktop" && r.done.length >= 3, JSON.stringify({ seen, fakeLaunched, r }));
+      check("open an app and play: three looks, launched once, the blind step dropped", seen.length === 3 && fakeLaunched.join() === APP_ID && r.done.length >= 3, JSON.stringify({ seen, fakeLaunched, r }));
       check("...Auto asked nothing: not for the launch, and Return in a search box starts a search", cards.length === 0, JSON.stringify(cards));
       check("...later looks know what was already done", seen[1]?.includes("Open the app “Spotify”") && seen[2]?.some((d) => d.includes("Return")), JSON.stringify(seen));
       check("...the clicks and typing reached the screen helper after the launch", JSON.stringify(fakeSent.map((m) => Object.keys(m)[0])) === JSON.stringify(["click", "type", "key", "click"]), JSON.stringify(fakeSent));
@@ -739,7 +740,7 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const { setPermission, fakeLaunched } = await import("../dist/companion-act.js");
     const grants = await import("../dist/companion-grants.js");
     setPermission("plan");
-    const apps = [{ id: "spotify_spotify.desktop", name: "Spotify", generic: "Music Player" }];
+    const apps = [{ id: APP_ID, name: "Spotify", generic: "Music Player" }];
     const planOf = (actions, extra = {}) => { let looks = 0; return async () => looks++ ? { say: "", skipped: [], actions: [] } : JSON.parse(execFileSync("python3", ["-I", "-c", `import json, sys; sys.path.insert(0, ${JSON.stringify(join(here, "..", "..", "pii"))}); import brain
 d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"], None, d["apps"])))`], { input: JSON.stringify({ raw: JSON.stringify({ say: "", more: false, actions, ...extra }), store: STORE, apps }) })); }; // a launch asks for a second look: that one has nothing left to do
     const run1 = async (req, actions) => {
@@ -754,11 +755,11 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const launch = [{ do: "launch", app: "spotify" }];
     const a = await run1("open spotify", launch), b = await run1("open spotify", launch), c = await run1("open spotify", launch);
     check("launch: asked the first two times, no offer yet", a.cards.length === 1 && !a.offers[0] && b.cards.length === 1 && !b.offers[0], JSON.stringify([a, b]));
-    check("launch: the third card offers Always allow, and choosing it is remembered", c.cards.length === 1 && Boolean(c.offers[0]) && grants.isAllowed("launch:spotify_spotify.desktop"), JSON.stringify([c, grants.listGrants()]));
+    check("launch: the third card offers Always allow, and choosing it is remembered", c.cards.length === 1 && Boolean(c.offers[0]) && grants.isAllowed(`launch:${APP_ID}`), JSON.stringify([c, grants.listGrants()]));
     fakeLaunched.length = 0;
     const d = await run1("open spotify", launch);
-    check("launch: remembered, so no card, and it still opened", d.cards.length === 0 && fakeLaunched.join() === "spotify_spotify.desktop", JSON.stringify([d, fakeLaunched]));
-    grants.revoke("launch:spotify_spotify.desktop");
+    check("launch: remembered, so no card, and it still opened", d.cards.length === 0 && fakeLaunched.join() === APP_ID, JSON.stringify([d, fakeLaunched]));
+    grants.revoke(`launch:${APP_ID}`);
     const e = await run1("open spotify", launch);
     check("launch: revoked, so it asks again", e.cards.length === 1, JSON.stringify(e));
     // the floor: Return after typing in a message box, with return-unknown remembered, still asks
