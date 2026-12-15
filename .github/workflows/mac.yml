@@ -40,6 +40,8 @@ jobs:
         run: |
           sh scripts/install-listener.sh
           python3 -B scripts/listen-e2e.py
+      - name: Global shortcuts (Cmd+Option+C, V, S, X register with macOS)
+        run: npm run test:shortcuts
       - name: Window checks (Setup, chat panel, dashboard, home)
         run: |
           npm run test:setup

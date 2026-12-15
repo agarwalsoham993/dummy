@@ -18,6 +18,12 @@ export const features = (os: OS = OS) => ({
   xdgAutostart: os === "linux",
 });
 
+/** The global shortcuts, as shown to the user. macOS and Windows register them from the app (Electron globalShortcut); GNOME's are installed in its own settings. */
+export const shortcutsText = (os: OS = OS) =>
+  os === "linux" ? "Super+Shift+C open · V speak · S screenshot · X control screen"
+  : os === "darwin" ? "Cmd+Option+C open · V speak · S screenshot · X control screen"
+  : "Ctrl+Alt+C open · V speak · S screenshot";
+
 const root = join(import.meta.dirname, "..");
 /** The Python that runs pii/*.py: the installer writes the full path to `.python`; otherwise the usual name for the OS. */
 export function pythonCmd(os: OS = OS, file = join(root, ".python")): string {

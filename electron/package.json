@@ -19,6 +19,7 @@
     "test:setup": "sh scripts/headless.sh electron scripts/setup-smoke.mjs",
     "test:dash": "npm run build && sh scripts/headless.sh electron scripts/dashboard-smoke.mjs",
     "test:panel": "sh scripts/headless.sh electron scripts/panel-smoke.mjs",
+    "test:shortcuts": "sh scripts/headless.sh electron scripts/shortcut-smoke.mjs",
     "test:tap": "npm run build && sh scripts/headless.sh electron scripts/tap-smoke.mjs",
     "test:voice": "sh scripts/headless.sh electron scripts/voice-smoke.mjs",
     "test:home": "sh scripts/headless.sh electron scripts/home-smoke.mjs",

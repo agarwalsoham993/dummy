@@ -352,6 +352,8 @@ async function load() {
     for (const [cls, on] of [["cli-only", f.agyBackend], ["wake-only", f.wakeWord], ["gnome-only", f.gnomeShortcuts]])
       document.querySelectorAll("." + cls).forEach((n) => (n.hidden = !on));
     document.querySelectorAll(".other-os").forEach((n) => (n.hidden = Boolean(f.gnomeShortcuts)));
+    $("os-shortcuts").textContent = data.shortcuts ?? "";
+    $("os-missing").textContent = f.screenControl && f.wakeWord ? "" : "Control screen and the wake word are not available on this system yet.";
     if (!f.agyBackend && ["agy", "claude"].includes(data.settings.backend)) data.settings.backend = "gemini-api";
   }
   keys = Array.isArray(data.keys) ? data.keys : [];

@@ -1,5 +1,5 @@
 // Floating mascot + tray + setup. Talks only to pii/brain.py, which does the redaction and the sandboxing.
-import { OS, PY, accessPlan, features } from "./platform.js";
+import { OS, PY, accessPlan, features, shortcutsText } from "./platform.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, nativeTheme, powerMonitor, globalShortcut, screen, shell, systemPreferences, desktopCapturer, Tray, type NativeImage } from "electron";
 import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -735,7 +735,6 @@ function setOn(next: boolean) {
   applySettings(settings); // starts or stops the Claude Code watcher
 }
 
-const SHORTCUTS = "Super+Shift+C open · V speak · S screenshot · X control screen";
 
 async function toggleScreenMode(want = !screenModeOn()) {
   if (!features().screenControl) return void win?.webContents.send("notice", "Control screen is not available on Windows yet. Form filling in Dom's own browser works everywhere.");
@@ -768,7 +767,7 @@ const stateWord = () => (!on ? "asleep" : !brainProc ? "brain stopped" : busy ? 
 let homeWin: BrowserWindow | null = null;
 const homeState = () => ({
   on, name: settings.name, text: `${settings.name} · ${BACKEND_NAMES[settings.backend]} · ${stateWord()}`, autostart: autostartOn(),
-  shortcuts: features().gnomeShortcuts ? SHORTCUTS : "Ctrl/Cmd+Alt+C open · V speak · S screenshot",
+  shortcuts: shortcutsText(),
 });
 function openHome() {
   if (homeWin) { homeWin.show(); return homeWin.focus(); }
@@ -857,7 +856,8 @@ function startCompanion() {
   if (!tray) tray = new Tray(trayIcon(true));
   if (OS !== "linux") { // an AppIndicator on GNOME has no click event; the launcher opens the panel there
     tray.on("click", openHome);
-    const keys: [string, () => void][] = [["C", openInput], ["V", () => sendCommand("speak")], ["S", () => sendCommand("screenshot")]];
+    const keys: [string, () => void][] = [["C", openInput], ["V", () => sendCommand("speak")], ["S", () => sendCommand("screenshot")],
+      ...(features().screenControl ? [["X", () => void toggleScreenMode()] as [string, () => void]] : [])];
     for (const [k, fn] of keys) globalShortcut.register(`CommandOrControl+Alt+${k}`, () => (on ? fn() : void 0));
   }
   setOn(true);
@@ -1160,6 +1160,7 @@ function registerIpc() {
       firstRun: isFirstRun(),
       autostart: autostartOn(),
       features: features(),
+      shortcuts: shortcutsText(),
       paths: { chats: CHATS_DIR, logs: join(CACHE_DIR, "logs"), cache: CACHE_DIR },
     };
   });

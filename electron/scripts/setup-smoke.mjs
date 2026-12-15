@@ -4,7 +4,20 @@ import { join } from "node:path";
 import { UNNAMED } from "./a11y.mjs";
 const here = import.meta.dirname, failures = [];
 const check = (name, ok, extra = "") => { console.log(ok ? "  ok  " : "  FAIL", name, ok ? "" : extra); if (!ok) failures.push(name); };
+app.on("window-all-closed", () => {});
 app.whenReady().then(async () => {
+  // what each system shows: Linux everything, a Mac the CLI backends, wake word and Control screen but not the GNOME shortcuts, Windows none of them
+  for (const os of ["darwin", "win32"]) {
+    const o = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "setup-smoke-preload.cjs"), sandbox: true, additionalArguments: ["--smoke-os=" + os] } });
+    await o.loadFile(join(here, "..", "mascot", "setup.html"));
+    await new Promise((r) => setTimeout(r, 400));
+    const shown = (sel) => o.webContents.executeJavaScript(`[...document.querySelectorAll('${sel}')].some(n => !n.hidden)`);
+    const note = await o.webContents.executeJavaScript(`document.getElementById('os-shortcuts').textContent + '|' + document.getElementById('os-missing').textContent`);
+    const want = os === "darwin";
+    check(`${os}: CLI backends ${want ? "shown" : "hidden"}, wake word ${want ? "shown" : "hidden"}, GNOME shortcuts hidden, the system's own shortcuts shown`,
+      (await shown(".cli-only")) === want && (await shown(".wake-only")) === want && !(await shown(".gnome-only")) && (await shown(".other-os")) && note.startsWith(want ? "Cmd+Option+C" : "Ctrl+Alt+C") && note.endsWith(want ? "|" : "yet."), note);
+    o.destroy();
+  }
   const w = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "setup-smoke-preload.cjs"), sandbox: true } });
   await w.loadFile(join(here, "..", "mascot", "setup.html"));
   const js = (code) => w.webContents.executeJavaScript(code);
