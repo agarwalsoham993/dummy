@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Local wake-word listener. Its own process, so the brain's lock and idle stop never touch it.
 
-Audio comes from `arecord` (16 kHz, mono) and goes only to a Vosk recogniser on this computer, restricted to the
+Audio comes from `arecord` (16 kHz, mono; on macOS the app sends the same stream on a pipe: --audio-fd) and goes only to a Vosk recogniser on this computer, restricted to the
 wake names plus "[unk]". Silence is skipped with a cheap loudness check, so a quiet room costs almost nothing.
 Nothing is written to disk and nothing the recogniser hears is ever printed or logged: the only output is
 {"ready": true}, {"wake": "<name>"} and {"error": "<reason>"} as JSON lines on stdout.
@@ -9,10 +9,10 @@ Nothing is written to disk and nothing the recogniser hears is ever printed or l
 Input (JSON lines on stdin): {"pause": true} releases the microphone, {"resume": true} listens again, {"quit": true}.
 After a wake the listener pauses itself (the app records the command, then resumes it).
 
-Usage: listen.py serve --names claude,clawed --libs DIR --model DIR   |   listen.py names --libs DIR --model DIR WORD...
+Usage: listen.py serve --names claude,clawed --libs DIR --model DIR [--audio-fd N]   |   listen.py names --libs DIR --model DIR WORD...
        listen.py selftest
 """
-import array, json, math, os, random, re, subprocess, sys, threading, time
+import array, json, math, os, random, re, select, subprocess, sys, threading, time
 
 CHUNK = 3200  # 100 ms of 16 kHz 16-bit mono
 HANGOVER = 5  # chunks still fed to the recogniser after the sound drops (the end of a word)
@@ -74,7 +74,28 @@ def say(**obj):
     print(json.dumps(obj), flush=True)
 
 
-def serve(names, libs, model_dir):
+def read_exact(fd, n, keep_going=lambda: True, wait=0.2):
+    """Exactly n bytes from a pipe that delivers them in any pieces. None if the pipe closed or keep_going turned false
+    (it is asked every `wait` seconds, so a pause or quit is seen even while no audio arrives)."""
+    buf = b""
+    while len(buf) < n:
+        if not keep_going():
+            return None
+        if select.select([fd], [], [], wait)[0]:
+            piece = os.read(fd, n - len(buf))
+            if not piece:
+                return None
+            buf += piece
+    return buf
+
+
+def drain(fd):
+    """Throw away audio that piled up while nobody listened (the end of the name that woke us, say)."""
+    while select.select([fd], [], [], 0)[0] and os.read(fd, 65536):
+        pass
+
+
+def serve(names, libs, model_dir, audio_fd=None):
     try:
         _, make = open_recogniser(libs, model_dir, names)
     except Exception as e:  # missing package or model: the app shows "needs the local listener"
@@ -103,16 +124,22 @@ def serve(names, libs, model_dir):
         if state["paused"]:
             time.sleep(0.2)
             continue
-        try:
-            proc = subprocess.Popen(["arecord", "-q", "-t", "raw", "-f", "S16_LE", "-r", "16000", "-c", "1"],
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        except OSError:
-            say(error="arecord is missing")
-            return 4
+        proc = None
+        if audio_fd is None:
+            try:
+                proc = subprocess.Popen(["arecord", "-q", "-t", "raw", "-f", "S16_LE", "-r", "16000", "-c", "1"],
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            except OSError:
+                say(error="arecord is missing")
+                return 4
+            read = lambda: proc.stdout.read(CHUNK)
+        else:
+            drain(audio_fd)
+            read = lambda: read_exact(audio_fd, CHUNK, lambda: not state["quit"] and not state["paused"]) or b""
         started, heard = time.monotonic(), None
         try:
             while not state["quit"] and not state["paused"]:
-                chunk = proc.stdout.read(CHUNK)
+                chunk = read()
                 if len(chunk) < CHUNK:
                     break
                 heard = listener.feed(chunk)
@@ -120,11 +147,14 @@ def serve(names, libs, model_dir):
                     state["paused"] = True  # let go of the microphone: the app records the command next
                     break
         finally:
-            proc.kill()
-            proc.wait()
+            if proc:
+                proc.kill()
+                proc.wait()
         if heard:
             say(wake=heard)  # only now: the microphone is free for the page's own recording
         if not state["paused"] and not state["quit"]:
+            if audio_fd is not None:
+                return 0  # the app closed the audio pipe: it is done with us
             if time.monotonic() - started < 3:
                 say(error="the microphone is not available")
                 return 5
@@ -163,6 +193,31 @@ def selftest():
     # a constant hum raises the floor instead of being treated as speech for ever
     hum = array.array("h", [rnd.randint(-300, 300) for _ in range(CHUNK // 2)]).tobytes()
     assert loudness(hum) < 250 and loudness(loud) > 250 and loudness(b"") == 0.0
+    # the audio pipe (macOS): chunks arrive in odd pieces and are re-cut to exactly 100 ms; stale audio is dropped on resume
+    r, w = os.pipe()
+    for piece in (loud[:1000], loud[1000:1001], loud[1001:CHUNK], silence[:CHUNK - 7], b"\0" * 7):
+        os.write(w, piece)
+    assert read_exact(r, CHUNK) == loud[:CHUNK] and read_exact(r, CHUNK) == silence
+    os.write(w, b"x" * 5000)
+    drain(r)
+    assert not select.select([r], [], [], 0)[0]
+    assert read_exact(r, CHUNK, lambda: False) is None  # a pause or quit while waiting
+    os.write(w, b"ab")
+    os.close(w)
+    assert read_exact(r, CHUNK) is None  # closed before a whole chunk: the app is gone
+    os.close(r)
+    # a synthetic stream through the same path the app uses: silence, then a loud burst, the recogniser stubbed
+    rec2 = FakeRec(); rec2.said = "dom"
+    lis2, heard = Listener(["dom"], lambda: rec2, None), []
+    r, w = os.pipe()
+    for chunk in [silence] * 10 + [loud] * 2:
+        os.write(w, chunk)
+    os.close(w)
+    while (c := read_exact(r, CHUNK)) is not None:
+        hit = lis2.feed(c)
+        if hit: heard.append(hit)
+    os.close(r)
+    assert heard == ["dom"] and lis2.fed == 2, (heard, lis2.fed)  # the quiet part cost nothing, the burst was heard once
     print("selftest ok")
 
 
@@ -182,6 +237,7 @@ if __name__ == "__main__":
         selftest()
     elif a[:1] == ["serve"]:
         names = [n for n in re.split(r"[,\s]+", arg("--names").lower()) if re.fullmatch(r"[a-z]{2,20}", n)]
-        sys.exit(serve(names, arg("--libs"), arg("--model")) if names else 2)
+        fd = arg("--audio-fd")
+        sys.exit(serve(names, arg("--libs"), arg("--model"), int(fd) if fd.isdigit() else None) if names else 2)
     elif a[:1] == ["names"]:
         print(json.dumps(check_names(arg("--libs"), arg("--model"), [w.lower() for w in a[a.index("--model") + 2:] if re.fullmatch(r"[A-Za-z]{2,20}", w)])))

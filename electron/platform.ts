@@ -13,7 +13,7 @@ export const OS: OS = process.platform === "win32" ? "win32" : process.platform 
 export const features = (os: OS = OS) => ({
   agyBackend: os === "linux" || os === "darwin", // bwrap (Linux) or sandbox-exec (macOS) around the CLIs; keyring or Keychain sign-in
   screenControl: os === "linux" || os === "darwin", // GNOME remote-desktop portal (scripts/remote.py) or CGEvents (scripts/remote_mac.py)
-  wakeWord: os === "linux",      // arecord
+  wakeWord: os === "linux" || os === "darwin", // arecord (Linux) or the app's own microphone page (macOS, companion-tap.ts)
   gnomeShortcuts: os === "linux",
   xdgAutostart: os === "linux",
 });
