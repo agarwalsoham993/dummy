@@ -24,7 +24,8 @@ p = subprocess.Popen([sys.executable, "-B", os.path.join(HERE, "..", "..", "pii"
                       "--libs", BASE + "/libs", "--model", BASE + "/" + model, "--audio-fd", str(r)],
                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, pass_fds=(r,))
 os.close(r)
-first = json.loads(p.stdout.readline())
+threading.Timer(120, p.kill).start()
+first = json.loads(p.stdout.readline() or "{}")
 assert first == {"ready": True}, first
 def pump():  # a thread: after the wake the listener stops reading, and the writer must not block the test
     try:
@@ -33,7 +34,10 @@ def pump():  # a thread: after the wake the listener stops reading, and the writ
     except OSError:
         pass
 threading.Thread(target=pump, daemon=True).start()
-got = json.loads(p.stdout.readline())
+threading.Timer(120, p.kill).start()  # a missed wake must fail this test, not hang the runner
+line = p.stdout.readline()
+assert line, "the listener ended without hearing the name"
+got = json.loads(line)
 assert got == {"wake": NAME}, got
 print("wake heard:", got)
 p.stdin.write('{"quit": true}\n'); p.stdin.close()

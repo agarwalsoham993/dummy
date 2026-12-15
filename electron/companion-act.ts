@@ -3,7 +3,7 @@
 // shown on a card in the mascot window and runs only after the user clicks Approve for that exact step.
 // A deny or a 2-minute silence stops the whole plan. Nothing that happens afterwards goes back to the model.
 import { PY, OS, accessPlan, type OS as Os } from "./platform.js";
-import { BrowserWindow, ipcMain, screen, shell, systemPreferences } from "electron";
+import { BrowserWindow, desktopCapturer, ipcMain, screen, shell, systemPreferences } from "electron";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync } from "node:fs";
@@ -297,6 +297,7 @@ function fullScreenshot(mascot: BrowserWindow | null, width?: number): Promise<{
     return Promise.resolve({ mime: "image/png", data: "iVBORw0KGgo=" });
   }
   mascot?.hide(); // not in the picture
+  if (OS === "darwin") return macScreenshot(mascot, width); // no GNOME portal on a Mac: Electron's own capture of the main display
   return new Promise((resolve, reject) =>
     execFile(PY, ["-I", join(scripts, "screenshot.py"), "--full"], { timeout: 60_000 }, (err, out) => {
       if (mascot && !mascot.isDestroyed()) mascot.showInactive(); // it may have been destroyed meanwhile (Sleep)
@@ -310,6 +311,25 @@ function fullScreenshot(mascot: BrowserWindow | null, width?: number): Promise<{
         try { unlinkSync(path); } catch {}
       }
     }));
+}
+
+/** macOS: the main display (the one remote_mac.py clicks on), taken by Electron; asks for Screen Recording on first use. */
+export async function macScreenshot(mascot: BrowserWindow | null, width?: number): Promise<{ mime: string; data: string }> {
+  try {
+    const plan = accessPlan(OS, "screen", systemPreferences.getMediaAccessStatus("screen"));
+    if (plan.act === "settings") {
+      void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?" + plan.pane);
+      throw new Error(plan.message!);
+    }
+    await new Promise((r) => setTimeout(r, 250)); // the mascot has finished hiding
+    const d = screen.getPrimaryDisplay();
+    const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: d.size.width * d.scaleFactor, height: d.size.height * d.scaleFactor } });
+    const src = sources.find((s) => s.display_id === String(d.id)) ?? sources[0];
+    if (!src || src.thumbnail.isEmpty()) throw new Error("Screenshot failed or was refused.");
+    return shrinkImage(src.thumbnail.toPNG(), width);
+  } finally {
+    if (mascot && !mascot.isDestroyed()) mascot.showInactive();
+  }
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
