@@ -1,5 +1,5 @@
 # Runs Dom's checks on a real Mac runner, so the macOS paths are exercised and not only reasoned about.
-# The first steps must pass; the last two are the broad suites written on Linux (they may show Linux assumptions: read them, they are the point).
+# Every step must pass (they all did on macos-latest when this was made strict).
 name: mac
 on:
   push:
@@ -34,13 +34,11 @@ jobs:
           npm run test:home
       - name: Install script syntax
         run: sh -n ../install.sh
-      - name: Brain self-test (Linux-first, informational)
-        continue-on-error: true
+      - name: Brain self-test
         run: |
           export COMPANION_DATA_DIR=$(mktemp -d) PII_STORE=$(mktemp -d)/none.json
           python3 -B ../pii/brain.py selftest
-      - name: Act suite (Linux-first, informational)
-        continue-on-error: true
+      - name: Act suite
         run: |
           export COMPANION_DATA_DIR=$(mktemp -d) PII_STORE=$(mktemp -d)/none.json
           npm run test:act
