@@ -285,6 +285,20 @@ the app's window is not there yet, the rest of that plan is dropped and Dom look
 presses Return (its own card: it may submit) and clicks Play, up to 8 looks in all. Each look is told what was already
 done so it does not repeat it. It works through what is visible, so an app that needs a login or a dialog stops there.
 
+**Instant commands (Control on, no AI).** A short, exact phrase runs at once: no screenshot, no model call, nothing leaves your
+computer, usually under a second. Say **scroll down / up** (with a number, "a bit", "a lot"), **page down / up**, **half a page**,
+**scroll to the top / bottom**, **next / previous tab**, **zoom in / out**, **go back**, **go forward**, **reload**, **new tab**,
+**find**, **undo**, and **again** or **a little more** within 15 seconds of a scroll. Anything longer ("scroll down and click
+Submit", "find the invoice for Anna") is not instant and goes to the AI as before. These keys go to whatever window is in front
+(Dom hides first), so say them when the right window is. They never type text and never send or pay: in *Ask for each step* they
+still show a card, in the other modes they do not. A shortcut is pressed as a chord (`{"chord": ["ctrl","Tab"]}` in the helper
+protocol, only from this fixed list), so the AI cannot make Dom press arbitrary shortcuts. The scroll happens at the middle of the
+screen (Dom cannot read where your pointer is on Wayland). On a Mac the shortcuts use Cmd.
+
+**Stops when nothing changed.** Before asking the AI for the next look, Dom compares the new screenshot with the last one (a tiny
+grey copy, nothing stored). If it is the same picture, even after a second try 0.7 s later, Dom stops and says so instead of
+spending another AI call on the same plan (a scroll at the bottom of a page, a click that did nothing).
+
 **Permission mode** (the selector under the chat input):
 - *Ask for each step*: a card per step.
 - *Approve the plan* (default): one overview card, then Approve all or step by step. Opening an app still asks.
@@ -311,6 +325,9 @@ own (separate logins, no file or camera access) where fields are filled directly
   reach the app underneath. It assumes one monitor.
 - How the screen is controlled: the xdg RemoteDesktop portal (`electron/scripts/remote.py`), which GNOME provides on
   Wayland: no root, no daemon, nothing installed.
+
+Ideas from [Freefall](https://github.com/walidboulanouar/freefall) (MIT): the instant commands and the unchanged-screen check; see
+`THIRD_PARTY.md`.
 
 Tests: `npm run test:act` (form filling on a local test page, Approve all, permission modes, opening an app over three
 looks, and a two-part screen run with stand-ins for GNOME's portals; no real details), `npm run test:setup` (the key

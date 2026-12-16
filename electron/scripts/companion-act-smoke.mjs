@@ -7,7 +7,7 @@
  * mascot page approves every card except the submit, which it denies. Checks: values landed (text, dropdown,
  * date), the password field was refused, the denied submit did not run, and the cards stopped at the denial.
  */
-import { BrowserWindow, app } from "electron";
+import { BrowserWindow, app, nativeImage } from "electron";
 const APP_ID = process.platform === "darwin" ? "Spotify.app" : "spotify_spotify.desktop"; // the id format of the OS the test runs on (launchPlan checks it per OS)
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
@@ -783,6 +783,64 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
       await act("type hello", { request: planOf([{ do: "type", text: "hello" }]), mascot: () => w9, progress: (e) => ev2.push(e) });
       const step = ev2.filter((e) => e.id === "s0-0");
       check("progress: a step that could not run is shown as failed with the reason", step.length === 2 && step[0].state === "run" && step[1].state === "fail" && /clicked first/.test(step[1].text), JSON.stringify(step));
+    }
+    setPermission("plan");
+
+    // ---- instant commands and the "screen did not change" stop (control mode on) ----
+    {
+      const w = await standIn("true");
+      await closePageWindow();
+      const on = await setScreenMode(true);
+      check("control mode starts (fake portal)", on.on === true, JSON.stringify(on));
+      let asked = 0, shots = 0;
+      fakeHooks.onScreenshot = () => shots++;
+      const noModel = async () => { asked++; return { actions: [] }; };
+      const sentKinds = () => fakeSent.map((m) => JSON.stringify(m));
+      fakeSent.length = 0;
+      const r1 = await act("scroll down", { request: noModel, mascot: () => w });
+      check("instant: 'scroll down' scrolls without a screenshot or a model call", asked === 0 && shots === 0 && sentKinds().join() === JSON.stringify({ scroll: [500, 500, 5] }) && r1.done.length === 0, JSON.stringify({ asked, shots, sent: sentKinds(), r1 }));
+      check("instant: a plain scroll needs no card in Approve-the-plan mode", (await cardsOf(w)).length === 0, JSON.stringify(await cardsOf(w)));
+      fakeSent.length = 0;
+      await act("again", { request: noModel, mascot: () => w });
+      check("instant: 'again' repeats the last scroll", sentKinds().join() === JSON.stringify({ scroll: [500, 500, 5] }) && asked === 0, JSON.stringify(sentKinds()));
+      fakeSent.length = 0;
+      const r2 = await act("next tab", { request: noModel, mascot: () => w });
+      check("instant: 'next tab' is a shortcut and types no text", sentKinds().join() === JSON.stringify({ chord: ["ctrl", "Tab"] }) && asked === 0 && r2.done.length === 1 && r2.done[0].includes("ctrl+Tab"), JSON.stringify({ sent: sentKinds(), r2 }));
+      fakeSent.length = 0;
+      await act("scroll down 40", { request: noModel, mascot: () => w });
+      check("instant: a long scroll is split for the helper, still with no card", sentKinds().join() === [15, 15, 10].map((n) => JSON.stringify({ scroll: [500, 500, n] })).join() && (await cardsOf(w)).length === 0, JSON.stringify(sentKinds()));
+      fakeSent.length = 0;
+      await act("scroll down and click submit", { request: noModel, mascot: () => w });
+      check("a sentence is not instant: it goes to the model (and a screenshot)", asked === 1 && shots === 1 && fakeSent.length === 0, JSON.stringify({ asked, shots }));
+      // "Ask for each step" still shows a card for an instant command
+      setPermission("manual");
+      const wm = await standIn("true");
+      fakeSent.length = 0;
+      await act("zoom in", { request: noModel, mascot: () => wm });
+      const cm = await cardsOf(wm);
+      check("instant in manual mode: one card, then it runs", cm.length === 1 && cm[0].includes("Press") && fakeSent.length === 1, JSON.stringify({ cm, sent: sentKinds() }));
+      setPermission("plan");
+      // not in control mode: no instant path, the model decides as before
+      await setScreenMode(false);
+      fakeSent.length = 0; asked = 0; shots = 0;
+      await act("scroll down", { request: noModel, mascot: () => w });
+      check("without control mode there is no instant path", asked === 1 && fakeSent.length === 0, JSON.stringify({ asked, sent: sentKinds() }));
+      await setScreenMode(true);
+
+      // the screen did not change after the last step: stop, do not ask the model again
+      const png = (rgb) => { const b = Buffer.alloc(64 * 40 * 4); for (let i = 0; i < b.length; i += 4) { b[i] = rgb[2]; b[i + 1] = rgb[1]; b[i + 2] = rgb[0]; b[i + 3] = 255; } return nativeImage.createFromBitmap(b, { width: 64, height: 40 }).toPNG().toString("base64"); };
+      const same = png([200, 200, 200]), other = png([20, 30, 40]);
+      let looks = 0, modelCalls = 0;
+      const plan = { more: true, actions: [{ do: "scroll", x: 500, y: 500, amount: 3 }] };
+      fakeHooks.shot = () => ({ mime: "image/png", data: same });
+      const r3 = await act("read the whole page", { request: async () => (modelCalls++, planVia(JSON.stringify(plan))), mascot: () => w });
+      check("unchanged screen: the model is asked once, not again", modelCalls === 1 && r3.skipped.some((x) => x.includes("did not change")), JSON.stringify({ modelCalls, r3 }));
+      modelCalls = 0;
+      fakeHooks.shot = () => ({ mime: "image/png", data: ++looks % 2 ? same : other });
+      const r4 = await act("read the whole page", { request: async () => (modelCalls++, planVia(JSON.stringify(modelCalls < 2 ? plan : { more: false, actions: [] }))), mascot: () => w });
+      check("a changed screen carries on to the next look", modelCalls === 2 && !r4.skipped.some((x) => x.includes("did not change")), JSON.stringify({ modelCalls, r4 }));
+      fakeHooks.shot = undefined; fakeHooks.onScreenshot = undefined;
+      await setScreenMode(false);
     }
     setPermission("plan");
   }

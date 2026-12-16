@@ -9,6 +9,7 @@ only after the user approved that exact action:
   {"click": [x, y]}   x, y from 0 to 1000 across the whole monitor (left/top = 0)
   {"type": "text"}    typed into whatever has focus
   {"key": "Tab"}      one key from KEYS
+  {"chord": ["ctrl", "Tab"]}  modifiers (MODS) held while one key from KEYS or CHORD_CHARS is pressed: a shortcut, never text
   {"cancel": true}    stop the command in progress before its next key or wheel step, and refuse later ones
   {"scroll": [x, y, n]}  n wheel steps down (negative: up) with the pointer at x, y (0-1000)
 Replies one JSON line each: first {"ready": true, "size": [w, h]} or {"error": ...}, then {"ok": true} or {"error": ...}.
@@ -27,6 +28,8 @@ KEYS = {"Tab": 0xFF09, "Return": 0xFF0D, "Enter": 0xFF0D, "Escape": 0xFF1B, "Bac
         "Up": 0xFF52, "Down": 0xFF54, "Left": 0xFF51, "Right": 0xFF53, "Home": 0xFF50, "End": 0xFF57,
         "Page_Up": 0xFF55, "Page_Down": 0xFF56, "space": 0x20}
 SHIFT = 0xFFE1
+MODS = {"ctrl": 0xFFE3, "shift": SHIFT, "alt": 0xFFE9, "cmd": 0xFFEB}  # cmd is Super here; only a Mac's own list of shortcuts uses it
+CHORD_CHARS = "frtz=-[]"  # the letters and signs the instant shortcuts need (find, reload, new tab, undo, zoom, back/forward on a Mac)
 BTN_LEFT = 0x110  # linux/input-event-codes.h
 # characters that need Shift on a US layout; the portal presses the key, not the character
 SHIFTED = set('~!@#$%^&*()_+{}|:"<>?') | set("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -107,16 +110,19 @@ def selftest():
         def click(self, x, y): seen.append(("click", x, y))
         def wheel(self, d): seen.append(("wheel", d))
         def key(self, name): seen.append(("key", name))
+        def chord(self, mods, name): seen.append(("chord", tuple(mods), name))
         def type(self, text, cancelled): seen.append(("type", text)); return len(text)
-    lines = ['{"click": [500, 250]}\n', '{"type": "héllo"}\n', '{"scroll": [10, 20, -2]}\n', '{"key": "Tab"}\n', '{"key": "Nope"}\n', "not json\n"]
+    lines = ['{"click": [500, 250]}\n', '{"type": "héllo"}\n', '{"scroll": [10, 20, -2]}\n', '{"key": "Tab"}\n', '{"key": "Nope"}\n', "not json\n",
+             '{"chord": ["ctrl", "Tab"]}\n', '{"chord": ["ctrl", "="]}\n', '{"chord": ["ctrl", "w"]}\n', '{"chord": ["alt", "F4"]}\n', '{"chord": ["Tab"]}\n', '{"chord": ["win", "Tab"]}\n']
     def feed(items):  # like a pipe that stays open: the next line comes after the last one was answered (EOF cancels)
         for i, line in enumerate(items):
             while len(out) < i: time.sleep(0.005)
             yield line
         while len(out) < len(items): time.sleep(0.005)
     serve(Fake(), feed(lines), out.append)
-    assert seen == [("move", 500, 250), ("click", 500, 250), ("type", "héllo"), ("move", 10, 20), ("wheel", -1), ("wheel", -1), ("key", "Tab")], seen
+    assert seen == [("move", 500, 250), ("click", 500, 250), ("type", "héllo"), ("move", 10, 20), ("wheel", -1), ("wheel", -1), ("key", "Tab"), ("chord", ("ctrl",), "Tab"), ("chord", ("ctrl",), "=")], seen
     assert out[:4] == [{"ok": True}] * 4 and "unknown key" in out[4]["error"] and "error" in out[5], out
+    assert out[6:8] == [{"ok": True}] * 2 and all("unknown shortcut" in o["error"] for o in out[8:12]), out  # only listed modifiers and keys
     seen.clear(); out.clear()
     serve(Fake(), iter(['{"cancel": true}\n', '{"click": [1, 1]}\n']), out.append)  # after a cancel everything is refused
     assert not seen and out == [{"error": "RuntimeError: cancelled"}], (seen, out)
@@ -176,6 +182,12 @@ def serve(b, lines_in, reply):
                 if msg["key"] not in b.keys:
                     raise ValueError(f"unknown key {msg['key']!r}")
                 b.key(msg["key"])
+            elif "chord" in msg:
+                keys = msg["chord"]
+                ok = isinstance(keys, list) and 2 <= len(keys) <= 4 and all(isinstance(k, str) for k in keys)
+                if not ok or any(k not in MODS for k in keys[:-1]) or not (keys[-1] in b.keys or (len(keys[-1]) == 1 and keys[-1] in CHORD_CHARS)):
+                    raise ValueError(f"unknown shortcut {keys!r}")
+                b.chord(keys[:-1], keys[-1])
             reply({"ok": True})
         except Exception as e:
             reply({"error": f"{type(e).__name__}: {e}"})
@@ -263,6 +275,19 @@ def main():
         def key(self, name):
             press(KEYS[name], True)
             press(KEYS[name], False)
+
+        def chord(self, mods, name):
+            held = []
+            try:
+                for m in mods:
+                    press(MODS[m], True)
+                    held.append(m)
+                sym = KEYS[name] if name in KEYS else keysym(name)
+                press(sym, True)
+                press(sym, False)
+            finally:  # a modifier is never left down, even when a notification failed
+                for m in reversed(held):
+                    press(MODS[m], False)
 
         def type(self, text, cancelled):
             return type_text(text, press, cancelled)

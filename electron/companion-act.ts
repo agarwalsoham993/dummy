@@ -13,7 +13,8 @@ import { createInterface } from "node:readline";
 import * as browser from "./browser/window.js";
 import { log as writeLog, newRid } from "./companion-log.js";
 import { allow, grantKey, isAllowed, noteApproval, shouldOffer } from "./companion-grants.js";
-import { shrinkImage } from "./companion-image.js";
+import { shrinkImage, thumbOf, thumbDiff, SAME_SCREEN } from "./companion-image.js";
+import { matchInstant, type LastScroll } from "./companion-instant.js";
 
 const scripts = join(import.meta.dirname, "..", "scripts");
 const APPROVE_WAIT = 120_000;
@@ -25,7 +26,7 @@ function log(event: string, fields: Record<string, unknown> = {}) {
 }
 const secs = (t: number) => ((Date.now() - t) / 1000).toFixed(1);
 
-type Step = { do: "fill" | "click" | "type" | "key" | "scroll" | "launch"; ref?: number; value?: string; x?: number; y?: number;
+type Step = { do: "fill" | "click" | "type" | "key" | "scroll" | "launch" | "chord"; ref?: number; keys?: string[]; instant?: boolean; value?: string; x?: number; y?: number;
   what?: string; text?: string; name?: string; personal?: boolean; amount?: number; app?: string; id?: string };
 type Plan = { say?: string; answer?: string; actions?: Step[]; skipped?: string[]; error?: string; more?: boolean };
 /** One line of the chat's work log: what is being done, and whether it worked. */
@@ -239,7 +240,7 @@ export const fakeStats = { starts: 0, closes: 0, kills: 0 };
 // test-only hooks: onStart runs when a screen helper is created, onSend before each effect, beforePageEffect (awaited)
 // before each browser effect, so a test can put a Sleep at exactly those moments
 export const fakeHooks: { onStart?: () => void; onSend?: (msg: object) => void; beforePageEffect?: (step: object) => unknown;
-  duringHelper?: (at: string) => void; beforeResume?: () => unknown; afterOpen?: () => void; afterScroll?: (run: <T>(fn: string) => Promise<T>) => unknown; onScreenshot?: () => void; promptMs?: number } = {};
+  duringHelper?: (at: string) => void; beforeResume?: () => unknown; afterOpen?: () => void; afterScroll?: (run: <T>(fn: string) => Promise<T>) => unknown; onScreenshot?: () => void; shot?: () => { mime: string; data: string }; promptMs?: number } = {};
 
 function startRemote(onExit?: () => void) {
   if (FAKE_SCREEN) {
@@ -294,7 +295,7 @@ function startRemote(onExit?: () => void) {
 function fullScreenshot(mascot: BrowserWindow | null, width?: number): Promise<{ mime: string; data: string }> {
   if (FAKE_SCREEN) {
     fakeHooks.onScreenshot?.();
-    return Promise.resolve({ mime: "image/png", data: "iVBORw0KGgo=" });
+    return Promise.resolve(fakeHooks.shot?.() ?? { mime: "image/png", data: "iVBORw0KGgo=" });
   }
   mascot?.hide(); // not in the picture
   if (OS === "darwin") return macScreenshot(mascot, width); // no GNOME portal on a Mac: Electron's own capture of the main display
@@ -338,10 +339,12 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const HIDE_MS = 120; // after the mascot's own "hide" event: the compositor needs a frame to drop it
 const SCROLL_SETTLE_MS = 300; // a page needs a moment to repaint after a scroll
 const LAUNCH_SETTLE_MS = 2000; // a launched app's window usually opens within this; if not, the next look shows it
+const UNCHANGED_RETRY_MS = 700; // an unchanged look is checked once more after this, in case the screen was only slow
 const LATER_SHOT_WIDTH = 1024; // a second look only has to show what changed: fewer pixels, fewer tokens
 
 // ---------- control-screen mode: GNOME asks once when it is turned on; the session stays until it is turned off
 // (or the user stops sharing from the top bar). Meanwhile every request acts on the screen. ----------
+let lastScroll: LastScroll = null; // the last instant scroll that ran: "again" repeats it for a few seconds
 let screenSession: ReturnType<typeof startRemote> | null = null;
 let onScreenEnded: (() => void) | null = null;
 // Starting waits for GNOME's dialog, so two quick requests must share one start (never two helpers), and "off"
@@ -479,12 +482,15 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
     if (step.do === "type") return `Type “${step.text}”`;
     if (step.do === "scroll") return `Scroll ${(step.amount ?? 5) < 0 ? "up" : "down"}`;
     if (step.do === "launch") return `Open the app “${step.app}”`;
+    if (step.do === "chord") return `Press ${(step.keys ?? []).join("+")}`;
     return `Press ${step.name}`;
   };
   let remote: ReturnType<typeof startRemote> | null = null;
   const mode = permission; // fixed for this request
   let all = mode === "auto"; // "Approve all" covers every later pass too
   let waited = 0;
+  let lookThumb: Uint8Array | null = null; // a tiny copy of the last look, to tell whether the screen changed
+  const quick = !url && !onPage && screenSession ? matchInstant(text, OS, lastScroll) : null; // instant commands run in control mode only
   let fixed = 0; // ms spent in the engine's own settle waits (HIDE_MS and the like)
   const settle = async (ms: number) => { fixed += ms; await wait(ms); };
   const finish = (extra: Record<string, unknown> = {}) =>
@@ -496,7 +502,11 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
       let plan: Plan;
       let t = Date.now();
       p(`look${pass}`, onPage ? "Reading the page" : "Looking at your screen", "run");
-      if (onPage) {
+      if (quick && !pass) { // an instant command: no screenshot, no model, nothing leaves the computer
+        plan = { actions: quick.steps as Step[], more: false };
+        log("instant", { steps: plan.actions!.length });
+        p(`look${pass}`, "Instant command (no AI needed)", "ok");
+      } else if (onPage) {
         const snap = await browser.snapshotPage({ includeOffscreen: true }); // the whole page: one pass is enough
         fields = snap.nodes.slice(0, 200).map((n) => ({ ref: n.ref, role: n.role, name: n.name.slice(0, 120) }));
         log("snapshot", { secs: secs(t), nodes: snap.nodes.length, sent: fields.length });
@@ -519,6 +529,21 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
           return { error: (e as Error).message };
         }
         log("screenshot", { pass, secs: secs(t), kb: Math.round(image.data.length * 0.75 / 1024), mime: image.mime });
+        // the same picture as the last look: nothing the last steps did showed, so another plan would repeat them.
+        // Checked once more after a moment (the screen may be slow), then stopped here instead of asking the AI again.
+        let thumb = thumbOf(image);
+        if (pass && lookThumb && thumb && thumbDiff(lookThumb, thumb) < SAME_SCREEN) {
+          await settle(UNCHANGED_RETRY_MS);
+          try { image = await fullScreenshot(ctx.mascot(), LATER_SHOT_WIDTH); } catch {}
+          thumb = thumbOf(image);
+          if (thumb && thumbDiff(lookThumb, thumb) < SAME_SCREEN) {
+            log("unchanged", { pass });
+            p(`look${pass}`, "The screen did not change", "info");
+            skipped.push("The screen did not change after the last step, so Dom stopped instead of asking the AI again.");
+            break;
+          }
+        }
+        lookThumb = thumb;
         p(`look${pass}`, `Looked at your screen (${secs(t)} s)`, "ok");
         if (gone()) break; // Sleep during the capture: the image is never handed to the brain
         t = Date.now();
@@ -552,7 +577,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
       }
 
       // ---- one card for the whole pass (unless "Approve all" was given earlier) ----
-      if (!all && mode !== "manual" && steps.length > 1) {
+      if (!all && mode !== "manual" && steps.length > 1 && !steps.every((x) => x.instant)) {
         const t = Date.now();
         const list = steps.map((s, i) => `${i + 1}. ${describe(s)}${risky(s, steps) ? "  ⚠ may submit or send (asks again)" : s.do === "launch" ? "  (asks again)" : ""}`).join("\n");
         const head = (plan.say ? plan.say + "\n\n" : "") +
@@ -599,7 +624,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             continue;
           }
         }
-        if (!onPage && (step.do === "type" || step.do === "key") && !clicked) {
+        if (!onPage && (step.do === "type" || step.do === "key") && !clicked && !step.instant) {
           skipped.push(`${card}: nothing was clicked first, so it could land in the wrong window`);
           continue;
         }
@@ -625,7 +650,8 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
         const gk = onPage ? null : grantKey(step as { do: string; id?: string }, why?.code ?? null); // routine screen steps only
         const remembered = isAllowed(gk); // "Always allow" was chosen before for exactly this
         if (remembered) log("card", { code: "remembered", kind: step.do, decision: "skipped" });
-        if (!remembered && (!all || askedAsRisky || (step.do === "launch" && mode !== "auto"))) { // Approve all does not cover opening an app; Auto does
+        const inert = step.instant === true && mode !== "manual"; // a command the user typed word for word and that cannot send or pay
+        if (!remembered && !inert && (!all || askedAsRisky || (step.do === "launch" && mode !== "auto"))) { // Approve all does not cover opening an app; Auto does
           if (hidden) ctx.mascot()?.showInactive();
           hidden = false;
           const t = Date.now();
@@ -788,7 +814,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             break;
           }
           const msg = step.do === "click" ? { click: [step.x, step.y] } : step.do === "type" ? { type: step.text }
-            : step.do === "scroll" ? { scroll: [step.x, step.y, step.amount ?? 5] } : { key: step.name };
+            : step.do === "scroll" ? { scroll: [step.x, step.y, step.amount ?? 5] } : step.do === "chord" ? { chord: step.keys } : { key: step.name };
           const r = await remote.send(msg).catch((e: Error) => ({ error: e.message })); // the helper may have exited
           if (r.error) {
             skipped.push(`${card}: ${r.error}`);
@@ -797,6 +823,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
           }
           if (step.do === "click") clicked = true;
           if (step.do === "scroll") await settle(SCROLL_SETTLE_MS); // let the page settle before the next look
+          if (step.instant && quick?.scroll !== undefined) lastScroll = { t: Date.now(), amount: quick.scroll };
         }
         log("step", { do: step.do, secs: secs(tStep) });
         // the summary: a screen click and the typing after it read as one line, "Email: …"

@@ -14,6 +14,9 @@ import time
 # macOS virtual key codes (Carbon HIToolbox/Events.h), under the names remote.py's protocol uses
 KEYCODES = {"Tab": 48, "Return": 36, "Enter": 36, "Escape": 53, "BackSpace": 51, "Delete": 117, "Up": 126, "Down": 125,
             "Left": 123, "Right": 124, "Home": 115, "End": 119, "Page_Up": 116, "Page_Down": 121, "space": 49}
+# the shortcut keys remote.py's CHORD_CHARS lists (ANSI layout key codes) and the modifier flags of a CGEvent
+CHORD_CODES = {"f": 3, "r": 15, "t": 17, "z": 6, "=": 24, "-": 27, "[": 33, "]": 30}
+MOD_FLAGS = {"cmd": 0x100000, "shift": 0x20000, "ctrl": 0x40000, "alt": 0x80000}
 NOT_ALLOWED = "Allow Accessibility for Dom in System Settings > Privacy & Security > Accessibility, then try again."
 LINES_PER_STEP = 3  # one wheel detent
 
@@ -100,10 +103,10 @@ class Mac:
         """One detent; direction 1 scrolls down (content moves up), like the portal's discrete axis step."""
         self._post(self.api["CGEventCreateScrollWheelEvent2"](None, 1, 1, -direction * LINES_PER_STEP, 0, 0))  # units: lines
 
-    def _key(self, code, down, text=None):
+    def _key(self, code, down, text=None, flags=0):
         ev = self.api["CGEventCreateKeyboardEvent"](None, code, down)
         if ev:
-            self.api["CGEventSetFlags"](ev, 0)  # a modifier the user happens to hold must not turn typing into shortcuts
+            self.api["CGEventSetFlags"](ev, flags)  # a modifier the user happens to hold must not turn typing into shortcuts
             if text is not None:
                 units = (ctypes.c_uint16 * (len(text.encode("utf-16-le")) // 2)).from_buffer_copy(text.encode("utf-16-le"))
                 self.api["CGEventKeyboardSetUnicodeString"](ev, len(units), units)
@@ -112,6 +115,15 @@ class Mac:
     def key(self, name):
         self._key(KEYCODES[name], True)
         self._key(KEYCODES[name], False)
+
+    def chord(self, mods, name):
+        """A shortcut: the key goes down and up with the modifiers set as flags (nothing is left held)."""
+        flags = 0
+        for m in mods:
+            flags |= MOD_FLAGS[m]
+        code = KEYCODES[name] if name in KEYCODES else CHORD_CODES[name]
+        self._key(code, True, flags=flags)
+        self._key(code, False, flags=flags)
 
     def type(self, text, cancelled=lambda: False, pause=0.004):
         """One character at a time, as Unicode (so any layout and language works). Returns how many were typed."""
@@ -152,8 +164,19 @@ def selftest():
     assert p.x * 2 == 1440 and p.y * 2 == 900
     right = Mac(None, D(1440, 0, 1920, 1080))
     assert right.point(0, 1000).x == 1440 and right.point(1000, 1000).y == 1079
-    from remote import KEYS
+    from remote import KEYS, MODS, CHORD_CHARS
     assert set(KEYCODES) == set(KEYS), "remote.py and the Mac backend must know the same key names"
+    assert set(CHORD_CODES) == set(CHORD_CHARS) and set(MOD_FLAGS) == set(MODS), "shortcut keys and modifiers must match remote.py"
+    # a shortcut posts the key down and up with the modifier flags set, and releases every event it made
+    log = []
+    fake = {"CGEventCreateKeyboardEvent": lambda _s, code, down: (code, down), "CGEventSetFlags": lambda ev, f: log.append(("flags", ev, f)),
+            "CGEventPost": lambda _t, ev: log.append(("post", ev)), "CFRelease": lambda ev: log.append(("free", ev))}
+    Mac(fake, D(0, 0, 100, 100)).chord(["cmd", "shift"], "=")
+    assert log[0] == ("flags", (24, True), 0x120000) and ("post", (24, True)) in log and ("post", (24, False)) in log, log
+    assert sum(1 for e in log if e[0] == "free") == 2, log
+    log.clear()
+    Mac(fake, D(0, 0, 100, 100)).chord(["ctrl"], "Tab")
+    assert log[0] == ("flags", (48, True), 0x40000), log
     if sys.platform != "darwin":
         print("remote_mac selftest ok (pure parts; the framework calls run on a Mac)")
         return
