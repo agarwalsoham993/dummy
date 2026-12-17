@@ -16,7 +16,8 @@ if (process.platform === "linux") {
   fake("SUSPENDED"); check("an idle one is not", await soundPlaying() === false);
   writeFileSync(join(d, "pactl"), "#!/bin/sh\nexit 1\n"); check("a failing pactl counts as not playing", await soundPlaying() === false);
 } else if (process.platform === "darwin") {
-  execFileSync("say", ["-o", "/tmp/long.aiff", "-v", "Alex", "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen"]);
+  try { execFileSync("say", ["-o", "/tmp/long.aiff", "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen"]); }
+  catch (e) { check("a sound could be made to play", false, String(e.message).slice(0, 100)); }
   check("quiet before playing", await soundPlaying() === false);
   const p = spawn("afplay", ["/tmp/long.aiff"], { stdio: "ignore" });
   await new Promise((r) => setTimeout(r, 1500));

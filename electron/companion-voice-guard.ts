@@ -17,7 +17,14 @@ export function parseSinks(text: string): boolean {
 
 /** True when `pmset -g assertions` (macOS) shows the audio system holding the Mac awake for playing sound. */
 export function parsePmset(text: string): boolean {
-  return /com\.apple\.audio\.[^"\n]*context\.preventuseridlesleep/i.test(text) || /Resources:\s*audio-out/i.test(text);
+  // one entry per "pid" line, with an optional "Resources:" line after it. Listening on the microphone (Dom's own wake listening)
+  // holds the same audio assertion with audio-in, which is not playback: with a Resources line only audio-out counts.
+  for (const entry of text.split(/^\s*pid \d+/m).slice(1)) {
+    const res = entry.match(/Resources:\s*([^\n]*)/i);
+    if (res) { if (/audio-out/i.test(res[1]!)) return true; continue; }
+    if (/com\.apple\.audio\.[^"\n]*context\.preventuseridlesleep/i.test(entry)) return true;
+  }
+  return /^\s*Resources:\s*audio-out/im.test(text) && !/pid \d+/.test(text);
 }
 
 /** Is this computer playing sound? Linux: PulseAudio or PipeWire through pactl. macOS: the audio system's sleep assertion
@@ -42,7 +49,9 @@ export function wakeVerdict(o: { strict: boolean; playing: boolean; idleS: numbe
 
 export function selftest() {
   const ok = (c: boolean, m: string) => { if (!c) throw new Error("voice guard selftest: " + m); };
-  ok(parsePmset('   pid 412(coreaudiod): [0x000b0001] 00:00:09 PreventUserIdleSystemSleep named: "com.apple.audio.Built-in Output.context.preventuseridlesleep"\n') && parsePmset("   Resources: audio-out\n"), "pmset playing");
+  const aud = (res: string) => `   pid 412(coreaudiod): [0x000b0001] 00:00:09 PreventUserIdleSystemSleep named: "com.apple.audio.Built-in.context.preventuseridlesleep"\n${res}`;
+  ok(parsePmset(aud("")) && parsePmset(aud("\tResources: audio-out\n")) && parsePmset(aud("\tResources: audio-in audio-out\n")), "pmset playing");
+  ok(!parsePmset(aud("\tResources: audio-in\n")), "listening on the microphone is not playback (Dom's own wake listening)");
   ok(!parsePmset("Assertion status system-wide:\n   PreventUserIdleSystemSleep    0\n   pid 5(powerd): PreventSystemSleep named: charging\n"), "pmset quiet");
   ok(parseSinks("Sink #0\n\tState: RUNNING\n\tName: alsa_output") && !parseSinks("Sink #0\n\tState: SUSPENDED\n") && !parseSinks("Sink #0\n\tState: IDLE\n"), "sink states");
   ok(!parseSinks("Description: State: RUNNING out loud"), "only a State line counts");
