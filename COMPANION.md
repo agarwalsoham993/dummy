@@ -235,6 +235,15 @@ so the chat stays usable; tests: `python3 pii/batch.py selftest` (resume, failur
 
 ## macOS
 
+**How the Mac side is tested without a Mac** (all in `.github/workflows/mac.yml` and `mac-probe.yml`, on GitHub's real Macs): every push runs
+the build, window checks, the helper's real CoreGraphics calls, the sandbox, the install/update/uninstall/purge cycle and the voice
+rules on **both an Apple-silicon and an Intel Mac** (GitHub's Apple-silicon pool is often full; the Intel pool is separate, so a run can
+still prove things when one is unavailable). `test:mac-events` posts a real click, typing, a shortcut and a scroll into a real window and
+checks what arrived (Retina point mapping, scroll direction included); it needs the Accessibility permission, which a hosted Mac may not
+grant: `mac-probe.yml` records what each runner allows (screen, permissions, audio). A **person on a real Mac** is still needed for:
+the permission prompts, the real microphone, the menu-bar icon, the login item and VoiceOver; `sh electron/scripts/mac-selftest.sh` runs
+everything that can be checked on that Mac in one go and prints what to do by hand.
+
 The same features as Linux are built for a Mac. The proof machine is GitHub's `macos-latest` runner (`.github/workflows/mac.yml`, jobs `mac` and `install`, on every push).
 **GitHub's Mac runners were short of capacity while this was written**: most runs were cancelled with "job was not acquired" before they started, so the table says exactly which step has a green run (id) and which has none yet.
 A step with no green run id is built and tested on Linux only, and is not proven on a Mac.
@@ -413,8 +422,35 @@ model fails the record is kept anyway. Read them with `npm run feedback` (list) 
 
 Switch on **Listen for my name** (Settings → Hands-free, or the tray) and choose the name(s) Dom answers to (default
 "claude"; letters only, up to five). Say the name, wait for the ear, then speak your request; Dom stops recording when
-you stop talking, shows what it heard for 3 seconds (**Escape cancels**), then asks it, or does it on the screen if
-Control is on (so in Auto a misheard request would act: that is why the 3-second pause is there).
+you stop talking and shows what it heard in the box. **Then it waits for your Enter key.** See the next section for why.
+
+### A voice is not a person: what can and cannot control Dom
+
+Software cannot tell your voice from a video, a call, a speaker phone or another phone saying the same words, and a
+small on-computer recogniser cannot tell voices apart at all. So Dom does not try to trust a voice; it makes sure **a voice
+alone can never do anything that matters**:
+
+1. **The name is ignored while this computer is playing sound** (Linux: PulseAudio/PipeWire is playing; checked with
+   `pactl`) **or when nobody has touched the keyboard or mouse for 5 minutes**, so a video that says the name, or a call
+   that carries on while you are away, is not heard. Switch: Settings → Hands-free → *Ignore the name while…* (on by
+   default). On macOS and Windows only the "away" check applies (there is no cheap way to ask them whether sound is playing).
+   If it never fires, pause the music or use the shortcut instead.
+2. **What was heard only waits in the box.** Press **Enter** to run it, or clear it. A real key press or click is the human step
+   that a recording cannot make. This applies to the name *and* to the Speak button.
+3. **An action never starts from voice, whatever the settings say**: anything Control would do, a slash command (`/batch`…),
+   or a web address. It waits for Enter even if "answer spoken questions" is on.
+4. **A spoken question** (not an action) waits for Enter too, unless you turn on *Answer a spoken question without waiting for Enter*
+   (off by default). Then it is asked after 3 seconds (Escape cancels) and nothing but text comes back.
+5. An ignored name is logged as a count only (`wake-ignored`, with the reason); no audio or words are kept.
+
+**Other things that need a person, by design:** turning Control on (a click, the tray or the shortcut, and GNOME's own "Allow remote
+interaction" dialog; macOS needs the Accessibility permission); every step that can send, submit, pay or press Return still gets
+its own card even after "Approve all"; passwords, card numbers and one-time codes are never typed; screenshots go to the AI only
+when you click the screenshot button or Control looks (never from voice alone); `/batch` is a typed command with a folder you
+choose; Dom opens no network port and never updates itself (an update is you running `install.sh`). **Not covered:** a program
+running as you on this computer can already do what you can, including pressing the shortcut: protect the account, not Dom.
+Tests: `npm run test:voice` (a spoken question, action, slash command and address with the setting on and off) and
+`scripts/voice-guard-smoke.mjs` (the sound and away checks, in `npm run test:act`).
 
 - **Private by design.** The name is spotted by a small speech model (Vosk) running here: `pii/listen.py` reads the
   microphone with `arecord`, skips silence with a loudness check (a quiet room costs about 0.005% of one core;
@@ -426,7 +462,8 @@ Control is on (so in Auto a misheard request would act: that is why the 3-second
   into `~/.local/share/claude-companion/listen`, nothing system-wide): `sh electron/scripts/install-listener.sh`.
 - The name must be a word the model knows ("claude" is; "clawd" is not: Setup says so and offers other spellings;
   "claude, clawed" is a good pair). Short names mishear more. Needs a Gemini key for the spoken request itself.
-- Tests: `npm run test:voice` (the whole flow with a fake microphone), the listener selftest in `npm run test:act`.
+- Tests: `npm run test:voice` (the whole flow with a fake microphone: the words wait for Enter, actions never run from voice),
+  the listener selftest in `npm run test:act`.
 
 ## Accessibility
 

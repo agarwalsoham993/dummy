@@ -143,13 +143,15 @@
   <fieldset class="wake-only">
     <legend>Hands-free</legend>
     <label><input type="checkbox" id="wake"> Listen for my name, then take a spoken request</label>
+    <label><input type="checkbox" id="wakeStrict"> Ignore the name while this computer is playing sound or I have been away <small>(a video, a call or another phone can say it too)</small></label>
+    <label><input type="checkbox" id="voiceAuto"> Answer a spoken <i>question</i> without waiting for Enter <small>(off: it waits. A spoken request to <i>do</i> something always waits for your Enter key, whatever this says)</small></label>
     <label class="row"><span>Also answer to</span><input id="wakeNames" maxlength="80" placeholder="other spellings, e.g. dum, dome" autocomplete="off" spellcheck="false"></label>
     <div class="btns"><button type="button" id="calibrate">Test the name: say it now</button></div>
     <small id="calibrate-state" class="muted" aria-live="polite"></small>
     <small id="wake-state" class="muted"></small>
     <small class="muted">The sound is checked on this computer by a small speech model: nothing is recorded or sent while it waits,
       and the microphone indicator stays on while this is on. After the name, wait for the ear, then speak; what you said is shown
-      for 3 seconds (Escape cancels) and then asked or done. The request itself is written down by Gemini (needs a key). Names
+      and waits for your <b>Enter</b> key: the name can be said by a video, a call or someone else, so a voice alone never starts an action or sends anything. The request itself is written down by Gemini (needs a key). Names
       must be words the model knows; very short names mishear more. It cannot hear over loud music.</small>
   </fieldset>
 

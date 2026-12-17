@@ -24,6 +24,8 @@ export interface Settings {
   reactClaude: boolean; // mirror Claude Code activity; reads tool names from its local logs
   roam: boolean; // walks along the bottom of the screen and plays at the edges when idle
   water: boolean; // hourly drink-water reminder
+  wakeStrict: boolean; // ignore the wake name while this computer plays sound or nobody has touched it for 5 minutes
+  voiceAuto: boolean; // a name-started spoken QUESTION is answered without Enter (never an action: those always wait for Enter)
   pointer: boolean; // Control screen shows an orange ring where it is about to click or scroll
   pos: { x: number; y: number } | null; // where the mascot was left (window top-left while closed)
   activity: "calm" | "normal" | "lively"; // how often it plays while you use the laptop
@@ -48,6 +50,8 @@ const DEFAULTS: Settings = {
   roam: true,
   water: true,
   pointer: true,
+  wakeStrict: true,
+  voiceAuto: false,
   pos: null,
   activity: "normal",
   chatDays: 30,

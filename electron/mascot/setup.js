@@ -305,6 +305,8 @@ function collect() {
     dailyLimit: Number($("dailyLimit").value) || 0,
     batterySaver: $("batterySaver").checked,
     wake: $("wake").checked,
+    wakeStrict: $("wakeStrict").checked,
+    voiceAuto: $("voiceAuto").checked,
     wakeNames: $("wakeNames").value,
     name: $("name").value,
     vault: $("vault").value,
@@ -370,6 +372,8 @@ async function load() {
   $("dailyLimit").value = settings.dailyLimit ? String(settings.dailyLimit) : "";
   $("batterySaver").checked = settings.batterySaver !== false;
   $("wake").checked = Boolean(settings.wake);
+  $("wakeStrict").checked = settings.wakeStrict !== false;
+  $("voiceAuto").checked = settings.voiceAuto === true;
   $("wakeNames").value = settings.wakeNames ?? "";
   $("name").value = settings.name ?? "Dom";
   listenInstalled = Boolean(data.listen?.installed);

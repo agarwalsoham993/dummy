@@ -875,8 +875,17 @@ micBtn.addEventListener("click", async () => {
       return wakeEnd();
     }
     input.value = heard;
-    if (hands) { // a request started by voice alone: a short pause to cancel before it is asked or acted on
-      say(`Heard: “${heard}”\nDoing it in 3 seconds. Press Escape to cancel.`);
+    // Voice is never proof of a person (a video, a call or another phone sounds the same), so what it said only waits in
+    // the box: an ACTION (anything Control would do, a slash command, a web address) needs the Enter key, always. A
+    // question started by the name waits too, unless the person turned "answer spoken questions" on. Tested in panel-smoke.
+    const voiceAction = (prefs.screen && Intent.isAction(heard)) || /^\s*\//.test(heard) || /https?:\/\//i.test(heard);
+    if (voiceAction || (hands && !prefs.voiceAuto)) {
+      say(`Heard: “${heard}”\n${voiceAction ? "Voice cannot start an action by itself, so this is waiting in the box." : "Waiting in the box."} Press Enter to run it, or clear it.`);
+      input.focus();
+      return wakeEnd();
+    }
+    if (hands) { // a question started by the name, with the person's own choice to answer it: a short pause to cancel
+      say(`Heard: “${heard}”\nAsking in 3 seconds. Press Escape to cancel.`);
       wakeCountdown = setTimeout(() => {
         wakeCountdown = null;
         wakeAsked = true; // setBusy(false) after the answer ends the flow

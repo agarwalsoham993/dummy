@@ -6,7 +6,13 @@ on:
   workflow_dispatch:
 jobs:
   mac:
-    runs-on: macos-latest
+    # Two kinds of Mac: Apple silicon and Intel. GitHub's Apple-silicon pool is often full ("job was not acquired"), the
+    # Intel one is a separate pool, so a run can still prove the Mac paths when one of them is unavailable.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
       run:
@@ -56,6 +62,15 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 10
         run: npm run test:shortcuts
+      - name: Voice cannot start anything (the wake name only stages words for Enter; actions, slash commands and addresses never run)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: npm run test:voice
+      - name: Real clicks, typing, a shortcut and a scroll into a real window (needs Accessibility; says "skipped" if the runner will not grant it)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        continue-on-error: true
+        run: npm run test:mac-events
       - name: Window checks (Setup, chat panel, dashboard, home)
         if: ${{ !cancelled() }}
         run: |

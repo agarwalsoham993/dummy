@@ -14,6 +14,7 @@ import { aggregate, advice, spendState, parseEvents, chatMarkdown, chatRow, walk
 import { describeLocal, parseLocal, runLocal } from "./companion-local.js";
 import { listGrants, revoke } from "./companion-grants.js";
 import { allowedFolder, startBatch, BATCH_TASKS, type BatchTask } from "./companion-batch.js";
+import { soundPlaying, wakeVerdict } from "./companion-voice-guard.js";
 import { setPointerEnabled } from "./companion-pointer.js";
 import { abortAct, act, askApproval, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
 import {
@@ -200,7 +201,7 @@ unplugged = onBatteryNow();
 
 function sendPrefs() {
   win?.webContents.send("prefs", { activity: effectiveActivity(settings.activity, saving()), battery: saving(), climb: settings.roam, screen: screenModeOn(), permission: settings.permission,
-    textScale: TEXT_SCALE[settings.textSize] ?? 1, listening: listenState() === "listening", name: settings.name, screenControl: features().screenControl }); // the ear mark: only while the microphone is open for the name
+    textScale: TEXT_SCALE[settings.textSize] ?? 1, voiceAuto: settings.voiceAuto, listening: listenState() === "listening", name: settings.name, screenControl: features().screenControl }); // the ear mark: only while the microphone is open for the name
 }
 
 function fit(width: number, height: number, open: boolean, form: boolean) {
@@ -663,8 +664,12 @@ function syncListener() {
   else stopListening();
 }
 listenHooks(
-  () => { // the name was heard
+  async () => { // the name was heard
     if (!on || !win || busy) return resumeListening();
+    // a name is not proof of a person: a video, a call or another phone can say it. Not while sound is playing or nobody is here.
+    const v = wakeVerdict({ strict: settings.wakeStrict, playing: settings.wakeStrict ? await soundPlaying() : false, idleS: settings.wakeStrict ? powerMonitor.getSystemIdleTime() : 0 });
+    if (!v.ok) { writeLog("main", "wake-ignored", { why: v.why }); return resumeListening(); }
+    if (!on || !win || busy) return resumeListening(); // things can change while the sound was checked
     win.show(); // focused: Escape (the 3 s cancel) must reach the page, not the app you were in
     win.focus();
     win.webContents.send("command", "wake");
@@ -1360,6 +1365,8 @@ function registerIpc() {
       roam: r.roam !== false,
       water: r.water !== false,
       pointer: r.pointer !== false,
+      wakeStrict: r.wakeStrict !== false,
+      voiceAuto: r.voiceAuto === true,
       pos: settings.pos,
       activity: r.activity === "calm" || r.activity === "lively" ? r.activity : "normal",
       chatDays: [-1, 0, 7, 30, 90, 365].includes(Number(r.chatDays)) ? Number(r.chatDays) : 30,
