@@ -433,7 +433,7 @@ alone can never do anything that matters**:
 1. **The name is ignored while this computer is playing sound** (Linux: PulseAudio/PipeWire is playing; checked with
    `pactl`) **or when nobody has touched the keyboard or mouse for 5 minutes**, so a video that says the name, or a call
    that carries on while you are away, is not heard. Switch: Settings → Hands-free → *Ignore the name while…* (on by
-   default). On macOS the audio system's sleep assertion is read with `pmset`; on Windows only the "away" check applies (nothing cheap tells it whether sound is playing).
+   default). On macOS the audio system's sleep assertion is read with `pmset` (a real Mac played audio with `afplay` and it was noticed, then quiet again: run 50119231777; the microphone alone does not count as playing); on Windows only the "away" check applies (nothing cheap tells it whether sound is playing).
    If it never fires, pause the music or use the shortcut instead.
 2. **What was heard only waits in the box.** Press **Enter** to run it, or clear it. A real key press or click is the human step
    that a recording cannot make. This applies to the name *and* to the Speak button.

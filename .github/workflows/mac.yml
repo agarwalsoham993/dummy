@@ -66,9 +66,11 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 10
         run: npm run test:voice
-      - name: Sound check (real audio played with afplay must be noticed through pmset; informational until a runner is known to report audio)
+      - name: Sound check (real audio played with afplay must be noticed through pmset; seen working in run 50119231777)
         if: ${{ !cancelled() }}
         timeout-minutes: 5
+        env:
+          MAC_SOUND_REQUIRED: "1"
         run: node scripts/voice-sound-smoke.mjs
       - name: Real clicks, typing, a shortcut and a scroll into a real window (hosted Macs grant Accessibility to the shell, found with mac-probe.yml)
         if: ${{ !cancelled() }}
