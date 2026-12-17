@@ -40,3 +40,12 @@ export function thumbDiff(a: Uint8Array | null, b: Uint8Array | null): number {
   for (let i = 0; i < a.length; i++) sum += Math.abs(a[i]! - b[i]!);
   return sum / a.length;
 }
+
+const CELL_JUMP = 40, CELLS_CHANGED = 4; // a small area can change a lot (a dialog, a menu) while the mean stays low
+/** True when two looks show the same picture: a small mean difference AND no small area that changed a lot. */
+export function sameScreen(a: Uint8Array | null, b: Uint8Array | null): boolean {
+  if (!a || !b || a.length !== b.length || thumbDiff(a, b) >= SAME_SCREEN) return false;
+  let jumps = 0;
+  for (let i = 0; i < a.length; i++) if (Math.abs(a[i]! - b[i]!) >= CELL_JUMP && ++jumps >= CELLS_CHANGED) return false;
+  return true;
+}

@@ -75,8 +75,8 @@ def say(**obj):
 
 
 def read_exact(fd, n, keep_going=lambda: True, wait=0.2):
-    """Exactly n bytes from a pipe that delivers them in any pieces. None if the pipe closed or keep_going turned false
-    (it is asked every `wait` seconds, so a pause or quit is seen even while no audio arrives)."""
+    """Exactly n bytes from a pipe that delivers them in any pieces. None if keep_going turned false (it is asked every
+    `wait` seconds, so a pause or quit is seen even while no audio arrives); b"" if the pipe closed (the app is gone)."""
     buf = b""
     while len(buf) < n:
         if not keep_going():
@@ -84,7 +84,7 @@ def read_exact(fd, n, keep_going=lambda: True, wait=0.2):
         if select.select([fd], [], [], wait)[0]:
             piece = os.read(fd, n - len(buf))
             if not piece:
-                return None
+                return b""
             buf += piece
     return buf
 
@@ -135,12 +135,16 @@ def serve(names, libs, model_dir, audio_fd=None):
             read = lambda: proc.stdout.read(CHUNK)
         else:
             drain(audio_fd)
-            read = lambda: read_exact(audio_fd, CHUNK, lambda: not state["quit"] and not state["paused"]) or b""
+            read = lambda: read_exact(audio_fd, CHUNK, lambda: not state["quit"] and not state["paused"])
         started, heard = time.monotonic(), None
         try:
             while not state["quit"] and not state["paused"]:
                 chunk = read()
+                if chunk is None:  # a pause or quit asked for while waiting: the outer loop decides what next
+                    break
                 if len(chunk) < CHUNK:
+                    if audio_fd is not None:
+                        state["quit"] = True  # the app closed the audio pipe: nothing will ever arrive, so stop (no spinning)
                     break
                 heard = listener.feed(chunk)
                 if heard:
@@ -204,7 +208,7 @@ def selftest():
     assert read_exact(r, CHUNK, lambda: False) is None  # a pause or quit while waiting
     os.write(w, b"ab")
     os.close(w)
-    assert read_exact(r, CHUNK) is None  # closed before a whole chunk: the app is gone
+    assert read_exact(r, CHUNK) == b""  # closed before a whole chunk: the app is gone (not the same as a pause)
     os.close(r)
     # a synthetic stream through the same path the app uses: silence, then a loud burst, the recogniser stubbed
     rec2 = FakeRec(); rec2.said = "dom"
@@ -213,7 +217,7 @@ def selftest():
     for chunk in [silence] * 10 + [loud] * 2:
         os.write(w, chunk)
     os.close(w)
-    while (c := read_exact(r, CHUNK)) is not None:
+    while (c := read_exact(r, CHUNK)):
         hit = lis2.feed(c)
         if hit: heard.append(hit)
     os.close(r)

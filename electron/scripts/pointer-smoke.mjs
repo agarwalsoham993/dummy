@@ -29,6 +29,10 @@ app.whenReady().then(async () => {
     check("turning it off closes the window", overlays().length === 0 || overlays().every((o) => o.isDestroyed()));
     await showPointer(100, 100, "click");
     check("off: nothing is shown", overlays().length === 0);
+    const { sameScreen } = await import("../dist/companion-image.js");
+    const flat = new Uint8Array(64 * 40).fill(120), dialog = flat.slice(); for (let i = 0; i < 12; i++) dialog[i] = 250; // a small area changes a lot
+    const noise = flat.map((v, i) => v + (i % 2)); // tiny change everywhere
+    check("same-screen check: a static or noisy screen is the same, a small dialog appearing is not", sameScreen(flat, flat) && sameScreen(flat, noise) && !sameScreen(flat, dialog) && !sameScreen(flat, null));
     check("a screen exists to draw on", screen.getPrimaryDisplay().bounds.width > 0);
   } catch (e) { check("ran without throwing", false, e.stack); }
   console.log(failures.length ? `${failures.length} FAILED` : "all ok");

@@ -13,6 +13,7 @@ let enabled = true;
 let win: BrowserWindow | null = null;
 let closeTimer: NodeJS.Timeout | null = null;
 let at: { x: number; y: number } | null = null;
+let gen = 0; // bumped on every hide: a show that was still loading when it happened must not appear afterwards
 
 export function setPointerEnabled(on: boolean) {
   enabled = on;
@@ -57,16 +58,28 @@ function ensure(): BrowserWindow {
 /** Show the ring at (x, y) on the 0-1000 scale and wait a moment so it is seen. Does nothing when turned off. */
 export async function showPointer(x: number, y: number, kind: "click" | "scroll"): Promise<void> {
   if (!enabled || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const mine = gen;
   const moved = !at || Math.abs(at.x - x) > 8 || Math.abs(at.y - y) > 8; // the same place as the last step: no new wait
   at = { x, y };
   if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
   if (FAKE) { fakePointer.push({ kind, x, y }); return; }
   try {
     const w = ensure();
-    if (w.webContents.isLoading()) await new Promise<void>((r) => w.webContents.once("did-finish-load", () => r()));
+    if (w.webContents.isLoading()) { // loaded, failed, closed or 3 s: whichever comes first; then every listener is removed
+      const ok = await new Promise<boolean>((resolve) => {
+        const wc = w.webContents;
+        const done = (v: boolean) => { clearTimeout(timer); wc.removeListener("did-finish-load", onLoad); wc.removeListener("did-fail-load", onFail); w.removeListener("closed", onClosed); resolve(v); };
+        const onLoad = () => done(true), onFail = () => done(false), onClosed = () => done(false);
+        const timer = setTimeout(() => done(false), 3000);
+        wc.once("did-finish-load", onLoad); wc.once("did-fail-load", onFail); w.once("closed", onClosed);
+      });
+      if (!ok) return;
+    }
+    if (mine !== gen || w.isDestroyed()) return;
     const b = screen.getPrimaryDisplay().bounds;
     const px = Math.round(Math.max(0, Math.min(1, x / 1000)) * (b.width - 1)), py = Math.round(Math.max(0, Math.min(1, y / 1000)) * (b.height - 1));
     await w.webContents.executeJavaScript(`show(${px},${py},${JSON.stringify(kind)})`);
+    if (mine !== gen || w.isDestroyed()) return; // hidden or turned off while the ring was being drawn
     if (!w.isVisible()) w.showInactive();
     if (moved) await new Promise((r) => setTimeout(r, POINTER_MS));
   } catch {} // the pointer is a courtesy: never let it stop an action
@@ -74,6 +87,7 @@ export async function showPointer(x: number, y: number, kind: "click" | "scroll"
 
 /** Hide the ring (before the next screenshot, so it is not in the picture); the window itself goes a few seconds later. */
 export function hidePointer(now = false) {
+  gen++;
   at = null;
   if (FAKE || !win || win.isDestroyed()) return;
   try { void win.webContents.executeJavaScript("hide()").catch(() => {}); win.hide(); } catch {}

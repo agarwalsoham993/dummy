@@ -12,7 +12,7 @@ app.whenReady().then(async () => {
     ok = typeof r.data === "string" && r.data.length > 100 && /^image\//.test(r.mime);
     what = `a real image: ${r.mime}, ${Math.round(r.data.length * 0.75 / 1024)} KB`;
   } catch (e) {
-    ok = /Screen Recording|refused|failed/.test(String(e.message));
+    ok = /Screen Recording|Screenshot failed or was refused/.test(String(e.message)); // only the refusals macScreenshot itself raises; anything else fails the test
     what = "refused: " + e.message;
   }
   console.log(ok ? "  ok  " : "  FAIL", "macOS screenshot for Control screen:", what);

@@ -44,6 +44,19 @@ def keysym(ch):
     return o if 0x20 <= o <= 0x7E else 0x01000000 + o  # X11 keysyms: Latin-1 as is, other Unicode offset
 
 
+def tap(press, sym):
+    """A key down and up. If the release fails it is tried once more, so a key is never left held; the original error stays."""
+    press(sym, True)
+    try:
+        press(sym, False)
+    except Exception:
+        try:
+            press(sym, False)
+        except Exception:
+            pass
+        raise
+
+
 def scale(n, size):
     """0..1000 -> pixels inside the stream, clamped to the screen."""
     return max(0.0, min(size - 1.0, float(n) * size / 1000.0))
@@ -137,17 +150,19 @@ def serve(b, lines_in, reply):
     cancelled, lines = threading.Event(), queue.Queue()
 
     def reader():
-        for line in lines_in:
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                msg = None
-            if isinstance(msg, dict) and msg.get("cancel"):
-                cancelled.set()
-                continue
-            lines.put(line)
-        cancelled.set()  # EOF: the companion closed us; the session ends with this connection
-        lines.put(None)
+        try:
+            for line in lines_in:
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    msg = None
+                if isinstance(msg, dict) and msg.get("cancel"):
+                    cancelled.set()
+                    continue
+                lines.put(line)
+        finally:  # EOF or a failed read: the companion closed us, so the session ends with this connection
+            cancelled.set()
+            lines.put(None)
 
     threading.Thread(target=reader, daemon=True).start()
     while True:
@@ -267,27 +282,36 @@ def main():
 
         def click(self, x, y):
             notify("NotifyPointerButton", "(oa{sv}iu)", BTN_LEFT, 1)
-            notify("NotifyPointerButton", "(oa{sv}iu)", BTN_LEFT, 0)
+            try:
+                notify("NotifyPointerButton", "(oa{sv}iu)", BTN_LEFT, 0)
+            except Exception:  # the button must not stay down: one more try, and the first error is the one reported
+                try:
+                    notify("NotifyPointerButton", "(oa{sv}iu)", BTN_LEFT, 0)
+                except Exception:
+                    pass
+                raise
 
         def wheel(self, direction):
             notify("NotifyPointerAxisDiscrete", "(oa{sv}ui)", 0, direction)
 
         def key(self, name):
-            press(KEYS[name], True)
-            press(KEYS[name], False)
+            tap(press, KEYS[name])
 
         def chord(self, mods, name):
-            held = []
+            held, failed = [], None
             try:
                 for m in mods:
                     press(MODS[m], True)
                     held.append(m)
-                sym = KEYS[name] if name in KEYS else keysym(name)
-                press(sym, True)
-                press(sym, False)
-            finally:  # a modifier is never left down, even when a notification failed
+                tap(press, KEYS[name] if name in KEYS else keysym(name))
+            finally:  # a modifier is never left down, even when a notification failed: every release is tried, in reverse
                 for m in reversed(held):
-                    press(MODS[m], False)
+                    try:
+                        press(MODS[m], False)
+                    except Exception as e:
+                        failed = failed or e
+            if failed:
+                raise failed
 
         def type(self, text, cancelled):
             return type_text(text, press, cancelled)

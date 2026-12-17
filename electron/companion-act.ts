@@ -13,7 +13,7 @@ import { createInterface } from "node:readline";
 import * as browser from "./browser/window.js";
 import { log as writeLog, newRid } from "./companion-log.js";
 import { allow, grantKey, isAllowed, noteApproval, shouldOffer } from "./companion-grants.js";
-import { shrinkImage, thumbOf, thumbDiff, SAME_SCREEN } from "./companion-image.js";
+import { shrinkImage, thumbOf, sameScreen } from "./companion-image.js";
 import { showPointer, hidePointer } from "./companion-pointer.js";
 import { matchInstant, type LastScroll } from "./companion-instant.js";
 
@@ -533,11 +533,17 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
         // the same picture as the last look: nothing the last steps did showed, so another plan would repeat them.
         // Checked once more after a moment (the screen may be slow), then stopped here instead of asking the AI again.
         let thumb = thumbOf(image);
-        if (pass && lookThumb && thumb && thumbDiff(lookThumb, thumb) < SAME_SCREEN) {
+        if (pass && sameScreen(lookThumb, thumb)) {
           await settle(UNCHANGED_RETRY_MS);
-          try { image = await fullScreenshot(ctx.mascot(), LATER_SHOT_WIDTH); } catch {}
+          try {
+            image = await fullScreenshot(ctx.mascot(), LATER_SHOT_WIDTH);
+          } catch {
+            log("screenshot-failed", { pass, retry: true });
+            p(`look${pass}`, "Could not take a screenshot (refused, cancelled or no portal)", "fail");
+            break; // keep what earlier passes did; the earlier image is not reused or compared
+          }
           thumb = thumbOf(image);
-          if (thumb && thumbDiff(lookThumb, thumb) < SAME_SCREEN) {
+          if (sameScreen(lookThumb, thumb)) {
             log("unchanged", { pass });
             p(`look${pass}`, "The screen did not change", "info");
             skipped.push("The screen did not change after the last step, so Dom stopped instead of asking the AI again.");

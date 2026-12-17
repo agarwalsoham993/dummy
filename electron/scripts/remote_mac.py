@@ -93,9 +93,7 @@ class Mac:
         self._mouse(5, self.point(x, y))  # kCGEventMouseMoved
 
     def click(self, x, y):
-        p = self.point(x, y)
-        self._mouse(5, p)
-        time.sleep(0.03)
+        p = self.point(x, y)  # the pointer was already moved (and given a moment) by the command loop, which checks for a cancel after that
         self._mouse(1, p)  # left down
         self._mouse(2, p)  # left up
 
@@ -104,12 +102,18 @@ class Mac:
         self._post(self.api["CGEventCreateScrollWheelEvent2"](None, 1, 1, -direction * LINES_PER_STEP, 0, 0))  # units: lines
 
     def _key(self, code, down, text=None, flags=0):
+        raw = text.encode("utf-16-le") if text is not None else b""  # encoded first: a failure here has no event to leak
         ev = self.api["CGEventCreateKeyboardEvent"](None, code, down)
-        if ev:
-            self.api["CGEventSetFlags"](ev, flags)  # a modifier the user happens to hold must not turn typing into shortcuts
-            if text is not None:
-                units = (ctypes.c_uint16 * (len(text.encode("utf-16-le")) // 2)).from_buffer_copy(text.encode("utf-16-le"))
-                self.api["CGEventKeyboardSetUnicodeString"](ev, len(units), units)
+        try:
+            if ev:
+                self.api["CGEventSetFlags"](ev, flags)  # a modifier the user happens to hold must not turn typing into shortcuts
+                if text is not None:
+                    units = (ctypes.c_uint16 * (len(raw) // 2)).from_buffer_copy(raw)
+                    self.api["CGEventKeyboardSetUnicodeString"](ev, len(units), units)
+        except BaseException:
+            if ev:
+                self.api["CFRelease"](ev)
+            raise
         self._post(ev)
 
     def key(self, name):
