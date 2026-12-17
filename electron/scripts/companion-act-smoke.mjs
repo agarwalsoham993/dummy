@@ -18,6 +18,10 @@ import { join } from "node:path";
 process.env.COMPANION_FAKE_SCREEN = "1";
 
 app.on("window-all-closed", () => {});
+// window accounting: this test used to make 57 windows, 52 open at once; a stand-in is now closed when the next is made
+let created = 0, peak = 0, shown = 0;
+app.on("browser-window-created", (_e, w) => { created++; peak = Math.max(peak, BrowserWindow.getAllWindows().length); w.on("show", () => shown++); });
+process.on("exit", () => console.log(`windows: ${created} made, at most ${peak} open at once, ${shown} shown`));
 const here = import.meta.dirname;
 const FORM = `<!doctype html><title>Test form</title>
 <form onsubmit="event.preventDefault(); document.title = 'SUBMITTED'">
@@ -145,8 +149,11 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     return JSON.parse(execFileSync("python3", ["-I", "-c", py], { input: JSON.stringify({ raw, store: STORE, page: page ?? null }) }));
   };
   // a stand-in mascot page: the overview card is answered "all"; other cards by `rule` (a JS expression using `text`)
+  let lastStandIn = null;
   const standIn = async (rule, delay = 20) => {
-    const w = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "..", "mascot", "preload.cjs"), sandbox: true } });
+    // one hidden window is reused: the page is simply loaded again with the next rule (a new window per scenario piled up to 52)
+    if (!lastStandIn || lastStandIn.isDestroyed()) lastStandIn = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "..", "mascot", "preload.cjs"), sandbox: true } });
+    const w = lastStandIn;
     await w.loadURL("data:text/html," + encodeURIComponent(`<script>window.cards = []; window.cardAt = [];
       window.companion.onActCard((id, text, opts) => id && (window.cards.push(text), window.cardAt.push(Date.now()), setTimeout(() =>
         window.companion.actDecide(id, opts.overview ? "all" : (${rule})), ${delay})));
@@ -870,6 +877,7 @@ app.whenReady().then(async () => {
   } catch (e) {
     check("ran without throwing", false, e.stack);
   }
+  check("the test never has more than 16 windows open at once (it was 52)", peak <= 16, String(peak));
   console.log(failures.length ? `${failures.length} FAILED` : "all ok");
   app.exit(failures.length ? 1 : 0);
 });
