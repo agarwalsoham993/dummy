@@ -168,6 +168,10 @@ def selftest():
     assert p.x * 2 == 1440 and p.y * 2 == 900
     right = Mac(None, D(1440, 0, 1920, 1080))
     assert right.point(0, 1000).x == 1440 and right.point(1000, 1000).y == 1079
+    # Accessibility missing: connect() refuses with the plain "where to allow it" text and never hands back a backend that would silently post nothing
+    untrusted = {"AXIsProcessTrusted": lambda: False}
+    assert connect(untrusted) == (None, NOT_ALLOWED) and "System Settings" in NOT_ALLOWED and "Accessibility" in NOT_ALLOWED
+    assert connect({"AXIsProcessTrusted": lambda: (_ for _ in ()).throw(OSError("no framework"))})[0] is None  # a broken framework load is an error text, not a crash
     from remote import KEYS, MODS, CHORD_CHARS
     assert set(KEYCODES) == set(KEYS), "remote.py and the Mac backend must know the same key names"
     assert set(CHORD_CODES) == set(CHORD_CHARS) and set(MOD_FLAGS) == set(MODS), "shortcut keys and modifiers must match remote.py"
