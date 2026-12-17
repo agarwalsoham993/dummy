@@ -58,3 +58,8 @@ jobs:
         continue-on-error: true
         working-directory: electron
         run: npm run test:mac-events
+      - name: The real microphone path (what macOS says, and whether getUserMedia gets the real input; informational)
+        continue-on-error: true
+        timeout-minutes: 3
+        working-directory: electron
+        run: node_modules/.bin/electron scripts/mac-mic-probe.mjs 2>&1 | grep -v "ERROR:"
