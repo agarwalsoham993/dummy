@@ -11,12 +11,18 @@ export type OS = "linux" | "darwin" | "win32";
 export const OS: OS = process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
 
 export const features = (os: OS = OS) => ({
-  agyBackend: os === "linux",    // bwrap sandbox and the Secret Service keyring
-  screenControl: os === "linux", // GNOME remote-desktop portal (pii/../scripts/remote.py)
-  wakeWord: os === "linux",      // arecord
+  agyBackend: os === "linux" || os === "darwin", // bwrap (Linux) or sandbox-exec (macOS) around the CLIs; keyring or Keychain sign-in
+  screenControl: os === "linux" || os === "darwin", // GNOME remote-desktop portal (scripts/remote.py) or CGEvents (scripts/remote_mac.py)
+  wakeWord: os === "linux" || os === "darwin", // arecord (Linux) or the app's own microphone page (macOS, companion-tap.ts)
   gnomeShortcuts: os === "linux",
   xdgAutostart: os === "linux",
 });
+
+/** The global shortcuts, as shown to the user. macOS and Windows register them from the app (Electron globalShortcut); GNOME's are installed in its own settings. */
+export const shortcutsText = (os: OS = OS) =>
+  os === "linux" ? "Super+Shift+C open · V speak · S screenshot · X control screen"
+  : os === "darwin" ? "Cmd+Option+C open · V speak · S screenshot · X control screen"
+  : "Ctrl+Alt+C open · V speak · S screenshot";
 
 const root = join(import.meta.dirname, "..");
 /** The Python that runs pii/*.py: the installer writes the full path to `.python`; otherwise the usual name for the OS. */
@@ -25,3 +31,18 @@ export function pythonCmd(os: OS = OS, file = join(root, ".python")): string {
   return process.env.COMPANION_PYTHON || (os === "win32" ? "python" : "python3");
 }
 export const PY = pythonCmd();
+
+/** What to do about a macOS privacy permission (Screen Recording, Microphone, Accessibility) before using it. Other systems: just go.
+ *  "ask": macOS shows its own prompt on first use. "settings": it was refused, so open the pane and say so in plain words. */
+export type Access = "granted" | "denied" | "restricted" | "not-determined" | "unknown";
+export function accessPlan(os: OS, kind: "screen" | "microphone" | "accessibility", status: Access): { act: "go" | "ask" | "settings"; pane?: string; message?: string } {
+  if (os !== "darwin" || status === "granted" || status === "unknown") return { act: "go" };
+  if (status === "not-determined") return { act: kind === "microphone" ? "ask" : "go" }; // the screen capture itself makes macOS ask
+  // Accessibility has no "not determined": the caller passes granted, or denied after it asked macOS to show its prompt
+  const name = { screen: "Screen Recording", microphone: "Microphone", accessibility: "Accessibility" }[kind];
+  return {
+    act: "settings", pane: { screen: "Privacy_ScreenCapture", microphone: "Privacy_Microphone", accessibility: "Privacy_Accessibility" }[kind],
+    message: `Allow ${name} for Dom in System Settings > Privacy & Security, then try again.` +
+      (status === "restricted" ? " (A profile on this Mac restricts it: ask whoever manages the Mac.)" : " After Dom is updated, macOS may ask again."),
+  };
+}

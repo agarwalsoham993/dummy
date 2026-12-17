@@ -6,7 +6,16 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export type Backend = "agy" | "claude" | "gemini-api";
+export type Backend = "agy" | "claude" | "gemini-api" | "multi"; // multi: several providers at once, see ProviderSetting
+export const PROVIDER_IDS = ["agy", "claude", "codex", "gemini", "openrouter", "cohere", "ollama"] as const;
+export type ProviderId = (typeof PROVIDER_IDS)[number];
+/** One connected provider. The list's ORDER is the priority; the next one answers when one is out of quota or down. */
+export interface ProviderSetting { id: ProviderId; enabled: boolean; model: string; capDay?: number; capMonth?: number } // caps: US$ a paid provider may spend (unset = Dom's default)
+/** What "no subscription needed" sets up: free tiers first, the model on this computer last. No paid CLI is added. */
+export const FREE_FIRST: ProviderSetting[] = [
+  { id: "gemini", enabled: true, model: "" }, { id: "openrouter", enabled: true, model: "openrouter/free" },
+  { id: "cohere", enabled: true, model: "" }, { id: "ollama", enabled: true, model: "" },
+];
 export interface Settings {
   backend: Backend;
   model: string; // "" = the backend's default
@@ -15,31 +24,41 @@ export interface Settings {
   reactClaude: boolean; // mirror Claude Code activity; reads tool names from its local logs
   roam: boolean; // walks along the bottom of the screen and plays at the edges when idle
   water: boolean; // hourly drink-water reminder
+  wakeStrict: boolean; // ignore the wake name while this computer plays sound or nobody has touched it for 5 minutes
+  voiceAuto: boolean; // a name-started spoken QUESTION is answered without Enter (never an action: those always wait for Enter)
+  pointer: boolean; // Control screen shows an orange ring where it is about to click or scroll
   pos: { x: number; y: number } | null; // where the mascot was left (window top-left while closed)
   activity: "calm" | "normal" | "lively"; // how often it plays while you use the laptop
   chatDays: number; // chats not opened for this long are deleted (0 = never); starred chats are kept
+  providers: ProviderSetting[]; // backend "multi": who may answer, in priority order (keys are stored apart, encrypted)
   models: { keyId: string; model: string }[]; // Gemini models in the order to try: the next one answers when one fails
   permission: "manual" | "plan" | "auto"; // how a plan is approved (risky steps always ask)
   batterySaver: boolean; // calmer and slower while on battery power
   wake: boolean; // listen (on this computer only) for the name below and then take a spoken request
   name: string; // what the assistant is called (shown everywhere, answered to by voice)
   wakeNames: string; // the name(s) Dom answers to, e.g. "claude, clawed"
+  textSize: "normal" | "large" | "larger"; // scale of the chat panel's text: 1, 1.2, 1.4 (the window sizes itself to the page, so nothing clips)
   dailyLimit: number; // requests per day the usage dial counts against when Google has not said (0 = unknown)
 }
 
 const DEFAULTS: Settings = {
-  backend: OS === "linux" ? "agy" : "gemini-api", // agy and Claude Code need Linux pieces
+  backend: "multi", // free tiers first, then the local model (a person who connects a subscription CLI adds it in Setup)
   model: "",
   vault: join(homedir(), "Obsidian", "Main"),
   useNotes: true,
   reactClaude: false,
   roam: true,
   water: true,
+  pointer: true,
+  wakeStrict: true,
+  voiceAuto: false,
   pos: null,
   activity: "normal",
   chatDays: 30,
+  providers: FREE_FIRST,
   models: [],
   permission: "plan",
+  textSize: "normal",
   dailyLimit: 0,
   wake: false,
   name: "Dom",
@@ -202,11 +221,45 @@ export function sortModels<T extends { name: string }>(list: T[]): T[] {
   return [...list].sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
 }
 
+// ---------- keys of the other providers (OpenRouter, Cohere): secrets.json "pkeys", encrypted like the rest ----------
+const KEYED = new Set<string>(["openrouter", "cohere"]);
+export function saveProviderKey(id: unknown, value: unknown): string | null {
+  if (typeof id !== "string" || !KEYED.has(id)) return "That provider has no key to save.";
+  if (typeof value !== "string" || !value.trim() || value.length > 4096) return "Paste the key first.";
+  if (!keyringOk()) return "No system keyring available, so the key would be stored in plain text. Not saved.";
+  const all = loadSecrets() as Record<string, unknown>;
+  all.pkeys = { ...(all.pkeys as object | undefined), [id]: safeStorage.encryptString(value.trim()).toString("base64") };
+  writeSecrets(all);
+  return null;
+}
+export function readProviderKey(id: string): string {
+  const enc = ((loadSecrets() as Record<string, unknown>).pkeys as Record<string, string> | undefined)?.[id];
+  return enc ? decrypt(enc) : "";
+}
+export const hasProviderKey = (id: string) => Boolean(readProviderKey(id));
+
+/** The providers a page may send: known ids once each, a bounded model name. */
+const capOf = (k: "capDay" | "capMonth", v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? { [k]: Math.min(v, 10000) } : {});
+export function cleanProviders(raw: unknown): ProviderSetting[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  return raw.flatMap((p) => {
+    const id = (p as { id?: unknown })?.id;
+    if (typeof id !== "string" || !(PROVIDER_IDS as readonly string[]).includes(id) || seen.has(id)) return [];
+    seen.add(id);
+    return [{ id: id as ProviderId, enabled: (p as { enabled?: unknown }).enabled !== false,
+      model: typeof (p as { model?: unknown }).model === "string" ? (p as { model: string }).model.trim().slice(0, 100) : "",
+      ...capOf("capDay", (p as Record<string, unknown>).capDay), ...capOf("capMonth", (p as Record<string, unknown>).capMonth) }];
+  });
+}
+
 export function hasSecret(backend: Backend) {
+  if (backend === "multi") return true; // each provider checks its own key
   return backend === "gemini-api" ? loadKeys().length > 0 : Boolean(loadSecrets()[backend]);
 }
 
 export function readSecret(backend: Backend): string {
+  if (backend === "multi") return "";
   if (backend === "gemini-api") return readKey(loadKeys()[0]?.id ?? ""); // the first key: voice and the default brain
   const enc = loadSecrets()[backend];
   if (!enc) return "";
@@ -216,3 +269,5 @@ export function readSecret(backend: Backend): string {
     return "";
   }
 }
+
+export const TEXT_SCALE = { normal: 1, large: 1.2, larger: 1.4 } as const;

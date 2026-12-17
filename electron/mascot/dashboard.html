@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dom dashboard</title>
+<link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+<header>
+  <h1>Dom dashboard</h1>
+  <div role="tablist" aria-label="Sections" id="tabs">
+    <button role="tab" id="t-usage" aria-controls="p-usage" aria-selected="true">Usage</button>
+    <button role="tab" id="t-chats" aria-controls="p-chats" aria-selected="false" tabindex="-1">Chats</button>
+    <button role="tab" id="t-storage" aria-controls="p-storage" aria-selected="false" tabindex="-1">Storage</button>
+  </div>
+  <button id="settings" type="button">Settings</button>
+</header>
+<main>
+<p id="toast" role="status" class="muted"></p>
+<div role="tabpanel" id="p-usage" aria-labelledby="t-usage">
+  <div class="bar sticky">
+    <label>Period <select id="range"><option value="1">Today</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="0">All kept</option></select></label>
+    <button id="refresh" type="button">Refresh</button>
+    <button id="export" type="button">Export CSV</button>
+    <button id="reset" type="button" title="Deletes the request history this page is built from">Clear history</button>
+  </div>
+
+  <p id="state" role="status" class="muted">Loading…</p>
+  <section id="advice" hidden><h2>Worth a look</h2><ul id="advice-list"></ul></section>
+  <section class="kpis" id="kpis"></section>
+  <section><h2>Requests per day <span class="muted legend">green: all tries · red: failed</span></h2><div id="chart"></div></section>
+  <section><h2>Providers</h2><div id="providers"></div></section>
+  <section><h2>Credits and billing</h2><div id="credits"></div></section>
+  <section class="two">
+    <div><h2>Models</h2><div id="models"></div></div>
+    <div><h2>What was asked</h2><div id="tasks"></div></div>
+  </section>
+  <section><h2>Errors</h2><div id="errors"></div></section>
+  <p class="muted foot">Only counts, timings and error messages are kept, on this computer (no questions or answers). This page runs only while this window is open.</p>
+</div>
+<div role="tabpanel" id="p-chats" aria-labelledby="t-chats" hidden>
+  <div class="bar sticky">
+    <label>Search <input id="chat-q" type="search" placeholder="words from a question or answer"></label>
+    <button id="chat-folder" type="button">Open folder</button>
+    <button id="chat-delete-all" type="button">Delete all chats</button>
+  </div>
+  <section class="kpis" id="chat-kpis"></section>
+  <section><h2>Questions per day <span class="muted legend">last 14 days</span></h2><div id="chat-chart"></div></section>
+  <section><h2>Saved chats</h2><div id="chat-list"></div></section>
+  <p class="muted foot">Chats are read straight from their files, so private details show as the placeholders they are saved with. Exports keep them that way.</p>
+</div>
+<div role="tabpanel" id="p-storage" aria-labelledby="t-storage" hidden>
+  <section><h2>Where the space goes</h2><div id="storage"></div></section>
+  <section><h2>Your details file</h2><p class="muted">Private details (<code>details.json</code>) are deliberately not shown or edited here: a window that lists them would be one more place for them to leak. They are filled in only at the moment a reply is shown.</p></section>
+</div>
+</main>
+<script src="dashboard.js"></script>
+</body>
+</html>

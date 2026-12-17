@@ -1,0 +1,65 @@
+# What a hosted Mac can and cannot do for testing Dom: one-off facts (screen, permissions, audio), and the real-events test.
+# Runs on a push that changes this file, or by hand. Read its log; it changes nothing outside the runner.
+name: mac-probe
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/mac-probe.yml", "electron/scripts/mac-events-smoke.mjs", "electron/scripts/mac-mic-probe.mjs", "electron/scripts/remote_mac.py"]
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: What this Mac is
+        continue-on-error: true
+        run: |
+          sw_vers; uname -m; whoami; id
+          echo "launchd session: $(launchctl managername 2>&1)"
+          csrutil status 2>&1 || true
+          system_profiler SPDisplaysDataType 2>&1 | head -25
+          system_profiler SPAudioDataType 2>&1 | head -25
+      - name: Can it take a screenshot, speak, and what does it know about permissions
+        continue-on-error: true
+        run: |
+          screencapture -x /tmp/probe.png; ls -l /tmp/probe.png || echo "NO SCREENSHOT"
+          say -o /tmp/probe.aiff "hello dom" && ls -l /tmp/probe.aiff
+          python3 - <<'PY'
+          import ctypes
+          ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+          ax.AXIsProcessTrusted.restype = ctypes.c_bool
+          print("python AXIsProcessTrusted:", ax.AXIsProcessTrusted())
+          PY
+          for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+            echo "== $db"; ls -l "$db" 2>&1; sqlite3 "$db" "select service,client,auth_value from access where service in ('kTCCServiceAccessibility','kTCCServiceScreenCapture','kTCCServiceMicrophone','kTCCServicePostEvent','kTCCServiceListenEvent')" 2>&1 | head -20
+          done
+      - name: Try to grant Accessibility to the test tools (the user database; the system one needs SIP off)
+        continue-on-error: true
+        run: |
+          DB="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+          PY="$(python3 -c 'import sys,os;print(os.path.realpath(sys.executable))')"
+          echo "python: $PY"
+          for c in "$PY" /usr/bin/python3 /bin/bash; do
+            sqlite3 "$DB" "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,indirect_object_identifier) VALUES ('kTCCServiceAccessibility','$c',1,2,4,1,'UNUSED');" 2>&1 | head -3 || true
+          done
+          sqlite3 "$DB" "select service,client,auth_value from access where service='kTCCServiceAccessibility'" 2>&1 | head
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: electron
+      - run: node node_modules/electron/install.js
+        working-directory: electron
+      - name: Real clicks, typing, a shortcut and a scroll into a real window (informational until it is known to work here)
+        continue-on-error: true
+        working-directory: electron
+        run: npm run test:mac-events
+      - name: The real microphone path (what macOS says, and whether getUserMedia gets the real input; informational)
+        continue-on-error: true
+        timeout-minutes: 3
+        working-directory: electron
+        run: node_modules/.bin/electron scripts/mac-mic-probe.mjs 2>&1 | grep -v "ERROR:"

@@ -1,6 +1,7 @@
 # Installs Dom on Windows. One line in PowerShell, no terminal needed afterwards:
 #   irm https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.ps1 | iex
-# Remove it again:  $env:CLAWD_UNINSTALL = 1; irm <same address> | iex
+# Remove the app:  $env:CLAWD_UNINSTALL = 1; irm <same address> | iex
+# Remove the app AND what it saved (settings, keys, chats, caches):  $env:CLAWD_PURGE = 1; irm <same address> | iex
 #
 # It gets the code into %LOCALAPPDATA%\Dom, installs its packages there, builds it and adds Dom to the Start menu.
 # Nothing needs administrator rights. It does not start with Windows until you switch "Start when I sign in" on in
@@ -27,10 +28,29 @@ function Find-Python {
 }
 function Have-Node { try { [int](node -e "console.log(process.versions.node.split('.')[0])") -ge 20 } catch { $false } }
 
-if ($env:CLAWD_UNINSTALL) {
+if ($env:CLAWD_UNINSTALL -or $env:CLAWD_PURGE) {
   Remove-Item -Force $Lnk, (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Clawd.lnk') -ErrorAction SilentlyContinue
-  Remove-Item -Recurse -Force $App -ErrorAction SilentlyContinue
-  Write-Host 'Dom is removed. Your chats, notes and settings are kept (in %USERPROFILE%\.local\share\claude-companion and %APPDATA%\clawd).'
+  # a path with its closing slash, compared literally and without case: C:\Dom\app-backup is not inside C:\Dom\app
+  $AppDir = $App.TrimEnd('\') + '\'
+  # the "start when I sign in" entry, if it was switched on (only entries that point into this install)
+  $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+  if (Test-Path $run) { (Get-ItemProperty $run).PSObject.Properties | Where-Object { "$($_.Value)".IndexOf($AppDir, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | ForEach-Object { Remove-ItemProperty -Path $run -Name $_.Name -ErrorAction SilentlyContinue } }
+  # a running Dom keeps its files locked on Windows: stop the copies that run from this install (by path, never by name alone)
+  Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($AppDir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 1
+  Remove-Item -Recurse -Force $App, (Join-Path $Base 'icons') -ErrorAction SilentlyContinue
+  if (Test-Path $App) { Fail "could not remove ${App}: close Dom and anything using its folder, then run this line again." }
+  if ((Test-Path $Base) -and -not (Get-ChildItem $Base -Force)) { Remove-Item -Force $Base }
+  $data = @((Join-Path $env:USERPROFILE '.local\share\claude-companion'), (Join-Path $env:USERPROFILE '.cache\claude-companion'), (Join-Path $env:APPDATA 'desktop-companion'))
+  if ($env:CLAWD_PURGE) {
+    foreach ($d in $data) { if (Test-Path $d) { Write-Host "Deleting $d"; Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue } }
+    $left = @($data | Where-Object { Test-Path $_ })
+    if ($left.Count -gt 0) { Fail ('could not delete: ' + ($left -join ', ') + '. Close Dom and run this line again.') }
+    Write-Host 'Dom and its data are removed. Your notes folder was not touched.'
+  } else {
+    Write-Host ('Dom is removed. Your chats, settings and keys are kept in: ' + ($data -join ', '))
+    Write-Host 'To delete those too:  $env:CLAWD_PURGE = 1; irm <the same address> | iex'
+  }
   return
 }
 

@@ -45,3 +45,15 @@ kbd { background: #f0ebe3; border: 1px solid #ddd6cb; border-radius: 4px; paddin
 #keys-empty, #order-empty { margin: 6px 0; }
 button:disabled, select:disabled { opacity: 0.55; cursor: default; }
 [hidden] { display: none !important; }
+
+.prov { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: center; margin: 8px 0; padding: 8px 0; border-top: 1px solid #8883; }
+.prov .name { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.prov .tools { grid-column: 2; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.prov input[type="password"], .prov input[type="text"] { flex: 1 1 140px; min-width: 0; }
+#usage-table table { width: 100%; border-collapse: collapse; font-size: 12px; }
+#usage-table th, #usage-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid #8883; }
+
+:focus-visible { outline: 2px solid #1a56db; outline-offset: 2px; }
+@media (prefers-color-scheme: dark) { :focus-visible { outline-color: #8ab4ff; } }
+@media (prefers-contrast: more) { :root { --line: #5a564e; --mute: #1d1d1b; } input, select, button { border: 1px solid #1d1d1b; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

@@ -11,6 +11,10 @@
 > **This fork adds Clawd, a desktop companion for Linux (GNOME):** a pixel mascot that answers from your notes only
 > when a question is about you, remembers the chat, fills forms with your approval and plays on your screen.
 > See **[COMPANION.md](COMPANION.md)** for setup, the tray menu, keyboard shortcuts and where data is kept.
+>
+> **Remove Dom:** `curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.sh | sh -s -- --uninstall` removes the app and keeps your chats, settings and keys;
+> add `--purge` instead to delete those too (Windows: set `$env:CLAWD_UNINSTALL=1` or `$env:CLAWD_PURGE=1` before the install line).
+> Your notes folder is never touched. Full list of what is removed and the few steps left to you: **[Removing Dom](COMPANION.md#removing-dom)**.
 
 A local-first AI assistant for macOS, Linux & Windows — push-to-talk dictation, circle-capture screenshots, and a tool-using chat that drives a real browser (step-by-step, or a fully autonomous agent in its own window), all running on your own machine with your own API keys.
 

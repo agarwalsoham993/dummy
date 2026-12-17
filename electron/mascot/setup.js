@@ -39,7 +39,7 @@ function keyNameById(id) {
 }
 
 function updateGeminiVisibility() {
-  const show = backend() === "gemini-api" || keys.length > 0;
+  const show = backend() === "gemini-api" || backend() === "multi" || keys.length > 0;
   $("gemini-keys-box").hidden = !show;
   $("model-order-box").hidden = !show;
 }
@@ -59,6 +59,9 @@ function syncDisabled() {
 
 function showKeyBox() {
   const b = backend();
+  $("providers-box").hidden = b !== "multi";
+  $("usage-box").hidden = b !== "multi";
+  if (b === "multi") renderProviders();
   $("key-box").hidden = b !== "claude";
   $("model-row").hidden = b === "gemini-api";
   $("model").hidden = b === "gemini-api";
@@ -295,17 +298,22 @@ function renderGemini(focusTarget) {
 function collect() {
   return {
     backend: backend(),
+    providers: providerList.map(({ id, enabled, model, capDay, capMonth }) => ({ id, enabled, model, capDay, capMonth })),
     model: $("model").value,
     models: order.map(({ keyId, model }) => ({ keyId, model })),
+    textSize: document.querySelector('input[name="textSize"]:checked')?.value ?? "normal",
     dailyLimit: Number($("dailyLimit").value) || 0,
     batterySaver: $("batterySaver").checked,
     wake: $("wake").checked,
+    wakeStrict: $("wakeStrict").checked,
+    voiceAuto: $("voiceAuto").checked,
     wakeNames: $("wakeNames").value,
     name: $("name").value,
     vault: $("vault").value,
     useNotes: $("useNotes").checked,
     reactClaude: $("reactClaude").checked,
     roam: $("roam").checked,
+    pointer: $("pointer").checked,
     water: $("water").checked,
     activity: document.querySelector('input[name="activity"]:checked')?.value ?? "normal",
     chatDays: Number($("chatDays").value),
@@ -342,19 +350,30 @@ async function load() {
   }
   const { settings, status } = data;
   saved = data.saved ?? {};
-  if (data.features && !data.features.agyBackend) { // macOS and Windows: only what works there is shown
-    document.querySelectorAll(".linux-only").forEach((n) => (n.hidden = true));
-    document.querySelectorAll(".other-os").forEach((n) => (n.hidden = false));
-    if (["agy", "claude"].includes(data.settings.backend)) data.settings.backend = "gemini-api";
+  if (data.features) { // only what works on this system is shown
+    const f = data.features;
+    for (const [cls, on] of [["cli-only", f.agyBackend], ["wake-only", f.wakeWord], ["gnome-only", f.gnomeShortcuts]])
+      document.querySelectorAll("." + cls).forEach((n) => (n.hidden = !on));
+    document.querySelectorAll(".other-os").forEach((n) => (n.hidden = Boolean(f.gnomeShortcuts)));
+    $("os-shortcuts").textContent = data.shortcuts ?? "";
+    $("os-missing").textContent = f.screenControl && f.wakeWord ? "" : "Control screen and the wake word are not available on this system yet.";
+    if (!f.agyBackend && ["agy", "claude"].includes(data.settings.backend)) data.settings.backend = "gemini-api";
   }
   keys = Array.isArray(data.keys) ? data.keys : [];
+  providerKeys = data.providerKeys ?? {};
+  noCli = Boolean(data.features && !data.features.agyBackend);
+  ollamaInfo = status.ollama ?? null;
+  providerList = fullProviderList(settings.providers);
   order = Array.isArray(settings.models) ? settings.models.map((m) => ({ keyId: m.keyId, model: m.model })) : [];
   if (data.firstRun) $("intro").textContent = "Welcome. Choose what answers your questions and what it may use, then Save. You can change this later from the tray icon (Setup…).";
   document.querySelector(`input[name="backend"][value="${settings.backend}"]`).checked = true;
+  (document.querySelector(`input[name="textSize"][value="${settings.textSize}"]`) ?? document.querySelector('input[name="textSize"][value="normal"]')).checked = true;
   $("model").value = settings.model;
   $("dailyLimit").value = settings.dailyLimit ? String(settings.dailyLimit) : "";
   $("batterySaver").checked = settings.batterySaver !== false;
   $("wake").checked = Boolean(settings.wake);
+  $("wakeStrict").checked = settings.wakeStrict !== false;
+  $("voiceAuto").checked = settings.voiceAuto === true;
   $("wakeNames").value = settings.wakeNames ?? "";
   $("name").value = settings.name ?? "Dom";
   listenInstalled = Boolean(data.listen?.installed);
@@ -366,6 +385,7 @@ async function load() {
   $("useNotes").checked = settings.useNotes;
   $("reactClaude").checked = settings.reactClaude;
   $("roam").checked = settings.roam;
+  $("pointer").checked = settings.pointer !== false;
   $("water").checked = settings.water;
   $("autostart").checked = !!data.autostart;
   $("chatDays").value = String(settings.chatDays);
@@ -452,3 +472,121 @@ $("calibrate").addEventListener("click", async () => {
   btn.disabled = false;
   state.textContent = r?.error ?? (r?.heard ? `Heard “${r.heard}”. That works.` : "Did not hear it. Speak a little louder or closer, or add another spelling under “Also answer to” (for example how it sounds: dum, dome).");
 });
+
+// Remembered permissions ("Always allow" choices): listed with a Remove button; the main process owns the file
+async function renderGrants() {
+  const box = document.getElementById("grants-list");
+  const list = await window.setup.grants("list").catch(() => []);
+  box.textContent = "";
+  if (!list.length) { box.textContent = "Nothing remembered. When you approve the same routine step a few times, the card offers “Always allow”. Sending, paying and submitting always ask."; return; }
+  for (const key of list) {
+    const row = document.createElement("div");
+    row.className = "row";
+    const name = document.createElement("span");
+    name.textContent = key.startsWith("launch:") ? "Open " + key.slice(7) : key === "return-unknown" ? "Press Return in a box that is not clearly a message" : key;
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.textContent = "Remove";
+    rm.addEventListener("click", async () => { await window.setup.grants("revoke", key); renderGrants(); });
+    row.append(name, rm);
+    box.append(row);
+  }
+}
+renderGrants();
+
+// ---------- several providers at once ----------
+const PROVIDERS = {
+  agy: { label: "agy (Gemini CLI)", cli: true, hint: "Signed-in agy on this computer. Text only." },
+  codex: { label: "Codex", cli: true, hint: "Signed-in Codex CLI on this computer (run codex login once). Text only." },
+  claude: { label: "Claude Code", cli: true, key: "token from claude setup-token", model: "model (default haiku)", hint: "Reads screenshots." },
+  gemini: { label: "Gemini API", model: "model (optional)", hint: "Fast; reads screenshots and voice. Uses the keys below." },
+  openrouter: { label: "OpenRouter", key: "OpenRouter API key", model: "model (default openrouter/free: free models only)", hint: "One key, many models. A model without :free costs money: it stops at the spend caps below.", caps: true },
+  cohere: { label: "Cohere", key: "Cohere API key", model: "model (default command-a-03-2025)", hint: "Text; screenshots use its vision model." },
+  ollama: { label: "Ollama (this computer)", model: "installed model (default: the first one)", hint: "No key, works offline. Used last. Reads screenshots only if the model supports images.", local: true },
+};
+const FREE_ORDER = ["gemini", "openrouter", "cohere", "ollama"];
+let providerList = [], providerKeys = {}, noCli = false, ollamaInfo = null;
+
+function fullProviderList(stored) {
+  const list = Array.isArray(stored) ? stored.map((p) => ({ id: p.id, enabled: p.enabled !== false, model: p.model ?? "", capDay: p.capDay, capMonth: p.capMonth })) : [];
+  for (const id of Object.keys(PROVIDERS)) if (!list.some((p) => p.id === id)) list.push({ id, enabled: false, model: "" });
+  return list;
+}
+
+function providerState(id) {
+  if (id === "agy" || id === "codex") return { ok: true, text: "uses the sign-in on this computer" };
+  if (id === "ollama") {
+    const o = ollamaInfo;
+    return !o?.running ? { ok: false, text: "not running (install from ollama.com)" }
+      : !o.models.length ? { ok: false, text: "running, but no model installed: ollama pull llama3.2" }
+      : { ok: true, text: `${o.models.length} model(s) found${o.vision ? ", can read images" : ""}` };
+  }
+  const has = Boolean(providerKeys[id]);
+  return { ok: has, text: has ? "key saved" : "needs a key" };
+}
+
+function renderProviders() {
+  const box = $("providers-list");
+  box.textContent = "";
+  providerList.forEach((p, i) => {
+    const spec = PROVIDERS[p.id];
+    if (!spec || (spec.cli && noCli)) return; // macOS and Windows: no CLI providers
+    const row = document.createElement("div");
+    row.className = "prov" + (spec.cli ? " cli-only" : "");
+    const on = document.createElement("input");
+    on.type = "checkbox"; on.checked = p.enabled; on.setAttribute("aria-label", "Use " + spec.label);
+    on.addEventListener("change", () => { p.enabled = on.checked; });
+    const name = document.createElement("div");
+    name.className = "name";
+    const b = document.createElement("b"); b.textContent = spec.label;
+    const st = providerState(p.id), em = document.createElement("em"); em.textContent = st.text;
+    const hint = document.createElement("small"); hint.className = "muted"; hint.textContent = spec.hint;
+    name.append(b, em, hint);
+    const tools = document.createElement("div");
+    tools.className = "tools";
+    if (spec.key) {
+      const k = document.createElement("input"); k.type = "password"; k.placeholder = spec.key; k.setAttribute("aria-label", spec.label + " key"); k.autocomplete = "off"; k.spellcheck = false;
+      const sv = document.createElement("button"); sv.type = "button"; sv.textContent = "Save key";
+      sv.addEventListener("click", async () => {
+        const r = await window.setup.providerKey(p.id, k.value);
+        if (r?.error) return say(r.error, true);
+        providerKeys[p.id] = true; k.value = ""; say("Key saved (encrypted).", false); renderProviders();
+      });
+      tools.append(k, sv);
+    }
+    if (spec.model) {
+      const m = document.createElement("input"); m.type = "text"; m.value = p.model; m.placeholder = spec.model; m.setAttribute("aria-label", spec.label + " model"); m.maxLength = 100; m.spellcheck = false;
+      m.addEventListener("input", () => { p.model = m.value; });
+      tools.append(m);
+    }
+    if (spec.caps) {
+      for (const [k, label, def] of [["capDay", "Daily cap US$", 0.5], ["capMonth", "Monthly cap US$", 5]]) {
+        const c = document.createElement("input"); c.type = "number"; c.min = "0"; c.step = "0.25"; c.placeholder = `${label} (${def})`; c.value = p[k] ?? "";
+        c.setAttribute("aria-label", `${spec.label}: ${label}, default ${def}`);
+        c.addEventListener("input", () => { p[k] = c.value === "" ? undefined : Number(c.value); });
+        tools.append(c);
+      }
+    }
+    const up = document.createElement("button"), down = document.createElement("button");
+    up.type = down.type = "button"; up.textContent = "↑"; down.textContent = "↓";
+    up.setAttribute("aria-label", "Try " + spec.label + " earlier"); down.setAttribute("aria-label", "Try " + spec.label + " later");
+    up.disabled = i === 0; down.disabled = i === providerList.length - 1;
+    up.addEventListener("click", () => { [providerList[i - 1], providerList[i]] = [providerList[i], providerList[i - 1]]; renderProviders(); });
+    down.addEventListener("click", () => { [providerList[i + 1], providerList[i]] = [providerList[i], providerList[i + 1]]; renderProviders(); });
+    tools.append(up, down);
+    row.append(on, name, tools);
+    box.append(row);
+  });
+}
+
+$("free-setup").addEventListener("click", () => {
+  document.querySelector('input[name="backend"][value="multi"]').checked = true;
+  const by = new Map(providerList.map((p) => [p.id, p]));
+  providerList = [...FREE_ORDER.map((id) => ({ ...by.get(id), enabled: true })), ...providerList.filter((p) => !FREE_ORDER.includes(p.id)).map((p) => ({ ...p, enabled: false }))];
+  { const or = providerList.find((p) => p.id === "openrouter"); if (!/(:free|^openrouter\/free)$/.test(or.model || "")) or.model = "openrouter/free"; } // keep a free model, replace a paid one
+  showKeyBox();
+  say("Free setup chosen: add a key for each service you want (Ollama needs none), then Save.", false);
+});
+$("open-dashboard").addEventListener("click", () => window.setup.action("open-dashboard"));
+
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && !e.target.closest("input, select, textarea")) window.close(); }); // not from a field: unsaved values would be lost // keyboard: Escape closes this window

@@ -397,9 +397,10 @@ let prefs = { activity: "normal", climb: true, screen: false };
 const controlBtn = $("control");
 window.companion.onPrefs((p) => {
   prefs = { ...prefs, ...p };
+  if (p.textScale) document.documentElement.style.setProperty("--ts", String(Math.min(1.6, Math.max(1, Number(p.textScale) || 1)))); // the window follows the page size
   if ("battery" in p && p.battery !== onBattery) { onBattery = Boolean(p.battery); applyFps(); }
   controlBtn.setAttribute("aria-pressed", String(prefs.screen));
-  input.placeholder = prefs.screen ? "Tell me what to do on your screen…" : "Ask anything…";
+  input.placeholder = "Ask or tell me what to do…"; // Control is only access to the screen: the same chat either way
 });
 let controlBusy = false; // GNOME's dialog can take a while: a second click must not start a second request
 controlBtn.addEventListener("click", async () => {
@@ -704,14 +705,23 @@ $("remind-later").addEventListener("click", () => closeRemind(true));
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const question = input.value.trim();
-  if (!question || busy) return;
+  const typed = input.value.trim();
+  if (!typed || busy) return;
+  const bt = /^\/batch(?:\s+(stop))?$/i.exec(typed); // a folder of files: summaries, flashcards, deadlines (act.js)
+  if (bt) return doBatch(bt[1] ? "stop" : "start");
+  const cmd = /^\/(dashboard|chats|storage|settings)$/i.exec(typed); // "/dashboard" and friends open Dom's own pages
+  if (cmd) {
+    input.value = "";
+    return cmd[1].toLowerCase() === "settings" ? window.companion.openSettings() : window.companion.openDashboard(cmd[1].toLowerCase() === "dashboard" ? "usage" : cmd[1].toLowerCase());
+  }
+  const question = expandPastes(typed);
   if (!chatsBox.hidden) showChats(false);
-  if (prefs.screen) return doIt(); // control mode: every request acts on the screen (act.js)
+  if (prefs.screen && Intent.isAction(question)) return doIt(); // control mode: a request to DO something acts on the screen (act.js); a question is just answered
   touch();
   archive();
-  addUser(question);
+  addUser(typed);
   input.value = "";
+  pastes.length = 0;
   setBusy(true);
   Mascot.set(art, "work"); // Clawd at its laptop while it works on your request
   showFiles([]);
@@ -722,7 +732,7 @@ form.addEventListener("submit", async (e) => {
   setBusy(false);
   lastUse = Date.now();
   if (reply.error) {
-    if (!input.value) input.value = question; // easy to retry
+    if (!input.value) input.value = typed; // easy to retry (the paste chips come back as typed)
     Mascot.set(art, "sad");
     say(reply.error, "error");
     setTimeout(() => art.dataset.state === "sad" && rest(), 4000);
@@ -735,6 +745,12 @@ form.addEventListener("submit", async (e) => {
   actions.hidden = false;
   speakBtn.textContent = "Read aloud";
   speak((reply.answer || "(no answer)") + missing);
+  if (reply.via) { // several providers: say who answered and who failed first, so a switch is never silent
+    const via = document.createElement("div");
+    via.className = "via";
+    via.textContent = `via ${reply.via}` + (reply.trail?.length ? ` · skipped: ${reply.trail.join("; ")}` : "");
+    bubble.append(via);
+  }
 });
 
 // ---------- copy and read aloud (local speech-dispatcher: nothing leaves the laptop) ----------
@@ -762,6 +778,30 @@ shotBtn.addEventListener("click", async () => {
   shotChip.hidden = false;
   input.focus();
 });
+// ---------- paste: an image becomes the screenshot; long text stays out of the box as a "[Pasted text #1]" chip ----------
+const pastes = []; // the full texts behind the chips, in order
+const PASTE_MIN = 500, PASTE_MAX = 20000;
+const expandPastes = (t) => t.replace(/\[Pasted text #(\d+)[^\]]*\]/g, (m, n) => (pastes[n - 1] !== undefined ? `\n"""\n${pastes[n - 1]}\n"""\n` : m));
+input.addEventListener("paste", async (e) => {
+  const cd = e.clipboardData;
+  if (!cd || busy) return;
+  const img = [...cd.items].find((i) => i.kind === "file" && i.type.startsWith("image/"));
+  if (img) {
+    e.preventDefault();
+    const r = await window.companion.pasteShot(new Uint8Array(await img.getAsFile().arrayBuffer()));
+    if (r.error) return say(r.error, "error");
+    shotChip.hidden = false;
+    return;
+  }
+  const text = cd.getData("text/plain");
+  if (text.length < PASTE_MIN) return; // short text pastes as usual
+  e.preventDefault();
+  const kept = text.slice(0, PASTE_MAX);
+  pastes.push(kept);
+  const tag = `[Pasted text #${pastes.length} · ${kept.length.toLocaleString()} chars]`;
+  input.setRangeText(tag, input.selectionStart, input.selectionEnd, "end");
+  input.dispatchEvent(new Event("input"));
+});
 $("shot-x").addEventListener("click", () => {
   window.companion.clearShot();
   shotChip.hidden = true;
@@ -776,6 +816,8 @@ micBtn.addEventListener("click", async () => {
   if (recorder) return recorder.stop();
   micStarting = true;
   let stream;
+  const acc = await window.companion.micAccess().catch(() => ({})); // macOS: ask once, or say how to allow it
+  if (acc?.error) { micStarting = false; say(acc.error, "error"); return wakeEnd(); }
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch {
@@ -833,10 +875,20 @@ micBtn.addEventListener("click", async () => {
       return wakeEnd();
     }
     input.value = heard;
-    if (hands) { // a request started by voice alone: a short pause to cancel before it is asked or acted on
-      say(`Heard: “${heard}”\nDoing it in 3 seconds. Press Escape to cancel.`);
+    // Voice is never proof of a person (a video, a call or another phone sounds the same), so what it said only waits in
+    // the box: an ACTION (anything Control would do, a slash command, a web address) needs the Enter key, always. A
+    // question started by the name waits too, unless the person turned "answer spoken questions" on. Tested in panel-smoke.
+    const voiceAction = (prefs.screen && Intent.isAction(heard)) || /^\s*\//.test(heard) || /https?:\/\//i.test(heard);
+    if (voiceAction || (hands && !prefs.voiceAuto)) {
+      say(`Heard: “${heard}”\n${voiceAction ? "Voice cannot start an action by itself, so this is waiting in the box." : "Waiting in the box."} Press Enter to run it, or clear it.`);
+      input.focus();
+      return wakeEnd();
+    }
+    if (hands) { // a question started by the name, with the person's own choice to answer it: a short pause to cancel
+      say(`Heard: “${heard}”\nAsking in 3 seconds. Press Escape to cancel.`);
       wakeCountdown = setTimeout(() => {
         wakeCountdown = null;
+        if (input.value.trim() !== heard) { say("The text was changed, so it was not sent. Press Enter to send it."); return wakeEnd(); } // an edit is the person's: it waits for Enter
         wakeAsked = true; // setBusy(false) after the answer ends the flow
         form.requestSubmit();
         if (!busy) wakeEnd(); // nothing started (an empty or refused request)
