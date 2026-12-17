@@ -15,12 +15,20 @@ export function parseSinks(text: string): boolean {
   return /^\s*State:\s*RUNNING\s*$/m.test(text);
 }
 
-/** Is this computer playing sound? Linux only (PulseAudio or PipeWire through pactl); elsewhere "unknown" counts as no. */
+/** True when `pmset -g assertions` (macOS) shows the audio system holding the Mac awake for playing sound. */
+export function parsePmset(text: string): boolean {
+  return /com\.apple\.audio\.[^"\n]*context\.preventuseridlesleep/i.test(text) || /Resources:\s*audio-out/i.test(text);
+}
+
+/** Is this computer playing sound? Linux: PulseAudio or PipeWire through pactl. macOS: the audio system's sleep assertion
+ *  (`pmset`). Windows: not known, counts as no (the "away" check still applies). */
 export function soundPlaying(): Promise<boolean> {
-  if (OS !== "linux") return Promise.resolve(false);
-  // "State: RUNNING" is English only in the C locale, so the locale is fixed
-  return new Promise((resolve) =>
-    execFile("pactl", ["list", "sinks"], { timeout: 1500, env: { ...process.env, LC_ALL: "C" } },  (err, out) => resolve(!err && parseSinks(String(out)))));
+  const run = (cmd: string, args: string[], parse: (t: string) => boolean) =>
+    new Promise<boolean>((resolve) => // the locale is fixed: "State: RUNNING" is English only in the C locale
+      execFile(cmd, args, { timeout: 1500, env: { ...process.env, LC_ALL: "C" } }, (err, out) => resolve(!err && parse(String(out)))));
+  if (OS === "linux") return run("pactl", ["list", "sinks"], parseSinks);
+  if (OS === "darwin") return run("pmset", ["-g", "assertions"], parsePmset);
+  return Promise.resolve(false);
 }
 
 export type WakeVerdict = { ok: true } | { ok: false; why: "playing" | "away" };
@@ -34,6 +42,8 @@ export function wakeVerdict(o: { strict: boolean; playing: boolean; idleS: numbe
 
 export function selftest() {
   const ok = (c: boolean, m: string) => { if (!c) throw new Error("voice guard selftest: " + m); };
+  ok(parsePmset('   pid 412(coreaudiod): [0x000b0001] 00:00:09 PreventUserIdleSystemSleep named: "com.apple.audio.Built-in Output.context.preventuseridlesleep"\n') && parsePmset("   Resources: audio-out\n"), "pmset playing");
+  ok(!parsePmset("Assertion status system-wide:\n   PreventUserIdleSystemSleep    0\n   pid 5(powerd): PreventSystemSleep named: charging\n"), "pmset quiet");
   ok(parseSinks("Sink #0\n\tState: RUNNING\n\tName: alsa_output") && !parseSinks("Sink #0\n\tState: SUSPENDED\n") && !parseSinks("Sink #0\n\tState: IDLE\n"), "sink states");
   ok(!parseSinks("Description: State: RUNNING out loud"), "only a State line counts");
   ok(wakeVerdict({ strict: true, playing: true, idleS: 1 }).ok === false, "playing sound");

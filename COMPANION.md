@@ -433,7 +433,7 @@ alone can never do anything that matters**:
 1. **The name is ignored while this computer is playing sound** (Linux: PulseAudio/PipeWire is playing; checked with
    `pactl`) **or when nobody has touched the keyboard or mouse for 5 minutes**, so a video that says the name, or a call
    that carries on while you are away, is not heard. Switch: Settings → Hands-free → *Ignore the name while…* (on by
-   default). On macOS and Windows only the "away" check applies (there is no cheap way to ask them whether sound is playing).
+   default). On macOS the audio system's sleep assertion is read with `pmset`; on Windows only the "away" check applies (nothing cheap tells it whether sound is playing).
    If it never fires, pause the music or use the shortcut instead.
 2. **What was heard only waits in the box.** Press **Enter** to run it, or clear it. A real key press or click is the human step
    that a recording cannot make. This applies to the name *and* to the Speak button.
@@ -450,7 +450,7 @@ when you click the screenshot button or Control looks (never from voice alone); 
 choose; Dom opens no network port and never updates itself (an update is you running `install.sh`). **Not covered:** a program
 running as you on this computer can already do what you can, including pressing the shortcut: protect the account, not Dom.
 Tests: `npm run test:voice` (a spoken question, action, slash command and address with the setting on and off) and
-`scripts/voice-guard-smoke.mjs` (the sound and away checks, in `npm run test:act`).
+`scripts/voice-guard-smoke.mjs` and `voice-sound-smoke.mjs` (the sound and away checks, against a stand-in `pactl` on Linux and real afplay audio on a Mac; in `npm run test:act`).
 
 - **Private by design.** The name is spotted by a small speech model (Vosk) running here: `pii/listen.py` reads the
   microphone with `arecord`, skips silence with a loudness check (a quiet room costs about 0.005% of one core;
