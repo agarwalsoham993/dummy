@@ -27,6 +27,29 @@ export function parsePmset(text: string): boolean {
   return /^\s*Resources:\s*audio-out/im.test(text) && !/pid \d+/.test(text);
 }
 
+/** The text a Windows PowerShell check prints ("peak=0.0123": the loudness the sound card is playing now, 0 to 1) is playing when above this. */
+export const parsePeak = (text: string): boolean => Number(text.match(/peak=([0-9.]+)/)?.[1] ?? 0) > 0.001;
+// Windows: the default output device's own level meter (Core Audio IAudioMeterInformation), asked through PowerShell with a few lines
+// of C#: no install, nothing recorded. "nodevice" (no sound card) and any error count as not playing.
+export const WIN_PEAK_SCRIPT = `
+Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices;
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator { int EnumAudioEndpoints(int f, int s, out IntPtr d); int GetDefaultAudioEndpoint(int f, int r, out IMMDevice d); }
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice { int Activate(ref Guid iid, int ctx, IntPtr p, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
+[Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioMeterInformation { int GetPeakValue(out float peak); }
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class MMDeviceEnumeratorCom { }
+public static class Peak { public static float Get() {
+  var e = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom(); IMMDevice d; e.GetDefaultAudioEndpoint(0, 1, out d);
+  Guid iid = new Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"); object o; d.Activate(ref iid, 23, IntPtr.Zero, out o);
+  float p; ((IAudioMeterInformation)o).GetPeakValue(out p); return p; } }
+"@
+try { Write-Output ("peak=" + [Peak]::Get().ToString([Globalization.CultureInfo]::InvariantCulture)) }
+catch { if ($_.Exception.ToString() -match "80070490|Element not found|0x80070490") { Write-Output "nodevice" } else { Write-Output ("error=" + $_.Exception.Message) } }
+`;
+
 /** Is this computer playing sound? Linux: PulseAudio or PipeWire through pactl. macOS: the audio system's sleep assertion
  *  (`pmset`). Windows: not known, counts as no (the "away" check still applies). */
 export function soundPlaying(): Promise<boolean> {
@@ -35,6 +58,7 @@ export function soundPlaying(): Promise<boolean> {
       execFile(cmd, args, { timeout: 1500, env: { ...process.env, LC_ALL: "C" } }, (err, out) => resolve(!err && parse(String(out)))));
   if (OS === "linux") return run("pactl", ["list", "sinks"], parseSinks);
   if (OS === "darwin") return run("pmset", ["-g", "assertions"], parsePmset);
+  if (OS === "win32") return run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WIN_PEAK_SCRIPT], parsePeak);
   return Promise.resolve(false);
 }
 
@@ -53,6 +77,7 @@ export function selftest() {
   ok(parsePmset(aud("")) && parsePmset(aud("\tResources: audio-out\n")) && parsePmset(aud("\tResources: audio-in audio-out\n")), "pmset playing");
   ok(!parsePmset(aud("\tResources: audio-in\n")), "listening on the microphone is not playback (Dom's own wake listening)");
   ok(!parsePmset("Assertion status system-wide:\n   PreventUserIdleSystemSleep    0\n   pid 5(powerd): PreventSystemSleep named: charging\n"), "pmset quiet");
+  ok(parsePeak("peak=0.0420\r\n") && !parsePeak("peak=0\n") && !parsePeak("nodevice") && !parsePeak("error=boom") && !parsePeak(""), "windows peak");
   ok(parseSinks("Sink #0\n\tState: RUNNING\n\tName: alsa_output") && !parseSinks("Sink #0\n\tState: SUSPENDED\n") && !parseSinks("Sink #0\n\tState: IDLE\n"), "sink states");
   ok(!parseSinks("Description: State: RUNNING out loud"), "only a State line counts");
   ok(wakeVerdict({ strict: true, playing: true, idleS: 1 }).ok === false, "playing sound");

@@ -15,6 +15,13 @@ if (process.platform === "linux") {
   fake("RUNNING"); check("a sound server that is playing is noticed", await soundPlaying() === true);
   fake("SUSPENDED"); check("an idle one is not", await soundPlaying() === false);
   writeFileSync(join(d, "pactl"), "#!/bin/sh\nexit 1\n"); check("a failing pactl counts as not playing", await soundPlaying() === false);
+} else if (process.platform === "win32") {
+  // a Windows runner has no sound card: the C# must still compile and the COM calls must run, ending in "nodevice" (or a peak)
+  const { WIN_PEAK_SCRIPT } = await import("../dist/companion-voice-guard.js");
+  const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WIN_PEAK_SCRIPT], { timeout: 60000 }).toString().trim();
+  console.log("powershell said:", out);
+  check("the sound meter code runs (a peak, or 'nodevice' on a machine without a sound card; never an error)", /^(peak=[0-9.]+|nodevice)$/.test(out), out);
+  check("soundPlaying() answers without a crash", typeof (await soundPlaying()) === "boolean");
 } else if (process.platform === "darwin") {
   try { execFileSync("say", ["-o", "/tmp/long.aiff", "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen"]); }
   catch (e) { check("a sound could be made to play", false, String(e.message).slice(0, 100)); }

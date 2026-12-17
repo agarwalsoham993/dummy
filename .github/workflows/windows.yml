@@ -1,0 +1,23 @@
+# Windows checks that need a real Windows: the sound meter used by the wake-name guard (PowerShell and C#, Core Audio). A hosted
+# Windows machine has no sound card, so this proves the code compiles and runs and answers "nodevice", not that it hears music.
+name: windows
+on:
+  push:
+    paths: [".github/workflows/windows.yml", "electron/companion-voice-guard.ts", "electron/scripts/voice-sound-smoke.mjs"]
+  workflow_dispatch:
+jobs:
+  guard:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: electron
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx tsc -b
+      - run: node scripts/voice-guard-smoke.mjs
+      - run: node scripts/voice-sound-smoke.mjs
