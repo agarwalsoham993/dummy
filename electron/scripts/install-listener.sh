@@ -7,7 +7,9 @@
 set -e
 D="$HOME/.local/share/claude-companion/listen"
 mkdir -p "$D/libs" "$D/dl"
-python3 -m pip install --quiet --target "$D/libs" --no-warn-script-location vosk==0.3.45
+# 0.3.45 has no build for an Intel Mac (found on a real one); 0.3.44 does, and works the same for this use
+python3 -m pip install --quiet --target "$D/libs" --no-warn-script-location vosk==0.3.45 ||
+  python3 -m pip install --quiet --target "$D/libs" --no-warn-script-location vosk==0.3.44
 if ! ls "$D"/vosk-model-* >/dev/null 2>&1; then
   curl -fsSL -o "$D/dl/model.zip" https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
   rm -rf "$D/dl/extract"; mkdir -p "$D/dl/extract"

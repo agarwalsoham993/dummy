@@ -66,10 +66,11 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 10
         run: npm run test:voice
-      - name: Real clicks, typing, a shortcut and a scroll into a real window (needs Accessibility; says "skipped" if the runner will not grant it)
+      - name: Real clicks, typing, a shortcut and a scroll into a real window (hosted Macs grant Accessibility to the shell, found with mac-probe.yml)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
-        continue-on-error: true
+        env:
+          MAC_EVENTS_REQUIRED: "1"
         run: npm run test:mac-events
       - name: Window checks (Setup, chat panel, dashboard, home)
         if: ${{ !cancelled() }}

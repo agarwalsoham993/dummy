@@ -32,7 +32,7 @@ app.whenReady().then(async () => {
     const b = screen.getPrimaryDisplay().bounds;
     check("the helper reports the main display in points (Retina-correct)", W === b.width && H === b.height, JSON.stringify({ ready, b }));
     const win = new BrowserWindow({ x: 100, y: 100, width: 400, height: 300, show: true, frame: true, webPreferences: { sandbox: true } });
-    await win.loadURL("data:text/html," + encodeURIComponent(`<body style="margin:0"><input id=i style="width:90%;font-size:24px" autofocus>
+    await win.loadURL("data:text/html," + encodeURIComponent(`<body style="margin:0"><input id=i style="width:100%;height:100vh;font-size:24px;box-sizing:border-box" autofocus>
       <script>window.log=[]; const L=(t,e,x)=>window.log.push(Object.assign({t},x));
       addEventListener('mousedown',e=>L('down',e,{x:e.clientX,y:e.clientY,b:e.button}));
       addEventListener('keydown',e=>L('key',e,{k:e.key,ctrl:e.ctrlKey,meta:e.metaKey,shift:e.shiftKey}));
