@@ -812,6 +812,23 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
       fakeSent.length = 0;
       await act("scroll down and click submit", { request: noModel, mascot: () => w });
       check("a sentence is not instant: it goes to the model (and a screenshot)", asked === 1 && shots === 1 && fakeSent.length === 0, JSON.stringify({ asked, shots }));
+      // the orange pointer: shown at the click and scroll positions, never for keys, and off when turned off in Settings
+      {
+        const { fakePointer } = await import("../dist/companion-pointer.js");
+        const { setPointerEnabled } = await import("../dist/companion-pointer.js");
+        fakePointer.length = 0;
+        await act("scroll down", { request: noModel, mascot: () => w });
+        await act("next tab", { request: noModel, mascot: () => w });
+        check("pointer: a scroll shows the ring at the middle, a shortcut shows none", JSON.stringify(fakePointer) === JSON.stringify([{ kind: "scroll", x: 500, y: 500 }]), JSON.stringify(fakePointer));
+        fakePointer.length = 0;
+        await act("fill the form", { request: async () => planVia(JSON.stringify({ more: false, actions: [{ do: "click", x: 400, y: 300, what: "Email" }, { do: "type", text: "hi" }] })), mascot: () => w });
+        check("pointer: a click shows the ring where it clicks", JSON.stringify(fakePointer) === JSON.stringify([{ kind: "click", x: 400, y: 300 }]), JSON.stringify(fakePointer));
+        setPointerEnabled(false);
+        fakePointer.length = 0; fakeSent.length = 0;
+        await act("scroll down", { request: noModel, mascot: () => w });
+        check("pointer off: nothing is shown and the scroll still happens", fakePointer.length === 0 && fakeSent.length === 1, JSON.stringify({ fakePointer, n: fakeSent.length }));
+        setPointerEnabled(true);
+      }
       // "Ask for each step" still shows a card for an instant command
       setPermission("manual");
       const wm = await standIn("true");

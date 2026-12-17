@@ -14,6 +14,7 @@ import * as browser from "./browser/window.js";
 import { log as writeLog, newRid } from "./companion-log.js";
 import { allow, grantKey, isAllowed, noteApproval, shouldOffer } from "./companion-grants.js";
 import { shrinkImage, thumbOf, thumbDiff, SAME_SCREEN } from "./companion-image.js";
+import { showPointer, hidePointer } from "./companion-pointer.js";
 import { matchInstant, type LastScroll } from "./companion-instant.js";
 
 const scripts = join(import.meta.dirname, "..", "scripts");
@@ -813,6 +814,13 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             stop = true;
             break;
           }
+          if (step.do === "click" || step.do === "scroll") await showPointer(step.x!, step.y!, step.do); // the orange ring, a moment before it acts
+          if (gone()) { // Sleep while the ring was shown: nothing is sent
+            hidePointer(true);
+            skipped.push("Stopped: Dom went to sleep.");
+            stop = true;
+            break;
+          }
           const msg = step.do === "click" ? { click: [step.x, step.y] } : step.do === "type" ? { type: step.text }
             : step.do === "scroll" ? { scroll: [step.x, step.y, step.amount ?? 5] } : step.do === "chord" ? { chord: step.keys } : { key: step.name };
           const r = await remote.send(msg).catch((e: Error) => ({ error: e.message })); // the helper may have exited
@@ -836,11 +844,13 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
         if (!onPage && (step.do === "key" || (step.do === "click" && steps[steps.indexOf(step) + 1]?.do !== "type"))) filled.push(describe(step));
       }
       closeStep();
+      hidePointer(); // out of the next screenshot
       if (hidden) ctx.mascot()?.showInactive();
       hidden = false;
       if (stop || !plan.more) break;
     }
   } finally {
+    hidePointer(true);
     if (hidden) {
       const m = ctx.mascot();
       if (m && !m.isDestroyed()) m.showInactive(); // also when a step threw

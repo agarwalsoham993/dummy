@@ -64,6 +64,7 @@ app.whenReady().then(async () => {
   check("the free setup turns on Gemini, OpenRouter, Cohere, Ollama in that order and leaves the subscription tools off", free.startsWith("gemini+ openrouter+ cohere+ ollama+") && !free.includes("claude+") && !free.includes("agy+"), free);
   check("OpenRouter has spend caps and a free model by default; the free path is reachable by keyboard (buttons and links only)", (await js(`[...document.querySelectorAll('#providers-list .prov')].find(x => x.textContent.includes('OpenRouter')).querySelectorAll('input[type=number]').length`)) === 2 && (await js(`providerList.find(p => p.id === 'openrouter').model`)) === "openrouter/free");
   check("every control on the setup page, including the provider rows, has a name", (await js(UNNAMED)).length === 0, JSON.stringify(await js(UNNAMED)));
+  check("the orange pointer switch is on by default and Save sends the change", (await js(`document.getElementById('pointer').checked`)) === true && (await js(`document.getElementById('pointer').click(), collect().pointer`)) === false);
   check("Save sends the chosen text size", (await js(`document.querySelector('input[name=textSize][value=larger]').click(), collect().textSize`)) === "larger");
   console.log(failures.length ? `${failures.length} FAILED` : "all ok");
   app.exit(failures.length ? 1 : 0);

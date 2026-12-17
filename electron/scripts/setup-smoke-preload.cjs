@@ -9,7 +9,7 @@ const FEATURES = os === "darwin" ? { agyBackend: true, wakeWord: true, screenCon
 const SHORTCUTS = os === "darwin" ? "Cmd+Option+C open" : "Ctrl+Alt+C open";
 contextBridge.exposeInMainWorld("__calls", () => calls);
 contextBridge.exposeInMainWorld("setup", {
-  get: async () => ({ settings: { backend: "gemini-api", model: "", vault: "/v", useNotes: true, reactClaude: false, roam: true, water: true, activity: "normal", chatDays: 30, models: order, dailyLimit: 0, wake: false, wakeNames: "claude" }, listen: { installed: true, state: "off" },
+  get: async () => ({ settings: { backend: "gemini-api", model: "", vault: "/v", useNotes: true, reactClaude: false, roam: true, pointer: true, water: true, activity: "normal", chatDays: 30, models: order, dailyLimit: 0, wake: false, wakeNames: "claude" }, listen: { installed: true, state: "off" },
     saved: { "gemini-api": true }, keys, status: { agy: { installed: true, signed_in: true }, claude: { installed: false }, vault_exists: true }, providerKeys: { gemini: true }, features: FEATURES, shortcuts: SHORTCUTS, firstRun: false, autostart: false, paths: {} }),
   calibrate: async (names) => { calls.push(["calibrate", names]); return { heard: "dom" }; },
   providerKey: async (id, value) => { calls.push(["providerKey", id, value ? "<secret>" : ""]); return { error: null }; },

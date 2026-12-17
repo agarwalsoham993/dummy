@@ -311,6 +311,7 @@ function collect() {
     useNotes: $("useNotes").checked,
     reactClaude: $("reactClaude").checked,
     roam: $("roam").checked,
+    pointer: $("pointer").checked,
     water: $("water").checked,
     activity: document.querySelector('input[name="activity"]:checked')?.value ?? "normal",
     chatDays: Number($("chatDays").value),
@@ -380,6 +381,7 @@ async function load() {
   $("useNotes").checked = settings.useNotes;
   $("reactClaude").checked = settings.reactClaude;
   $("roam").checked = settings.roam;
+  $("pointer").checked = settings.pointer !== false;
   $("water").checked = settings.water;
   $("autostart").checked = !!data.autostart;
   $("chatDays").value = String(settings.chatDays);

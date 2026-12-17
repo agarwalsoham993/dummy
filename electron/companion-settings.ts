@@ -24,6 +24,7 @@ export interface Settings {
   reactClaude: boolean; // mirror Claude Code activity; reads tool names from its local logs
   roam: boolean; // walks along the bottom of the screen and plays at the edges when idle
   water: boolean; // hourly drink-water reminder
+  pointer: boolean; // Control screen shows an orange ring where it is about to click or scroll
   pos: { x: number; y: number } | null; // where the mascot was left (window top-left while closed)
   activity: "calm" | "normal" | "lively"; // how often it plays while you use the laptop
   chatDays: number; // chats not opened for this long are deleted (0 = never); starred chats are kept
@@ -46,6 +47,7 @@ const DEFAULTS: Settings = {
   reactClaude: false,
   roam: true,
   water: true,
+  pointer: true,
   pos: null,
   activity: "normal",
   chatDays: 30,

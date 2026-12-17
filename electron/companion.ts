@@ -14,6 +14,7 @@ import { aggregate, advice, spendState, parseEvents, chatMarkdown, chatRow, walk
 import { describeLocal, parseLocal, runLocal } from "./companion-local.js";
 import { listGrants, revoke } from "./companion-grants.js";
 import { allowedFolder, startBatch, BATCH_TASKS, type BatchTask } from "./companion-batch.js";
+import { setPointerEnabled } from "./companion-pointer.js";
 import { abortAct, act, askApproval, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
 import {
   addKey, fetchModels, hasSecret, isFirstRun, listKeys, loadSettings, readKey, readSecret, removeKey, renameKey, saveSecret,
@@ -36,6 +37,7 @@ app.commandLine.appendSwitch("disable-gpu");
 
 let settings: Settings = loadSettings();
 setPermission(settings.permission);
+setPointerEnabled(settings.pointer !== false);
 let win: BrowserWindow | null = null;
 let batch: ReturnType<typeof startBatch> | null = null; // the folder run in progress, if any
 let batchStarting = false; // a /batch is choosing its folders (or running): see the handler
@@ -674,6 +676,7 @@ listenHooks(
 
 function applySettings(next: Settings) {
   setPermission(next.permission);
+  setPointerEnabled(next.pointer !== false);
   const waterWas = settings.water && Boolean(waterTimer);
   settings = next;
   if ((settings.water && on) !== waterWas) scheduleWater();
@@ -1356,6 +1359,7 @@ function registerIpc() {
       reactClaude: r.reactClaude === true,
       roam: r.roam !== false,
       water: r.water !== false,
+      pointer: r.pointer !== false,
       pos: settings.pos,
       activity: r.activity === "calm" || r.activity === "lively" ? r.activity : "normal",
       chatDays: [-1, 0, 7, 30, 90, 365].includes(Number(r.chatDays)) ? Number(r.chatDays) : 30,

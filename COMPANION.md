@@ -295,6 +295,12 @@ still show a card, in the other modes they do not. A shortcut is pressed as a ch
 protocol, only from this fixed list), so the AI cannot make Dom press arbitrary shortcuts. The scroll happens at the middle of the
 screen (Dom cannot read where your pointer is on Wayland). On a Mac the shortcuts use Cmd.
 
+**Orange pointer.** Just before Dom clicks or scrolls, an orange ring (white edge, so it shows on any picture) appears for about a third
+of a second where it is about to act, with arrows for a scroll. It is a transparent window that the mouse and keyboard pass through, made
+only while Control acts, hidden before each screenshot (so the AI never sees it) and destroyed a few seconds later. Turn it off or on in
+**Settings > Mascot > Orange pointer**; off, Dom acts at once with nothing drawn. It follows reduced-motion (no pulse). Control works with one
+monitor, so the ring is on the main display.
+
 **Stops when nothing changed.** Before asking the AI for the next look, Dom compares the new screenshot with the last one (a tiny
 grey copy, nothing stored). If it is the same picture, even after a second try 0.7 s later, Dom stops and says so instead of
 spending another AI call on the same plan (a scroll at the bottom of a page, a click that did nothing).
