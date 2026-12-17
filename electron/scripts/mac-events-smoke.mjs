@@ -26,7 +26,7 @@ app.whenReady().then(async () => {
       console.log((required ? "FAIL" : "skipped:"), "the helper could not start:", ready.error);
       if (required) failures.push("helper start");
       helper.kill();
-      return finish(required ? 1 : 0);
+      return finish();
     }
     const [W, H] = ready.size; // points
     const b = screen.getPrimaryDisplay().bounds;
@@ -54,7 +54,7 @@ app.whenReady().then(async () => {
       console.log((required ? "FAIL" : "skipped:"), "no event arrived and Accessibility is not granted: macOS drops posted events without it");
       if (required) failures.push("events need Accessibility");
       helper.kill();
-      return finish(required ? 1 : 0);
+      return finish();
     }
     check("a click landed in the middle of the window (within 3 points)", Boolean(click) && Math.abs(click.x - 200) <= 3 && Math.abs(click.y - 150 + 28) <= 40 && click.b === 0, JSON.stringify(log));
     check("typing arrived as the text typed", typed === "ab", JSON.stringify({ typed, log }));

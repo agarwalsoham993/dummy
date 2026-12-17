@@ -888,6 +888,7 @@ micBtn.addEventListener("click", async () => {
       say(`Heard: “${heard}”\nAsking in 3 seconds. Press Escape to cancel.`);
       wakeCountdown = setTimeout(() => {
         wakeCountdown = null;
+        if (input.value.trim() !== heard) { say("The text was changed, so it was not sent. Press Enter to send it."); return wakeEnd(); } // an edit is the person's: it waits for Enter
         wakeAsked = true; // setBusy(false) after the answer ends the flow
         form.requestSubmit();
         if (!busy) wakeEnd(); // nothing started (an empty or refused request)

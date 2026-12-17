@@ -18,8 +18,9 @@ export function parseSinks(text: string): boolean {
 /** Is this computer playing sound? Linux only (PulseAudio or PipeWire through pactl); elsewhere "unknown" counts as no. */
 export function soundPlaying(): Promise<boolean> {
   if (OS !== "linux") return Promise.resolve(false);
+  // "State: RUNNING" is English only in the C locale, so the locale is fixed
   return new Promise((resolve) =>
-    execFile("pactl", ["list", "sinks"], { timeout: 1500 }, (err, out) => resolve(!err && parseSinks(String(out)))));
+    execFile("pactl", ["list", "sinks"], { timeout: 1500, env: { ...process.env, LC_ALL: "C" } },  (err, out) => resolve(!err && parseSinks(String(out)))));
 }
 
 export type WakeVerdict = { ok: true } | { ok: false; why: "playing" | "away" };

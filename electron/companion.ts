@@ -669,7 +669,7 @@ listenHooks(
     // a name is not proof of a person: a video, a call or another phone can say it. Not while sound is playing or nobody is here.
     const v = wakeVerdict({ strict: settings.wakeStrict, playing: settings.wakeStrict ? await soundPlaying() : false, idleS: settings.wakeStrict ? powerMonitor.getSystemIdleTime() : 0 });
     if (!v.ok) { writeLog("main", "wake-ignored", { why: v.why }); return resumeListening(); }
-    if (!on || !win || busy) return resumeListening(); // things can change while the sound was checked
+    if (!on || !win || busy || !settings.wake) return resumeListening(); // things can change while the sound was checked (wake switched off, asleep)
     win.show(); // focused: Escape (the 3 s cancel) must reach the page, not the app you were in
     win.focus();
     win.webContents.send("command", "wake");
