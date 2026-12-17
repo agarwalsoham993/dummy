@@ -4,13 +4,13 @@ name: mac-probe
 on:
   workflow_dispatch:
   push:
-    paths: [".github/workflows/mac-probe.yml", "electron/scripts/mac-events-smoke.mjs", "electron/scripts/remote_mac.py"]
+    paths: [".github/workflows/mac-probe.yml", "electron/scripts/mac-events-smoke.mjs", "electron/scripts/mac-mic-probe.mjs", "electron/scripts/remote_mac.py"]
 jobs:
   probe:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel, macos-26, macos-14]
+        os: [macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
