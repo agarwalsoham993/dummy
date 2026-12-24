@@ -221,6 +221,11 @@ or Cohere's data terms). With only Ollama nothing leaves the computer.
 a question that needs 4 of 6 long notes and a 10-turn chat: prompt **15,375 -> 10,977 characters (-29%)**, about 3,843 -> 2,744 tokens.
 40 questions drawn from 10 distinct ones: **40 -> 10 requests** with the cache (a real person's repeat rate will differ; not measured on real use).
 
+## Finding out what Dom can do
+
+Type `/` in the chat box for a menu of everything Dom does itself; keep typing to filter (`/tidy`, `/quiz`), arrows and Enter choose, Escape closes it. An entry with `…` goes into the box for you to finish.
+`help` or `what can you do` lists it all. A test (`scripts/menu-smoke.mjs`) checks that every command in that list is really understood.
+
 ## My day: deadlines, focus, flashcards
 
 Three things that help you get through a day, all kept in one local file (`day.json`, mode 600, next to your chats). No AI and no network, except where noted.

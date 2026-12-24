@@ -41,6 +41,8 @@ try {
   await p.js(`document.getElementById('mascot').click()`); await wait(800);
   await p.shot("1-empty");
   check("the real panel opens with the day strip", (await p.js(`document.getElementById('day-strip').textContent`)).includes("Focus 25"));
+  await p.js(`input.focus(); input.value = "/"; input.dispatchEvent(new Event("input", { bubbles: true }))`); await wait(400); await p.shot("8-menu");
+  check("typing / opens the command menu", (await p.js(`document.querySelectorAll('.menu-item').length`)) === 7);
   const say = async (text) => { await p.js(`input.value = ${JSON.stringify(text)}; form.requestSubmit()`); for (let i = 0; i < 40; i++) { await wait(100); if (!(await p.js("busy"))) break; } await wait(700); return p.js(`bubble.innerText`); };
   const a = await say("essay due in 3 days");
   check("a deadline is noted by the real main process", /Noted: essay, due \w+ \d+ \w+ \d{4}/.test(a), a);

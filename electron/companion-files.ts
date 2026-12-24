@@ -59,14 +59,13 @@ export function parseFind(raw: string, now = Date.now()): Find | null {
 }
 
 export type Found = { path: string; name: string; at: number };
-/** Looks through `roots` in order, nearest folders first, for a few seconds at most. Names and dates only. */
-export async function findFiles(f: Find, roots: string[], o: { max?: number; ms?: number; limit?: number } = {}): Promise<{ hits: Found[]; cut: boolean }> {
-  const until = Date.now() + (o.ms ?? 4000), limit = o.limit ?? 200_000, plain = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
-  const want = f.words.map(plain), hits: (Found & { score: number })[] = [], queue = roots.map((dir) => ({ dir, depth: 0 })), seen = new Set<string>();
+/** Looks through `roots`, nearest folders first, and `then` only if that was not enough; a few seconds at most. Names and dates only. */
+export async function findFiles(f: Find, roots: string[], o: { max?: number; ms?: number; limit?: number; then?: string[] } = {}): Promise<{ hits: Found[]; cut: boolean }> {
+  const until = Date.now() + (o.ms ?? 4000), limit = o.limit ?? 1_000_000, plain = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  const want = f.words.map(plain), hits: (Found & { score: number })[] = [], seen = new Set<string>();
   let looked = 0;
-  while (queue.length && looked < limit && Date.now() < until) {
-    const { dir, depth } = queue.shift()!;
-    if (seen.has(dir)) continue;
+  const enter = async ({ dir, depth }: { dir: string; depth: number }) => {
+    if (seen.has(dir)) return;
     seen.add(dir);
     for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
       looked++;
@@ -81,6 +80,14 @@ export async function findFiles(f: Find, roots: string[], o: { max?: number; ms?
       if (!st || st.mtimeMs < f.from || st.mtimeMs >= f.to) continue;
       hits.push({ path: join(dir, e.name), name: e.name, at: st.mtimeMs, score });
     }
+  };
+  const sweep = async () => { while (queue.length && looked < limit && Date.now() < until) await Promise.all(queue.splice(0, 32).map(enter)); };
+  // your own folders first; the rest of the home folder only when they do not hold enough
+  const queue: { dir: string; depth: number }[] = [];
+  for (const group of o.then ? [roots, o.then] : [roots]) {
+    queue.push(...group.map((dir) => ({ dir, depth: 0 })));
+    await sweep();
+    if (hits.length >= (o.max ?? 5)) break;
   }
   hits.sort((a, b) => (f.latest ? 0 : b.score - a.score) || b.at - a.at);
   return { hits: hits.slice(0, o.max ?? 5).map(({ score: _s, ...h }) => h), cut: queue.length > 0 };

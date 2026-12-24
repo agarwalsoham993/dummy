@@ -71,7 +71,7 @@ app.whenReady().then(async () => {
   // My day: the strip, a review by keyboard only, a missed card comes round again, one press is one grade
   await js(`document.querySelectorAll('.msg').forEach((m) => (m.hidden = true)); empty.hidden = true; updateEmpty()`);
   await wait(200);
-  check("an empty chat shows the day at a glance", JSON.stringify(await js(`[...document.querySelectorAll('#day-strip button')].map((b) => b.textContent)`)) === JSON.stringify(["essay: tomorrow", "2 cards to review", "Today", "Focus 25"]));
+  check("an empty chat shows the day at a glance", JSON.stringify(await js(`[...document.querySelectorAll('#day-strip button')].map((b) => b.textContent)`)) === JSON.stringify(["essay: tomorrow", "2 cards to review", "Today", "Focus 25", "What can you do?"]));
   const key = async (k) => { await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }))`); await wait(120); };
   w.webContents.send("command", "quiz");
   await wait(300);
@@ -92,6 +92,18 @@ app.whenReady().then(async () => {
   await wait(150);
   check("a focus session shows the minutes left on the mascot", (await js(`document.getElementById('focus-badge').textContent`)) === "25m" && !(await js(`document.getElementById('focus-badge').hidden`)));
   w.webContents.send("prefs", { focus: null });
+  // the "/" menu: filters as you type, arrows and Enter, a gap is left for you to fill, Escape closes only the menu
+  const type = async (t) => { await js(`input.focus(); input.value = ${JSON.stringify(t)}; input.dispatchEvent(new Event('input', { bubbles: true }))`); await wait(60); };
+  const press = async (k) => { await js(`input.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }))`); await wait(120); };
+  await type("/tid");
+  check("the menu shows what fits", JSON.stringify(await js(`[...document.querySelectorAll('.menu-item b')].map((b) => b.textContent)`)) === '["tidy my downloads","undo tidy"]');
+  await type("/find"); await press("ArrowDown"); await press("ArrowUp"); await press("Enter");
+  check("an entry with a gap goes into the box with the gap selected, and is not sent", (await js(`input.value`)) === "find the pdf about …" && (await js(`input.value.slice(input.selectionStart, input.selectionEnd)`)) === "…" && (await js(`menu.hidden`)));
+  await type("/st"); await press("Escape");
+  check("Escape closes the menu, not the panel", (await js(`menu.hidden`)) && !(await js(`form.hidden`)));
+  await type("hello /there"); check("a slash inside a sentence opens nothing", await js(`menu.hidden`));
+  await js(`input.value = 'help'; form.requestSubmit()`); await wait(300);
+  check("help is answered here, without the AI", (await js(`document.body.innerText`)).includes("Watch for me"));
   await js(`input.value = '/chats'; form.requestSubmit()`);
   await wait(200);
   check("typing /chats opens the dashboard on that tab instead of asking the model", opened.join() === "chats" && (await js(`input.value`)) === "");

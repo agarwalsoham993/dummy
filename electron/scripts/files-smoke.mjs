@@ -27,6 +27,9 @@ assert.deepEqual(await names("where is my resume file"), ["Résumé 2026.docx"])
 assert.deepEqual(await names("find my latest screenshot"), ["Screenshot from 1.png"]);
 assert.equal((await F.findFiles(F.parseFind("find thermodynamics pdfs", now), [root], { limit: 1 })).cut, true); // says when it stopped early
 
+assert.deepEqual((await F.findFiles(F.parseFind("find thermodynamics pdfs", now), [join(root, "Downloads")], { then: [root] })).hits.length, 2); // not in the first folders: the rest is searched
+assert.deepEqual((await F.findFiles(F.parseFind("find thermodynamics pdfs", now), [join(root, "Documents")], { then: [root], max: 1 })).hits.length, 1);
+
 // tidy: preview, move, never replace, duplicates aside, undo exactly
 for (const [t, w] of [["tidy my downloads", "tidy"], ["Organise downloads folder", "tidy"], ["undo tidy", "undo"], ["clean my room", null], ["tidy my downloads and delete old ones", null]]) assert.equal(F.parseTidy(t), w, t);
 for (const [told, want] of [["/home/a", "/home/a/Downloads"], ["", "/home/a/Downloads"], ["/", "/home/a/Downloads"], ["/home", "/home/a/Downloads"], ["/home/a/Téléchargements", "/home/a/Téléchargements"], ["/data/dl", "/data/dl"]]) if (process.platform !== "win32") assert.equal(F.downloadsDir(told, "/home/a"), want, told); // never the home folder itself

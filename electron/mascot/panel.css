@@ -244,3 +244,11 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .chip:focus-
 #focus-badge { position: absolute; top: 0; left: 0; min-width: 22px; padding: 1px 5px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: 11px; font-weight: 700; text-align: center; pointer-events: none; }
 #focus-badge[hidden] { display: none; }
 #actions .chip { white-space: nowrap; padding-inline: 10px; }
+/* the "/" menu */
+#menu { margin-bottom: 6px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg-2); }
+#menu[hidden] { display: none; }
+.menu-item { display: flex; gap: 8px; align-items: baseline; padding: 5px 10px; font-size: calc(12.5px * var(--ts, 1)); cursor: pointer; }
+.menu-item b { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-item span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu-item:hover { background: var(--user); }
+.menu-item[aria-selected="true"] { background: var(--user); box-shadow: inset 3px 0 0 var(--accent); }

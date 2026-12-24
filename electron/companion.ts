@@ -581,7 +581,7 @@ async function tryFiles(text: string): Promise<{ say: string; desc: string; file
   const dir = (n: Parameters<typeof app.getPath>[0]) => { try { return app.getPath(n); } catch { return ""; } };
   const find = parseFind(text), tidy = find ? null : parseTidy(text), home = homedir(), downloads = myDownloads();
   if (find) {
-    const { hits, cut } = await findFiles(find, find.where ? [downloads] : [downloads, dir("documents"), dir("desktop"), dir("pictures"), dir("videos"), dir("music"), home].filter(Boolean));
+    const { hits, cut } = await findFiles(find, find.where ? [downloads] : [downloads, dir("documents"), dir("desktop"), dir("pictures"), dir("videos"), dir("music")].filter((d) => d && d !== home), find.where ? {} : { then: [home] });
     writeLog("main", "find", { hits: hits.length, cut });
     const names = await setFiles(hits.map((h) => h.path)), short = (p: string) => (p.startsWith(home + sep) ? "~" + p.slice(home.length) : p);
     return { desc: "Find a file", files: names, say: hits.length

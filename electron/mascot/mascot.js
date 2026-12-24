@@ -599,7 +599,42 @@ document.addEventListener("keydown", (e) => {
   }
 });
 // Enter sends, Shift+Enter makes a new line
+// ---------- the "/" menu (menu.js holds the list): arrows choose, Enter or Tab takes, Escape closes only the menu ----------
+const menu = $("menu");
+let menuAt = 0, menuItems = [];
+function closeMenu() { menu.hidden = true; menuItems = []; input.removeAttribute("aria-activedescendant"); }
+function drawMenu() {
+  menuItems = Menu.match(input.value);
+  if (!menuItems.length) return closeMenu();
+  menuAt = Math.min(menuAt, menuItems.length - 1);
+  menu.replaceChildren(...menuItems.map(([cmd, what], i) => {
+    const o = Object.assign(document.createElement("div"), { id: "menu-" + i, className: "menu-item" });
+    o.setAttribute("role", "option");
+    o.setAttribute("aria-selected", String(i === menuAt));
+    o.append(Object.assign(document.createElement("b"), { textContent: cmd }), Object.assign(document.createElement("span"), { textContent: what }));
+    o.addEventListener("mousedown", (e) => { e.preventDefault(); takeMenu(i); }); // before the box loses the focus
+    return o;
+  }));
+  menu.hidden = false;
+  input.setAttribute("aria-activedescendant", "menu-" + menuAt);
+}
+function takeMenu(i) {
+  const cmd = menuItems[i][0], gap = cmd.indexOf("…");
+  closeMenu();
+  if (gap < 0) return busy ? void (input.value = cmd) : run(cmd);
+  input.value = cmd; // yours to finish: the first gap is selected, so typing fills it
+  input.focus();
+  input.setSelectionRange(gap, gap + 1);
+}
+input.addEventListener("input", () => { menuAt = 0; drawMenu(); });
+input.addEventListener("blur", closeMenu);
 input.addEventListener("keydown", (e) => {
+  if (!menu.hidden && !e.isComposing) {
+    const d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (d) { e.preventDefault(); menuAt = (menuAt + d + menuItems.length) % menuItems.length; return drawMenu(); }
+    if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); return takeMenu(menuAt); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return closeMenu(); }
+  }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     form.requestSubmit();
@@ -725,8 +760,9 @@ form.addEventListener("submit", async (e) => {
     input.value = "";
     return cmd[1].toLowerCase() === "settings" ? window.companion.openSettings() : window.companion.openDashboard(cmd[1].toLowerCase() === "dashboard" ? "usage" : cmd[1].toLowerCase());
   }
-  const question = expandPastes(typed);
   if (!chatsBox.hidden) showChats(false);
+  if (Menu.isHelp(typed)) { touch(); archive(); addUser(typed); input.value = ""; showFiles([]); actions.hidden = true; return speak(Menu.help()); }
+  const question = expandPastes(typed);
   if (prefs.screen && Intent.isAction(question)) return doIt(); // control mode: a request to DO something acts on the screen (act.js); a question is just answered
   touch();
   archive();
@@ -772,7 +808,7 @@ async function showStrip() {
   if (!d) return;
   const chip = (text, cmd) => { const b = Object.assign(document.createElement("button"), { type: "button", className: "chip", textContent: text }); b.addEventListener("click", () => run(cmd)); return b; };
   strip.replaceChildren(...[d.due && chip(d.due, "what's due"), d.cards > 0 && chip(`${d.cards} card${d.cards === 1 ? "" : "s"} to review`, "quiz me"),
-    chip("Today", "today"), !d.focus && chip("Focus 25", "focus 25")].filter(Boolean));
+    chip("Today", "today"), !d.focus && chip("Focus 25", "focus 25"), chip("What can you do?", "help")].filter(Boolean));
   strip.hidden = false;
 }
 let focusTimer = null;
