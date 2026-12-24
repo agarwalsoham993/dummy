@@ -25,6 +25,7 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 export function dayEngine(h: Hooks) {
   const now = h.now ?? Date.now, file = h.file ?? D.dayFile();
   let s = D.loadDay(file), timer: NodeJS.Timeout | null = null, running = false;
+  let life = 0; // one number per start
   let hushing: Promise<void> = Promise.resolve(), holdUntil = 0;
   let quiet = false; // this session turned the banners off (they were on), so this session turns them back on
   const save = () => { D.saveDay(s, file); arm(); };
@@ -137,9 +138,10 @@ export function dayEngine(h: Hooks) {
     async start() { // also after a crash or a restart: a session whose time is up is closed, one still running goes on
       if (running) return;
       running = true;
+      const mine = ++life;
       quiet = Boolean(s.focus?.quiet);
       if (s.focus && now() >= s.focus.end) { D.endFocus(s, now()); D.saveDay(s, file); await unhush(); }
-      await tick();
+      if (running && mine === life) await tick(); // not when Sleep or Quit came meanwhile
     },
     /** Sleep or Quit: the session ends here and the banners come back (the system's own timer stays as a second way back). */
     stop() {

@@ -18,7 +18,7 @@ assert.equal(new Date(F.parseFind("find photos from march", new Date(2026, 1, 1)
 
 put("Documents/Thermodynamics notes.pdf", "a", 5); put("Documents/thermodynamics old.pdf", "b", 60); put("Downloads/Résumé 2026.docx", "c", 3); put("Documents/thermodynamics.docx", "d", 5);
 put("Documents/Confidential/thermodynamics secret.pdf", "x", 5); put("Documents/.hidden/thermodynamics.pdf", "x", 5); put("code/node_modules/x/thermodynamics.pdf", "x", 5);
-put("Pictures/Screenshots/Screenshot from 1.png", "s", 2); put("Pictures/cat.png", "s", 1); put("Downloads/resume installer.sh", "x", 1);
+put("Pictures/Screenshots/Screenshot from 1.png", "s", 2); put("Pictures/cat.png", "s", 1); put("Downloads/resume installer.sh", "x", 1); put("Downloads/payload.js", "x", 1); put("Downloads/payload.wsf", "x", 1);
 if (process.platform !== "win32") symlinkSync(join(root, "Documents"), join(root, "loop"));
 const names = async (t) => (await F.findFiles(F.parseFind(t, now), [root])).hits.map((h) => h.name);
 assert.deepEqual(await names("find the pdf about thermodynamics from last week"), ["Thermodynamics notes.pdf"]);
@@ -52,6 +52,13 @@ assert.deepEqual(await F.undoTidy(journal), { back: 4, kept: 0 }); assert.deepEq
 const plan2 = await F.planTidy(dl, later); mkdirSync(join(dl, "Documents")); writeFileSync(join(dl, "Documents", "a.pdf"), "YOURS");
 assert.deepEqual(await F.doTidy(plan2, journal), { moved: 3, failed: 1 }); assert.equal(readFileSync(join(dl, "Documents", "a.pdf"), "utf8"), "YOURS"); assert.equal(readFileSync(join(dl, "a.pdf"), "utf8"), "A");
 writeFileSync(join(dl, "setup.exe"), "NEW"); assert.deepEqual(await F.undoTidy(journal), { back: 2, kept: 1 }); assert.equal(readFileSync(join(dl, "setup.exe"), "utf8"), "NEW"); assert.equal(readFileSync(join(dl, "Installers", "setup.exe"), "utf8"), "S");
+// changed after the preview, replaced after the move, and a "Documents" that is really a link elsewhere: all left alone
+{ const plan3 = await F.planTidy(dl, later); writeFileSync(join(dl, "b.png"), "CHANGED since"); await F.doTidy(plan3, journal); assert.equal(readFileSync(join(dl, "b.png"), "utf8"), "CHANGED since");
+  const m = plan3.moves.find((x) => existsSync(x.to)); rmSync(m.to); writeFileSync(join(dl, "tmp-new"), "ANOTHER FILE"); (await import("node:fs")).renameSync(join(dl, "tmp-new"), m.to); const u = await F.undoTidy(journal); assert.ok(u.kept >= 1); assert.equal(readFileSync(m.to, "utf8"), "ANOTHER FILE"); }
+if (process.platform !== "win32") { const d2 = join(root, "dl2"), out = join(root, "elsewhere"); mkdirSync(d2); mkdirSync(out); symlinkSync(out, join(d2, "Documents")); writeFileSync(join(d2, "a.pdf"), "A"); const p4 = await F.planTidy(d2, later); assert.equal(p4.moves.length, 1); assert.deepEqual(await F.doTidy(p4, journal), { moved: 0, failed: 1 }); assert.deepEqual(readdirSync(out), []); assert.ok(existsSync(join(d2, "a.pdf")));
+  symlinkSync(join(root, "Documents", "Confidential"), join(root, "innocent")); assert.equal((await F.findFiles(F.parseFind("find thermodynamics pdfs", now), [join(root, "innocent"), join(root, "Documents", "Confidential")])).hits.length, 0); }
+{ const d3 = join(root, "dl3"); mkdirSync(d3); writeFileSync(join(d3, "x.dat"), "same"); writeFileSync(join(d3, "y.dat"), "same"); assert.equal((await F.planTidy(d3, later)).moves.length, 0); } // copies of an unknown kind stay too
+assert.deepEqual(await names("find file payload"), []);
 // a journal that points outside its folder moves nothing
 writeFileSync(join(root, "victim.txt"), "V"); writeFileSync(journal, JSON.stringify({ dir: dl, at: 1, moves: [{ from: join(dl, "x.txt"), to: join(root, "victim.txt") }, { from: join(dl, "..", "y.txt"), to: join(dl, "weird.xyz") }] }));
 await F.undoTidy(journal); assert.equal(readFileSync(join(root, "victim.txt"), "utf8"), "V"); assert.ok(existsSync(join(dl, "weird.xyz")));

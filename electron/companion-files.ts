@@ -3,7 +3,7 @@
 // Confidential are never entered. Tidy only ever MOVES files, inside Downloads, never over another file, never deletes.
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { link, lstat, mkdir, readdir, rename, rmdir, unlink } from "node:fs/promises";
+import { constants, copyFile, link, lstat, mkdir, readdir, realpath, rmdir, unlink, utimes } from "node:fs/promises";
 import { basename, dirname, extname, join, sep } from "node:path";
 import { CHATS_DIR } from "./companion-log.js";
 
@@ -18,9 +18,11 @@ const WORDS: [RegExp, string[]][] = [ // how people name a kind of file
   [/^pdfs?$/, ["pdf"]], [/^(word )?doc(ument)?s?$/, KINDS.Documents!.split(" ")], [/^(slides?|presentations?|powerpoints?|decks?|ppts?)$/, [...KINDS.Slides!.split(" "), "pdf"]], [/^(spreadsheets?|excels?|sheets?|csvs?)$/, KINDS.Spreadsheets!.split(" ")],
   [/^(photos?|pictures?|images?|pics?|screenshots?)$/, KINDS.Images!.split(" ")], [/^videos?$/, KINDS.Videos!.split(" ")], [/^(songs?|audio|recordings?)$/, KINDS.Audio!.split(" ")], [/^(zips?|archives?)$/, KINDS.Archives!.split(" ")], [/^(files?|downloads?)$/, []],
 ];
-const RUNS = /\.(desktop|sh|bash|exe|bat|cmd|ps1|msi|appimage|run|deb|rpm|jar|app|pkg|dmg|scr|vbs|lnk|url)$/i; // a click opens what was found: never something that runs
+const RUNS = /\.(desktop|sh|bash|exe|bat|cmd|ps1|msi|appimage|run|deb|rpm|jar|app|pkg|dmg|scr|vbs|vbe|js|jse|wsf|wsh|hta|reg|com|pif|cpl|pyw|lnk|url)$/i; // a click opens what was found: never something that runs
 const SKIP = new Set(["node_modules", "__pycache__", "venv", "site-packages", "dist", "build", "target", "snap", "vendor"]);
 const secret = (name: string) => name.toLowerCase() === "confidential";
+const secretPath = (p: string) => p.split(/[\\/]/).some(secret);
+const runs = (n: string) => RUNS.test(n) || (process.platform === "win32" && /\.py$/i.test(n)); // a double click runs it there; elsewhere it opens in an editor
 const ext = (n: string) => extname(n).slice(1).toLowerCase();
 
 // ---------- find ----------
@@ -63,15 +65,18 @@ export type Found = { path: string; name: string; at: number };
 export async function findFiles(f: Find, roots: string[], o: { max?: number; ms?: number; limit?: number; then?: string[] } = {}): Promise<{ hits: Found[]; cut: boolean }> {
   const until = Date.now() + (o.ms ?? 4000), limit = o.limit ?? 1_000_000, plain = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
   const want = f.words.map(plain), hits: (Found & { score: number })[] = [], seen = new Set<string>();
-  let looked = 0;
+  let looked = 0, cut = false;
+  const spent = () => looked >= limit || Date.now() >= until;
   const enter = async ({ dir, depth }: { dir: string; depth: number }) => {
     if (seen.has(dir)) return;
     seen.add(dir);
+    if (depth === 0 && (secretPath(dir) || secretPath(await realpath(dir).catch(() => "")))) return; // a folder that is, or leads into, a Confidential one
     for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (spent()) { cut = true; return; } // also in the middle of one huge folder
       looked++;
       if (e.name.startsWith(".") || secret(e.name) || e.isSymbolicLink()) continue;
       if (e.isDirectory()) { if (depth < 8 && !SKIP.has(e.name.toLowerCase())) queue.push({ dir: join(dir, e.name), depth: depth + 1 }); continue; }
-      if (!e.isFile() || RUNS.test(e.name) || (f.exts.length && !f.exts.includes(ext(e.name)))) continue;
+      if (!e.isFile() || runs(e.name) || (f.exts.length && !f.exts.includes(ext(e.name)))) continue;
       const name = plain(e.name), folder = plain(basename(dir));
       if (f.shots && !/screen ?-?_?shot|screen ?capture|bildschirmfoto|captura/.test(name + " " + folder)) continue;
       const score = want.reduce((n, w) => n + (name.includes(w) ? 2 : folder.includes(w) ? 1 : 0), 0);
@@ -81,7 +86,7 @@ export async function findFiles(f: Find, roots: string[], o: { max?: number; ms?
       hits.push({ path: join(dir, e.name), name: e.name, at: st.mtimeMs, score });
     }
   };
-  const sweep = async () => { while (queue.length && looked < limit && Date.now() < until) await Promise.all(queue.splice(0, 32).map(enter)); };
+  const sweep = async () => { while (queue.length && !spent()) await Promise.all(queue.splice(0, 32).map(enter)); };
   // your own folders first; the rest of the home folder only when they do not hold enough
   const queue: { dir: string; depth: number }[] = [];
   for (const group of o.then ? [roots, o.then] : [roots]) {
@@ -90,7 +95,7 @@ export async function findFiles(f: Find, roots: string[], o: { max?: number; ms?
     if (hits.length >= (o.max ?? 5)) break;
   }
   hits.sort((a, b) => (f.latest ? 0 : b.score - a.score) || b.at - a.at);
-  return { hits: hits.slice(0, o.max ?? 5).map(({ score: _s, ...h }) => h), cut: queue.length > 0 };
+  return { hits: hits.slice(0, o.max ?? 5).map(({ score: _s, ...h }) => h), cut: cut || queue.length > 0 };
 }
 
 // ---------- tidy Downloads ----------
@@ -101,22 +106,25 @@ export const parseTidy = (raw: string): "tidy" | "undo" | null => {
 };
 /** The Downloads folder, and never a wider one: some systems answer with the home folder when none is configured. */
 export const downloadsDir = (told: string, home: string) => (told.startsWith(home + sep) || (told && !home.startsWith(told)) ? told : join(home, "Downloads"));
-export type Plan = { dir: string; moves: { from: string; to: string }[]; counts: Record<string, number>; dupBytes: number; left: number };
+type Id = { size: number; mtime: number; ino: number }; // which file it was, so another one under the same name is never moved in its place
+type Move = { from: string; to: string; id: Id };
+const idOf = async (p: string): Promise<Id | null> => { const s = await lstat(p).catch(() => null); return s?.isFile() ? { size: s.size, mtime: s.mtimeMs, ino: s.ino } : null; };
+export type Plan = { dir: string; moves: Move[]; counts: Record<string, number>; dupBytes: number; left: number };
 
 const hash = (p: string) => new Promise<string>((resolve, reject) => { const h = createHash("sha256"); createReadStream(p).on("data", (c) => h.update(c)).on("error", reject).on("end", () => resolve(h.digest("hex"))); });
 /** What would move where. Only loose files in the folder itself: not folders, not unfinished downloads, not what arrived in the last hour. */
 export async function planTidy(dir: string, now = Date.now()): Promise<Plan> {
-  const files: { name: string; size: number; at: number }[] = [];
+  const files: { name: string; size: number; at: number; id: Id }[] = [];
   let left = 0;
   for (const e of await readdir(dir, { withFileTypes: true })) {
     if (!e.isFile() || e.name.startsWith(".")) continue;
     const st = await lstat(join(dir, e.name)).catch(() => null);
     if (!st) continue;
     if (/\.(crdownload|part|partial|download|tmp)$/i.test(e.name) || now - Math.max(st.mtimeMs, st.ctimeMs) < 3600_000) { left++; continue; }
-    files.push({ name: e.name, size: st.size, at: st.mtimeMs });
+    files.push({ name: e.name, size: st.size, at: st.mtimeMs, id: { size: st.size, mtime: st.mtimeMs, ino: st.ino } });
   }
   // exact copies: the same size first, then the same content; the one with the plainest name stays an original
-  const dup = new Set<string>(), sizes = Map.groupBy(files.filter((f) => f.size > 0), (f) => f.size);
+  const dup = new Set<string>(), sizes = Map.groupBy(files.filter((f) => f.size > 0 && KIND_OF.has(ext(f.name))), (f) => f.size);
   let dupBytes = 0, budget = 2e9; // at most 2 GB are read for this
   for (const same of sizes.values()) {
     if (same.length < 2 || (budget -= same.length * same[0]!.size) < 0) continue;
@@ -126,13 +134,13 @@ export async function planTidy(dir: string, now = Date.now()): Promise<Plan> {
   }
   const moves: Plan["moves"] = [], counts: Record<string, number> = {}, taken = new Set<string>();
   for (const f of files) {
-    const to = dup.has(f.name) ? "Duplicates" : KIND_OF.get(ext(f.name));
-    if (!to) { left++; continue; } // a kind Dom does not know stays where it is
+    const kind = KIND_OF.get(ext(f.name)), to = kind && dup.has(f.name) ? "Duplicates" : kind;
+    if (!to) { left++; continue; } // a kind Dom does not know stays where it is, a copy or not
     const stem = f.name.slice(0, f.name.length - extname(f.name).length);
     let target = join(dir, to, f.name);
     for (let i = 1; existsSync(target) || taken.has(target); i++) target = join(dir, to, `${stem} (${i})${extname(f.name)}`);
     taken.add(target);
-    moves.push({ from: join(dir, f.name), to: target });
+    moves.push({ from: join(dir, f.name), to: target, id: f.id });
     counts[to] = (counts[to] ?? 0) + 1;
   }
   return { dir, moves, counts, dupBytes, left };
@@ -147,13 +155,22 @@ async function moveSafe(from: string, to: string) {
   try { await link(from, to); } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EOPNOTSUPP" && code !== "ENOSYS" && code !== "EMLINK") throw e; // EEXIST included: taken meanwhile
-    if (existsSync(to)) throw new Error("the name is taken"); // shortcut: a tiny race on disks without hard links (FAT, some network shares); fine for one person's Downloads
-    return rename(from, to);
+    const st = await lstat(from); // a disk without hard links (FAT, some network shares): copied under a name that must be free, then the old one goes
+    await copyFile(from, to, constants.COPYFILE_EXCL);
+    await utimes(to, st.atime, st.mtime).catch(() => {});
   }
-  await unlink(from);
+  try { await unlink(from); } catch (e) { await unlink(to).catch(() => {}); throw e; } // the old name could not go: the new one goes instead, nothing is left twice
+}
+/** The folder a file goes to must be a real one inside `dir`: a link called "Documents" could lead anywhere. */
+async function realInside(dir: string, folder: string): Promise<boolean> {
+  try {
+    if (folder !== dir && !(await lstat(folder)).isDirectory()) return false; // lstat: a link is not a directory
+    const root = await realpath(dir), real = await realpath(folder);
+    return real === root || real.startsWith(root + sep);
+  } catch { return false; }
 }
 export const tidyFile = () => join(CHATS_DIR, "..", "tidy.json");
-type Journal = { dir: string; at: number; moves: { from: string; to: string }[] };
+type Journal = { dir: string; at: number; moves: Move[] };
 const readJournal = (file: string): Journal | null => { try { const j = JSON.parse(readFileSync(file, "utf8")) as Journal; return typeof j.dir === "string" && Array.isArray(j.moves) ? j : null; } catch { return null; } };
 const writeJournal = (file: string, j: Journal) => { writeFileSync(file + ".tmp", JSON.stringify(j), { mode: 0o600 }); renameSync(file + ".tmp", file); };
 
@@ -161,8 +178,16 @@ export async function doTidy(p: Plan, file = tidyFile(), now = Date.now()): Prom
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   writeJournal(file, { dir: p.dir, at: now, moves: p.moves }); // the way back is on disk before the first move, so a crash half way can be undone too
   let moved = 0;
-  const done: Plan["moves"] = [];
-  for (const m of p.moves) try { await mkdir(dirname(m.to), { recursive: true }); await moveSafe(m.from, m.to); done.push(m); moved++; } catch {} // renamed or removed meanwhile: left alone
+  const done: Move[] = [];
+  for (const m of p.moves) try {
+    const is = await idOf(m.from);
+    if (!is || is.size !== m.id.size || is.mtime !== m.id.mtime) continue; // changed since you saw the preview: left alone
+    await mkdir(dirname(m.to), { recursive: true });
+    if (!(await realInside(p.dir, dirname(m.to)))) continue;
+    await moveSafe(m.from, m.to);
+    done.push({ ...m, id: (await idOf(m.to)) ?? m.id });
+    moved++;
+  } catch {} // renamed or removed meanwhile: left alone
   writeJournal(file, { dir: p.dir, at: now, moves: done });
   return { moved, failed: p.moves.length - moved };
 }
@@ -171,10 +196,13 @@ export async function undoTidy(file = tidyFile()): Promise<{ back: number; kept:
   if (!j?.moves.length) return null;
   const inside = (x: string) => x.startsWith(j.dir + sep) && !x.slice(j.dir.length).split(sep).includes("..");
   let back = 0;
-  const stay: Plan["moves"] = [];
+  const stay: Move[] = [];
   for (const m of j.moves) {
     if (!inside(m.from) || !inside(m.to)) continue; // only ever within that folder
-    if (!existsSync(m.to)) continue; // you moved or deleted it since: your choice stands
+    const is = await idOf(m.to);
+    if (!is) continue; // you moved or deleted it since: your choice stands
+    if (is.ino ? is.ino !== m.id?.ino : is.size !== m.id?.size || is.mtime !== m.id?.mtime) { stay.push(m); continue; } // another file under that name now: not ours to move
+    if (!(await realInside(j.dir, dirname(m.to))) || !(await realInside(j.dir, dirname(m.from)))) { stay.push(m); continue; }
     try { await moveSafe(m.to, m.from); back++; } catch { stay.push(m); } // its old name is in use again
   }
   for (const d of new Set(j.moves.map((m) => dirname(m.to)))) if (inside(d)) await rmdir(d).catch(() => {}); // only if empty

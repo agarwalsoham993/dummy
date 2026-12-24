@@ -3,7 +3,7 @@ import { OS, PY, accessPlan, features, shortcutsText } from "./platform.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, nativeTheme, powerMonitor, globalShortcut, screen, shell, systemPreferences, desktopCapturer, Tray, type NativeImage } from "electron";
 import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { watchClaude } from "./claude-watch.js";
 import { CACHE_DIR, CHATS_DIR, FEEDBACK_DIR, LOGS_DIR, log as writeLog, newRid, recentEvents } from "./companion-log.js";
@@ -353,16 +353,24 @@ const day = dayEngine({
 const watch = watcher({
   procs: async () => {
     if (OS === "win32") { // names only: Windows has no short command for the arguments and the running time
-      const out = await sh("tasklist", ["/fo", "csv", "/nh"]);
+      const out = await sh("tasklist", ["/fi", `USERNAME eq ${userInfo().username}`, "/fo", "csv", "/nh"]);
       return [...out.matchAll(/^"([^"]+)","(\d+)"/gm)].map((m) => ({ pid: Number(m[2]), name: m[1]!, args: m[1]!, secs: 0 }));
     }
     return parsePs(await sh("ps", ["-ww", "-u", String(process.getuid?.() ?? 0), "-o", "pid=,etime=,comm=,args="])); // your own programs only
   },
   downloads: async () => readdirSync(myDownloads()),
   page: async (url) => {
-    const r = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { Accept: "text/html,text/plain" } });
+    const signal = AbortSignal.timeout(20_000); // for the whole visit
+    let r: Response, at = url;
+    for (let hop = 0; ; hop++) { // each address is checked before it is asked, so nothing is ever sent without https
+      if (!at.startsWith("https:")) throw new Error("it leads to an address without https");
+      r = await fetch(at, { signal, redirect: "manual", headers: { Accept: "text/html,text/plain" } });
+      const to = r.status >= 300 && r.status < 400 ? r.headers.get("location") : null;
+      if (!to) break;
+      if (hop >= 5) throw new Error("it keeps redirecting");
+      at = new URL(to, at).href;
+    }
     if (!r.ok) throw new Error("HTTP " + r.status);
-    if (!r.url.startsWith("https:")) throw new Error("it leads to an address without https");
     if (!/text|html|json/.test(r.headers.get("content-type") ?? "text")) throw new Error("it is not a text page");
     let text = "";
     const dec = new TextDecoder();
@@ -592,7 +600,7 @@ async function tryFiles(text: string): Promise<{ say: string; desc: string; file
     if (settings.permission === "manual" && (await askApproval(win, "Put the tidied files back where they were")) === "no") return { say: "Cancelled.", desc: "Undo tidy" };
     const r = await undoTidy();
     writeLog("main", "tidy", { undo: true, back: r?.back ?? 0 });
-    return { desc: "Undo tidy", say: !r ? "There is nothing to put back." : `Put ${r.back} file${r.back === 1 ? "" : "s"} back.` + (r.kept ? ` ${r.kept} stayed, because their old names are in use now.` : "") };
+    return { desc: "Undo tidy", say: !r ? "There is nothing to put back." : `Put ${r.back} file${r.back === 1 ? "" : "s"} back.` + (r.kept ? ` ${r.kept} stayed, because their old names are in use now or they were replaced.` : "") };
   }
   if (tidy) {
     const plan = await planTidy(downloads, Date.now() + (process.env.COMPANION_DATA_DIR ? Number(process.env.COMPANION_TEST_SHIFT) || 0 : 0)).catch(() => null);

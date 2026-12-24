@@ -35,6 +35,12 @@ await w2.command({ kind: "page", url: "https://uni.edu/g", word: "" }); o.html =
 o.html += "<p>New: retake list</p>"; o.clock += 16 * 6e4; await w2.check(); assert.equal(o.told[3][1], "New: retake list");
 o.html = null; for (let i = 0; i < 8; i++) { o.clock += 9 * 16 * 6e4; await w2.check(); } assert.match(o.told[4][0], /stopped watching/); assert.equal(w2.labels().length, 0);
 assert.match(await w2.command({ kind: "stop", what: "" }), /not watching/);
+o.html = "<p>hello there</p>"; o.told.length = 0;
+await w2.command({ kind: "page", url: "https://uni.edu/a", word: "" }); await w2.command({ kind: "page", url: "https://uni.edu/b", word: "" }); assert.equal(w2.labels().length, 2); // two pages of one site
+{ let release; const slow = W.watcher({ ...hooks, file: o.file + "2", page: () => (release ? new Promise((r) => (release = r)) : Promise.resolve("<p>old text</p>")) }); await slow.command({ kind: "page", url: "https://a.b/", word: "" }); release = () => {}; o.clock += 16 * 6e4; const checking = slow.check(); await new Promise((r) => setTimeout(r, 10)); await slow.command({ kind: "stop", what: "" }); release("<p>brand new text</p>"); await checking; assert.equal(o.told.length, 0); } // stopped while the page was loading
+o.html = null; o.clock += 15 * 864e5; await w2.check(); assert.equal(w2.labels().length, 0); assert.match(o.told[0][1], /14 days are over/); // over, even with the site down
+assert.equal(W.matching(ps, "firefox.exe").length, 1);
+o.html = `<p>${"long ".repeat(100)}needle</p>`; assert.match(await w2.command({ kind: "page", url: "https://a.b/", word: "needle" }), /already says/);
 if (process.platform !== "win32") { // a real program, through the real ps
   const real = W.watcher({ ...hooks, now: Date.now, procs: async () => W.parsePs(execFileSync("ps", ["-ww", "-u", String(process.getuid()), "-o", "pid=,etime=,comm=,args="]).toString()) });
   const child = spawn("sleep", ["30"]); await new Promise((r) => setTimeout(r, 300));

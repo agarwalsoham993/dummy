@@ -37,7 +37,7 @@ export function parseWatch(raw: string): WatchCommand | null {
 
 /** The running programs a name means: its own name, or the script it runs ("train.py", "train"). Never a loose match inside a word. */
 export function matching(procs: Proc[], name: string, self = process.pid): Proc[] {
-  const n = name.toLowerCase(), base = (s: string) => s.split(/[\\/]/).pop()!.toLowerCase().replace(/\.exe$/, "");
+  const n = name.toLowerCase().replace(/\.exe$/, ""), base = (s: string) => s.split(/[\\/]/).pop()!.toLowerCase().replace(/\.exe$/, "");
   const hit = (s: string) => { const b = base(s); return b === n || b.replace(/\.(py|sh|js|ts|rb|pl|jar|r|m)$/, "") === n; };
   // a file open in an editor or a pager is not a program that will "finish"
   const VIEWS = /^(n?vim?|nano|emacs|code|codium|subl|gedit|gnome-text-ed.*|less|more|cat|tail|grep|rg|man|ps)$/;
@@ -57,7 +57,7 @@ export function pageLines(html: string): string[] {
     .replace(/<(?:br|\/p|\/div|\/li|\/tr|\/h\d|\/td|\/section|\/article)\b[^>]*>/gi, "\n").replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, "&");
   const lines = text.split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter((l) => l.length > 2 && /\p{L}{2}/u.test(l.replace(/\b(am|pm|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)[a-z]*\b/gi, "")));
-  return [...new Set(lines.map((l) => l.slice(0, 200)))].slice(0, 2000);
+  return [...new Set(lines.map((l) => l.slice(0, 5000)))].slice(0, 2000);
 }
 
 const span = (ms: number) => { const m = Math.round(ms / 60_000); return m < 1 ? `${Math.max(1, Math.round(ms / 1000))} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`; };
@@ -80,9 +80,12 @@ export function watcher(h: Hooks) {
   const drop = (w: Watch) => { list = list.filter((x) => x !== w); };
   const label = (w: Watch) => (w.kind === "program" ? w.name : w.kind === "download" ? `your download${w.files.length > 1 ? "s" : ""}` : host(w.url) + (w.word ? ` for “${w.word}”` : ""));
 
-  async function look(w: Page): Promise<void> {
+  const same = (w: Watch) => (w.kind === "page" ? `page ${w.url} ${w.word.toLowerCase()}` : label(w)); // label() is for people: two pages of one site look alike there
+  async function look(w: Page, first = false): Promise<void> {
     let lines: string[];
-    try { lines = pageLines(await h.page(w.url)); w.fails = 0; } catch (e) {
+    const gone = () => !first && !list.includes(w); // stopped while the page was loading: nothing is said about it
+    try { lines = pageLines(await h.page(w.url)); if (gone()) return; w.fails = 0; } catch (e) {
+      if (gone()) return;
       w.next = now() + PAGE_EVERY * Math.min(8, ++w.fails); // a site that is down is asked less and less often
       if (w.fails === 8) { h.notify("I stopped watching " + host(w.url), "It could not be read 8 times in a row: " + (e as Error).message.slice(0, 80)); drop(w); }
       return;
@@ -94,7 +97,6 @@ export function watcher(h: Hooks) {
     if (!old) { w.had = has; return; } // the first look only learns what is there now
     if (w.word) { if (has && !w.had) { h.notify(`${host(w.url)} now says “${w.word}”`, lines.find((l) => l.toLowerCase().includes(w.word.toLowerCase()))!.slice(0, 160), w.url); drop(w); } w.had = has; }
     else if (fresh.length) h.notify(`${host(w.url)} changed`, fresh.slice(0, 2).join(" · ").slice(0, 200) + (fresh.length > 2 ? ` (+${fresh.length - 2} more)` : ""), w.url);
-    if (list.includes(w) && now() - w.since > PAGE_DAYS * 864e5) { h.notify("I stopped watching " + host(w.url), `${PAGE_DAYS} days are over. Ask again to go on.`); drop(w); }
   }
   async function check(): Promise<void> {
     if (checking) return;
@@ -109,7 +111,8 @@ export function watcher(h: Hooks) {
         } else if (w.kind === "download") {
           const names = await h.downloads().catch(() => null);
           if (names && !w.files.some((f) => names.includes(f))) { drop(w); const got = w.files.map((f) => f.replace(PARTIAL, "")).filter((f) => names.includes(f)); h.notify("Download finished", got.length ? got.join(", ").slice(0, 160) : "The unfinished file is gone: it is complete, or it was cancelled."); }
-        } else if (w.kind === "page" && now() >= w.next) { await look(w); save(); }
+        } else if (w.kind === "page" && now() - w.since > PAGE_DAYS * 864e5) { drop(w); save(); h.notify("I stopped watching " + host(w.url), `${PAGE_DAYS} days are over. Ask again to go on.`); } // before another visit, and also when the site is down
+        else if (w.kind === "page" && now() >= w.next) { await look(w); save(); }
       }
     } finally { checking = false; arm(); }
   }
@@ -140,11 +143,11 @@ export function watcher(h: Hooks) {
         w = { kind: "download", since: now(), files };
       } else {
         w = { kind: "page", url: c.url, word: c.word, since: now(), next: 0, lines: null, had: false, fails: 0 };
-        try { await look(w); if (w.fails) throw new Error("no answer"); } catch { return `I could not read ${host(c.url)}. Is the address right, and does it open without signing in?`; }
+        try { await look(w, true); if (w.fails) throw new Error("no answer"); } catch { return `I could not read ${host(c.url)}. Is the address right, and does it open without signing in?`; }
         if (!w.lines?.length) return `${host(c.url)} has no text I can read (it may be drawn by a script), so I cannot watch it.`;
         if (w.had) return `${host(c.url)} already says “${c.word}”.`;
       }
-      list = list.filter((x) => label(x) !== label(w)); // asked again: replaced
+      list = list.filter((x) => same(x) !== same(w)); // asked again: replaced
       if (list.length >= MAX) return `I am already watching ${MAX} things. *stop watching* one first.`;
       list.push(w);
       save(); arm();
