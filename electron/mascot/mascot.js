@@ -205,6 +205,7 @@ function toggle() {
     const close = () => {
       setOpen(false);
       if (!chatsBox.hidden) showChats(false);
+      quizRun++;
       quizBox.hidden = true; // what was graded is saved; the rest is still due
       clearChat(); // off the screen; the chat itself stays on disk and comes back when the panel opens
     };
@@ -785,11 +786,14 @@ function showFocus() { // ticks only during a session
   focusTimer = setInterval(tick, 15000);
 }
 const quizBox = $("quiz");
+let quizRun = 0; // one number per review: an answer that comes back after it was stopped or replaced changes nothing on screen
 let deck = [], quizAt = 0, quizRight = 0, quizMissed = new Set();
 async function startQuiz() {
-  deck = await window.companion.quiz().catch(() => []);
+  const mine = ++quizRun, next = await window.companion.quiz().catch(() => []);
+  if (mine !== quizRun) return;
+  if (!next.length) { quizBox.hidden = true; return; }
+  deck = next;
   quizAt = 0; quizRight = 0; quizMissed = new Set();
-  if (!deck.length) return;
   if (form.hidden) toggle();
   nextCard();
 }
@@ -819,8 +823,9 @@ let grading = false; // one press, one grade: a held key must not run through th
 async function gradeCard(g) {
   if (quizBox.hidden || $("quiz-a").hidden || grading) return;
   grading = true;
-  const c = deck[quizAt];
+  const c = deck[quizAt], mine = quizRun;
   try { await window.companion.quiz(c.id, g); } finally { grading = false; }
+  if (mine !== quizRun) return; // the grade is saved; this review is over
   if (g === "again") { quizMissed.add(c.id); deck.push(c); } // once more at the end of this round
   else if (!quizMissed.has(c.id)) quizRight++;
   quizAt++;
@@ -828,6 +833,7 @@ async function gradeCard(g) {
   nextCard();
 }
 function endQuiz() {
+  quizRun++;
   const n = Math.min(quizAt, new Set(deck.slice(0, quizAt).map((c) => c.id)).size);
   quizBox.hidden = true;
   if (n) {
@@ -840,7 +846,7 @@ $("quiz-show").addEventListener("click", showAnswer);
 $("quiz-stop").addEventListener("click", endQuiz);
 for (const g of ["again", "good", "easy"]) $("quiz-" + g).addEventListener("click", () => gradeCard(g));
 quizBox.addEventListener("keydown", (e) => {
-  if (e.repeat) return;
+  if (e.repeat) { if (/^([123 ]|Enter)$/.test(e.key)) e.preventDefault(); return; } // a held Enter would press the next button too
   const g = { 1: "again", 2: "good", 3: "easy" }[e.key];
   if (g) { e.preventDefault(); gradeCard(g); }
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); endQuiz(); } // the review, not the whole panel

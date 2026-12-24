@@ -20,8 +20,14 @@ const attach = async (match) => {
     if (t) {
       const ws = new WebSocket(t.webSocketDebuggerUrl); let n = 0; const waiting = new Map();
       await new Promise((r, e) => { ws.onopen = r; ws.onerror = e; });
-      ws.onmessage = (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d.result); waiting.delete(d.id); };
-      const send = (method, params = {}) => new Promise((r) => { waiting.set(++n, r); ws.send(JSON.stringify({ id: n, method, params })); });
+      ws.onmessage = (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.[0](d.result); waiting.delete(d.id); };
+      ws.onclose = () => { for (const [, no] of waiting.values()) no(new Error("the page went away")); waiting.clear(); };
+      const send = (method, params = {}) => new Promise((r, no) => {
+        const id = ++n, t = setTimeout(() => { waiting.delete(id); no(new Error(method + ": no answer in 20 s")); }, 20_000);
+        waiting.set(id, [(v) => { clearTimeout(t); r(v); }, (e) => { clearTimeout(t); no(e); }]);
+        if (ws.readyState !== 1) return waiting.get(id)[1](new Error("the page went away"));
+        ws.send(JSON.stringify({ id, method, params }));
+      });
       return { js: async (e) => { const r = await send("Runtime.evaluate", { expression: e, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? "page error"); return r.result.value; },
         shot: async (name) => { if (process.env.SHOTS) writeFileSync(join(process.env.SHOTS, name + ".png"), Buffer.from((await send("Page.captureScreenshot")).data, "base64")); } };
     }

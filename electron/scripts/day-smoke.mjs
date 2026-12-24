@@ -73,6 +73,10 @@ writeFileSync(f, '{"cards":[null,{"q":1}],"deadlines":"x","reviews":4}'); assert
 const x = (p, m) => `<bookmark href="file://${p}" added="x" modified="${m}" visited="y">`;
 assert.deepEqual(D.recentFiles(x("/h/a%20b.pdf", "2026-01-02") + x("/h/Confidential/s.pdf", "2026-01-09") + x("/h/Conf%69dential/t.pdf", "2026-01-09") + x("/h/c.md", "2026-01-03")), ["c.md", "a b.pdf"]);
 
+assert.equal(D.parseDay("focus 50 on Thermo Notes, please", now).on, "Thermo Notes");
+{ const z = { focus: { start: at(2026, 11, 23, 23, 40), end: at(2026, 11, 24, 0, 30), on: "" }, log: [] }; assert.equal(D.endFocus(z, at(2026, 11, 24, 1)), 50); assert.deepEqual(z.log.map((l) => [l.day, l.mins]), [["2026-12-23", 20], ["2026-12-24", 30]]); }
+{ const z = { deadlines: [] }; for (const [w, d] of [["Lab", 27], ["Lab", 28], ["Lab report", 28]]) D.addDeadline(z, w, at(2026, 11, d), false, now); assert.equal(D.findDeadline(z, "lab"), null); z.deadlines.shift(); assert.equal(D.findDeadline(z, "lab").what, "Lab"); }
+
 // ---------- the engine: a moving clock, and system commands that are only written down ----------
 const { dayEngine } = await import("../dist/companion-day-run.js");
 const mk = (over = {}) => {
@@ -93,7 +97,7 @@ const say = async (o, text, last) => o.e.command(D.parseDay(text, o.clock), last
   assert.equal(o.banners, "false");
   assert.ok(o.ran.findIndex((x) => x.startsWith("systemd-run")) < o.ran.findIndex((x) => x === "gsettings set org.gnome.desktop.notifications show-banners false"), "the way back is arranged first");
   assert.match((await say(o, "focus")).say, /already focusing on Thermo: 25 min/);
-  o.clock += 25 * 6e4; o.e.tick(); await settle();
+  o.clock += 25 * 6e4; await o.e.tick();
   assert.equal(o.e.focus(), null); assert.equal(o.banners, "true");
   assert.deepEqual(o.told, [["Focus done", "25 min on Thermo. Take a short break.", "true"]]); // told after the banners are back, or it would be silent
   await o.e.stop();
@@ -107,6 +111,14 @@ const say = async (o, text, last) => o.e.command(D.parseDay(text, o.clock), last
   assert.equal(o.banners, "true"); assert.equal(again.focus(), null); await again.stop(); await o.e.stop();
   const own = mk(); own.banners = "false"; own.e.start(); assert.doesNotMatch((await say(own, "focus 5")).say, /quiet/); await own.e.stop(); assert.equal(own.banners, "false");
   const bare = mk({ run: async () => { throw new Error("no gsettings"); } }); bare.e.start(); assert.match((await say(bare, "focus 5")).say, /Focusing/); await bare.e.stop();
+}
+{ // stopped while the banners were still being turned off: they are on at the end, whatever the order
+  const slow = mk(); const run = slow.hooks.run; slow.hooks.run = async (...a) => { await new Promise((r) => setTimeout(r, 15)); return run(...a); };
+  slow.e = dayEngine(slow.hooks); await slow.e.start(); const starting = slow.e.command({ kind: "focus", mins: 10, on: "" }); await new Promise((r) => setTimeout(r, 35)); await slow.e.stop(); await starting; assert.equal(slow.banners, "true");
+}
+{ // the banners could not be restored: a reminder that came due waits for the system's own timer instead of being shown to nobody
+  const o = mk(); await o.e.start(); await say(o, "essay due tomorrow at 10:20"); await say(o, "focus 30"); const run = o.hooks.run; o.hooks.run = async () => { throw new Error("bus gone"); };
+  o.clock += 30 * 6e4; await o.e.tick(); assert.deepEqual(o.told.map((x) => x[0]), ["Focus done"]); o.hooks.run = run; o.clock += 41e3; await o.e.tick(); assert.deepEqual(o.told.map((x) => x[0]), ["Focus done", "Due soon"]); await o.e.stop();
 }
 { // the timer itself: a session that ends in real time ends by itself
   const real = mk({ now: () => Date.now() }); real.e.start(); await real.e.command({ kind: "focus", mins: 0.005, on: "" }); await new Promise((r) => setTimeout(r, 700)); assert.equal(real.e.focus(), null); assert.equal(real.told.length, 1); await real.e.stop();

@@ -828,7 +828,7 @@ function setOn(next: boolean) {
   on = next;
   tray?.setImage(trayIcon(on));
   if (on) {
-    day.start();
+    void day.start();
     watch.start();
     if (!brainProc) startBrain();
     if (win) win.showInactive();
@@ -970,7 +970,7 @@ function openInput() {
 const atLogin = () => process.argv.includes("--background") || (OS === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
 
 function startCompanion() {
-  day.start();
+  void day.start();
   watch.start();
   if (OS === "darwin") app.dock?.hide(); // menu-bar app: no Dock icon
   if (!tray) tray = new Tray(trayIcon(true));

@@ -25,6 +25,7 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 export function dayEngine(h: Hooks) {
   const now = h.now ?? Date.now, file = h.file ?? D.dayFile();
   let s = D.loadDay(file), timer: NodeJS.Timeout | null = null, running = false;
+  let hushing: Promise<void> = Promise.resolve(), holdUntil = 0;
   let quiet = false; // this session turned the banners off (they were on), so this session turns them back on
   const save = () => { D.saveDay(s, file); arm(); };
 
@@ -33,14 +34,14 @@ export function dayEngine(h: Hooks) {
     if (timer) clearTimeout(timer);
     timer = null;
     if (!running) return;
-    const next = Math.min(s.focus?.end ?? Infinity, D.nextNudge(s, now()) ?? Infinity);
+    const next = Math.min(s.focus?.end ?? Infinity, holdUntil > now() ? holdUntil : Infinity, D.nextNudge(s, now()) ?? Infinity);
     if (next === Infinity) return;
-    timer = setTimeout(tick, Math.max(250, Math.min(next - now(), 6 * 3600_000))); // at most 6 h: a sleeping laptop or a changed clock is noticed
+    timer = setTimeout(() => void tick(), Math.max(250, Math.min(next - now(), 6 * 3600_000))); // at most 6 h: a sleeping laptop or a changed clock is noticed
     timer.unref?.();
   }
-  function tick() {
-    if (s.focus && now() >= s.focus.end) void finish();
-    if (!s.focus) for (const text of D.takeNudges(s, now())) h.notify("Due soon", text); // held back during a session (a deadline inside it was named at the start)
+  async function tick() {
+    if (s.focus && now() >= s.focus.end) await finish(); // the banners are back before anything else is said
+    if (!s.focus && now() >= holdUntil) for (const text of D.takeNudges(s, now())) h.notify("Due soon", text); // held back during a session (a deadline inside it was named at the start)
     save();
   }
 
@@ -55,12 +56,13 @@ export function dayEngine(h: Hooks) {
     } catch {} // no GNOME or no systemd: the session simply runs without it
   }
   async function unhush() {
+    await hushing; // stopped while the banners were still being turned off: wait, then turn them on again
     if (!quiet) return;
     quiet = false;
     try {
       await h.run("gsettings", ["set", ...BANNERS, "true"]);
       await h.run("systemctl", ["--user", "stop", UNIT + ".timer"]);
-    } catch {} // the timer still does it
+    } catch { holdUntil = now() + 40_000; } // the system's timer does it within 30 s: reminders wait for that, or nobody would see them
   }
   async function finish() {
     const on = s.focus?.on, mins = D.endFocus(s, now());
@@ -80,7 +82,7 @@ export function dayEngine(h: Hooks) {
         s.focus = { start: t, end, on: c.on };
         save();
         h.changed();
-        await hush(c.mins * 60);
+        await (hushing = hush(c.mins * 60));
         if (quiet && s.focus) { s.focus.quiet = true; D.saveDay(s, file); } // remembered: after a crash the next start knows to bring them back
         return { say: `Focusing for ${c.mins} min${c.on ? " on **" + c.on + "**" : ""}. I'll sit still${quiet ? ", and notifications are quiet until the end" : ""}. *stop focus* ends it.` +
           (within.length ? `\n\nMind the time: ${within.map((d) => `**${d.what}** is due ${D.sayWhen(d.at, d.timed)}`).join("; ")}.` : "") };
@@ -132,12 +134,12 @@ export function dayEngine(h: Hooks) {
 
   return {
     command,
-    start() { // also after a crash or a restart: a session whose time is up is closed, one still running goes on
+    async start() { // also after a crash or a restart: a session whose time is up is closed, one still running goes on
       if (running) return;
       running = true;
       quiet = Boolean(s.focus?.quiet);
-      if (s.focus && now() >= s.focus.end) { D.endFocus(s, now()); D.saveDay(s, file); void unhush(); }
-      tick();
+      if (s.focus && now() >= s.focus.end) { D.endFocus(s, now()); D.saveDay(s, file); await unhush(); }
+      await tick();
     },
     /** Sleep or Quit: the session ends here and the banners come back (the system's own timer stays as a second way back). */
     stop() {

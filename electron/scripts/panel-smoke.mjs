@@ -80,8 +80,10 @@ app.whenReady().then(async () => {
   check("no grade before the answer was seen", graded.length === 0);
   await js(`document.getElementById('quiz-show').click()`);
   await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, repeat: true }))`);
+  await wait(120);
+  check("a held key grades nothing", graded.length === 0 && (await js(`document.getElementById('quiz-q').textContent`)) === "What is Kp?");
   await key("1");
-  check("a held key grades nothing, a press grades once and moves on", JSON.stringify(graded) === '[["a","again"]]' && (await js(`document.getElementById('quiz-q').textContent`)) === "And Ki?", JSON.stringify(graded));
+  check("a press grades once and moves on", JSON.stringify(graded) === '[["a","again"]]' && (await js(`document.getElementById('quiz-q').textContent`)) === "And Ki?", JSON.stringify(graded));
   await js(`document.getElementById('quiz-show').click()`); await key("3");
   check("a missed card comes round again at the end", (await js(`document.getElementById('quiz-q').textContent`)) === "What is Kp?");
   await js(`document.getElementById('quiz-show').click()`); await key("2");

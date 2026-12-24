@@ -187,9 +187,9 @@ async function loadDay() {
 }
 $("day-add").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const r = await window.dash.dayEdit("add", $("day-new").value);
+  const text = $("day-new").value, r = await window.dash.dayEdit("add", text);
   toast(r?.error || r?.say || "");
-  if (!r?.error) $("day-new").value = "";
+  if (!r?.error && $("day-new").value === text) $("day-new").value = ""; // not what was typed meanwhile
   loadDay();
 });
 window.dash.onDay(() => !$("p-day").hidden && loadDay());

@@ -100,7 +100,7 @@ export function parseDay(raw: string, now = Date.now()): DayCommand | null {
   // a number is required before "on": "focus on the key points" is a request to the model
   if ((m = t.match(/^(?:start )?(?:a )?focus(?: session)?(?: for)? (\d{1,3}) ?(m|mins?|minutes?|h|hours?)?(?: (?:on|for) (.{1,60}))?$/))) {
     const mins = Number(m[1]) * (m[2]?.[0] === "h" ? 60 : 1);
-    return mins >= 1 && mins <= 180 ? { kind: "focus", mins, on: m[3] ? clean(text.slice(-m[3].length), 60) : "" } : null;
+    return mins >= 1 && mins <= 180 ? { kind: "focus", mins, on: m[3] ? clean(text.replace(/[, ]+please$/i, "").slice(-m[3].length), 60) : "" } : null;
   }
   if (/^(?:stop|end|cancel|finish) (?:the |my )?focus(?: session| mode)?$/.test(t)) return { kind: "unfocus" };
   if (/^(?:today|my day|what'?s (?:on )?(?:today|my day)|brief me|daily brief|where was i)$/.test(t)) return { kind: "today" };
@@ -146,7 +146,8 @@ export function saveDay(s: Store, file = dayFile()) {
 
 // ---------- deadlines ----------
 /** When to speak up: a day and two hours before a timed one; at 9:00 the day before and on the day for the others. */
-const nudgeTimes = (d: Deadline) => (d.timed ? [d.at - DAY, d.at - 2 * HOUR] : [midnight(d.at, -1) + 9 * HOUR, midnight(d.at) + 9 * HOUR]);
+const nine = (t: number, n = 0) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 9).getTime(); }; // 9:00 on the clock, also when the clocks change
+const nudgeTimes = (d: Deadline) => (d.timed ? [d.at - DAY, d.at - 2 * HOUR] : [nine(d.at, -1), nine(d.at)]);
 const passed = (d: Deadline, now: number) => nudgeTimes(d).filter((t) => t <= now).length;
 export function addDeadline(s: Store, what: string, at: number, timed: boolean, now: number, src?: string): Deadline | null {
   const key = id(what.toLowerCase() + dayKey(at));
@@ -164,7 +165,8 @@ export function findDeadline(s: Store, words: string): Deadline | null {
   const w = words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   if (!w.length) return null;
   const hits = open(s).filter((d) => { const have = new Set(d.what.toLowerCase().split(/[^\p{L}\p{N}]+/u)); return w.every((x) => have.has(x)); });
-  return hits.length === 1 ? hits[0]! : hits.find((d) => d.what.toLowerCase() === words.toLowerCase()) ?? null;
+  const same = hits.filter((d) => d.what.toLowerCase() === words.toLowerCase()); // "lab" names "Lab" even next to "Lab report", but not one of two "Lab"s
+  return hits.length === 1 ? hits[0]! : same.length === 1 ? same[0]! : null;
 }
 /** The reminders to give now (each marked as given), at most one per deadline, none for one already past. */
 export function takeNudges(s: Store, now: number): string[] {
@@ -238,7 +240,13 @@ export function grade(s: Store, cardId: string, g: Grade, now: number): Card | n
 export function endFocus(s: Store, now: number): number {
   if (!s.focus) return 0;
   const mins = Math.max(0, Math.round((Math.min(now, s.focus.end) - s.focus.start) / MIN));
-  if (mins) s.log.push({ day: dayKey(s.focus.start), mins, on: s.focus.on });
+  // over midnight, each day gets its own minutes
+  for (let from = s.focus.start, left = mins; left > 0; ) {
+    const n = Math.min(left, Math.max(1, Math.round((midnight(from, 1) - from) / MIN)));
+    s.log.push({ day: dayKey(from), mins: n, on: s.focus.on });
+    left -= n;
+    from = midnight(from, 1);
+  }
   s.focus = null;
   return mins;
 }
