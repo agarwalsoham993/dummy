@@ -103,7 +103,11 @@ jobs:
   install:
     # The real thing on a real Mac: run install.sh from this commit like a user would, check the app it builds and that it starts,
     # then --uninstall and --purge and check nothing is left.
-    runs-on: macos-latest
+    strategy: # both kinds of Mac, like the job above: the Intel pool is usually free when the Apple-silicon one is not
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
