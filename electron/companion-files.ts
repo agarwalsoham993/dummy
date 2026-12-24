@@ -201,7 +201,9 @@ export async function undoTidy(file = tidyFile()): Promise<{ back: number; kept:
     if (!inside(m.from) || !inside(m.to)) continue; // only ever within that folder
     const is = await idOf(m.to);
     if (!is) continue; // you moved or deleted it since: your choice stands
-    if (is.ino ? is.ino !== m.id?.ino : is.size !== m.id?.size || is.mtime !== m.id?.mtime) { stay.push(m); continue; } // another file under that name now: not ours to move
+    // the same file: the same place on the disk (also when you edited it), or a faithful copy of it (a disk without links, or a crash half way)
+    const same = m.id && ((is.ino && is.ino === m.id.ino) || (is.size === m.id.size && Math.abs(is.mtime - m.id.mtime) < 2001));
+    if (!same) { stay.push(m); continue; } // another file under that name now: not ours to move
     if (!(await realInside(j.dir, dirname(m.to))) || !(await realInside(j.dir, dirname(m.from)))) { stay.push(m); continue; }
     try { await moveSafe(m.to, m.from); back++; } catch { stay.push(m); } // its old name is in use again
   }

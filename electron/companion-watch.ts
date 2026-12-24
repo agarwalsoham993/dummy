@@ -78,7 +78,7 @@ export function watcher(h: Hooks) {
     timer.unref?.();
   }
   const drop = (w: Watch) => { list = list.filter((x) => x !== w); };
-  const label = (w: Watch) => (w.kind === "program" ? w.name : w.kind === "download" ? `your download${w.files.length > 1 ? "s" : ""}` : host(w.url) + (w.word ? ` for “${w.word}”` : ""));
+  const label = (w: Watch) => (w.kind === "program" ? w.name : w.kind === "download" ? `your download${w.files.length > 1 ? "s" : ""}` : w.url.replace(/^https:\/\/|\/$/g, "").slice(0, 80) + (w.word ? ` for “${w.word}”` : ""));
 
   const same = (w: Watch) => (w.kind === "page" ? `page ${w.url} ${w.word.toLowerCase()}` : label(w)); // label() is for people: two pages of one site look alike there
   async function look(w: Page, first = false): Promise<void> {

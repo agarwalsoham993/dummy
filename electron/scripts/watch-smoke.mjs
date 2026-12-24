@@ -27,7 +27,7 @@ o.names = ["a.iso", "b.pdf"]; await w.check(); assert.deepEqual(o.told[1].slice(
 assert.match(await say("tell me when my download is done"), /no unfinished/);
 assert.match(await say("watch https://uni.edu/g for grades are out"), /every 15 minutes/);
 o.html = "<p>Exam results: soon</p>"; o.clock += 16 * 6e4; await w.check(); assert.equal(o.told.length, 2); // changed, but not what was asked for
-const w2 = W.watcher(hooks); assert.deepEqual(w2.labels(), ["uni.edu for “grades are out”"]); // kept over a restart
+const w2 = W.watcher(hooks); assert.deepEqual(w2.labels(), ["uni.edu/g for “grades are out”"]); // kept over a restart
 o.html = null; o.clock += 16 * 6e4; await w2.check(); assert.equal(o.told.length, 2);
 o.html = "<p>All grades are out now</p>"; o.clock += 16 * 6e4; await w2.check(); assert.deepEqual(o.told[2], ["uni.edu now says “grades are out”", "All grades are out now", "https://uni.edu/g"]); assert.equal(w2.labels().length, 0);
 assert.match(await w2.command({ kind: "page", url: "https://uni.edu/g", word: "grades" }), /already says/);
@@ -36,7 +36,8 @@ o.html += "<p>New: retake list</p>"; o.clock += 16 * 6e4; await w2.check(); asse
 o.html = null; for (let i = 0; i < 8; i++) { o.clock += 9 * 16 * 6e4; await w2.check(); } assert.match(o.told[4][0], /stopped watching/); assert.equal(w2.labels().length, 0);
 assert.match(await w2.command({ kind: "stop", what: "" }), /not watching/);
 o.html = "<p>hello there</p>"; o.told.length = 0;
-await w2.command({ kind: "page", url: "https://uni.edu/a", word: "" }); await w2.command({ kind: "page", url: "https://uni.edu/b", word: "" }); assert.equal(w2.labels().length, 2); // two pages of one site
+await w2.command({ kind: "page", url: "https://uni.edu/a", word: "" }); await w2.command({ kind: "page", url: "https://uni.edu/b", word: "" }); assert.deepEqual(w2.labels(), ["uni.edu/a", "uni.edu/b"]); // two pages of one site
+assert.match(await w2.command(W.parseWatch("stop watching uni.edu/b")), /uni\.edu\/b/); assert.deepEqual(w2.labels(), ["uni.edu/a"]);
 { let release; const slow = W.watcher({ ...hooks, file: o.file + "2", page: () => (release ? new Promise((r) => (release = r)) : Promise.resolve("<p>old text</p>")) }); await slow.command({ kind: "page", url: "https://a.b/", word: "" }); release = () => {}; o.clock += 16 * 6e4; const checking = slow.check(); await new Promise((r) => setTimeout(r, 10)); await slow.command({ kind: "stop", what: "" }); release("<p>brand new text</p>"); await checking; assert.equal(o.told.length, 0); } // stopped while the page was loading
 o.html = null; o.clock += 15 * 864e5; await w2.check(); assert.equal(w2.labels().length, 0); assert.match(o.told[0][1], /14 days are over/); // over, even with the site down
 assert.equal(W.matching(ps, "firefox.exe").length, 1);

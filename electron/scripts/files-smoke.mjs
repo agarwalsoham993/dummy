@@ -59,6 +59,10 @@ if (process.platform !== "win32") { const d2 = join(root, "dl2"), out = join(roo
   symlinkSync(join(root, "Documents", "Confidential"), join(root, "innocent")); assert.equal((await F.findFiles(F.parseFind("find thermodynamics pdfs", now), [join(root, "innocent"), join(root, "Documents", "Confidential")])).hits.length, 0); }
 { const d3 = join(root, "dl3"); mkdirSync(d3); writeFileSync(join(d3, "x.dat"), "same"); writeFileSync(join(d3, "y.dat"), "same"); assert.equal((await F.planTidy(d3, later)).moves.length, 0); } // copies of an unknown kind stay too
 assert.deepEqual(await names("find file payload"), []);
+{ // a crash after a copy (a disk without links): both names or only the new one exist, and the inode is another
+  const d = join(root, "dl5"); mkdirSync(join(d, "Documents"), { recursive: true }); const t = new Date(now); for (const f of ["a.pdf", "Documents/a.pdf", "Documents/b.pdf"]) { writeFileSync(join(d, f), "A"); utimesSync(join(d, f), t, t); }
+  const id = { size: 1, mtime: now, ino: 1 }; writeFileSync(journal, JSON.stringify({ dir: d, at: 1, moves: ["a", "b"].map((x) => ({ from: join(d, x + ".pdf"), to: join(d, "Documents", x + ".pdf"), id })) }));
+  assert.deepEqual(await F.undoTidy(journal), { back: 1, kept: 1 }); assert.ok(existsSync(join(d, "a.pdf")) && existsSync(join(d, "b.pdf")) && existsSync(join(d, "Documents", "a.pdf"))); }
 // a journal that points outside its folder moves nothing
 writeFileSync(join(root, "victim.txt"), "V"); writeFileSync(journal, JSON.stringify({ dir: dl, at: 1, moves: [{ from: join(dl, "x.txt"), to: join(root, "victim.txt") }, { from: join(dl, "..", "y.txt"), to: join(dl, "weird.xyz") }] }));
 await F.undoTidy(journal); assert.equal(readFileSync(join(root, "victim.txt"), "utf8"), "V"); assert.ok(existsSync(join(dl, "weird.xyz")));
