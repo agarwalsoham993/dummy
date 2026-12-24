@@ -61,6 +61,14 @@ try {
   check("tidy shows what it would do first; No moves nothing", no[0].includes("Documents: 1") && no[1].includes("Left as it is") && existsSync(join(home, "Downloads", "fresh.pdf")), JSON.stringify(no));
   const yes = await tidy("act-yes");
   check("Yes moves it, and undo tidy puts it back", yes[1].includes("Moved 1 file") && existsSync(join(home, "Downloads", "Documents", "fresh.pdf")) && (await say("undo tidy")).includes("Put 1 file back") && existsSync(join(home, "Downloads", "fresh.pdf")), JSON.stringify(yes));
+  // watch: a real program of this user, found through the real ps, and noticed when it ends
+  const job = join(home, "dom-e2e-job.sh"); writeFileSync(job, "#!/bin/sh\nsleep 6\n", { mode: 0o755 });
+  const child = spawn(job, [], { stdio: "ignore" }); await wait(300);
+  const wt = await say("tell me when dom-e2e-job.sh finishes");
+  check("a running program is watched", wt.includes("Watching dom-e2e-job.sh"), wt);
+  for (let i = 0; i < 90 && (await say("what are you watching")).includes("dom-e2e-job"); i++) await wait(500);
+  check("...and its end is noticed", (await p.js(`bubble.innerText`)).includes("not watching anything"));
+  child.kill();
   await p.js(`input.value = '/day'; form.requestSubmit()`);
   const d = await attach("dashboard.html"); await wait(900);
   const v = await d.js(`document.getElementById('p-day').innerText`);

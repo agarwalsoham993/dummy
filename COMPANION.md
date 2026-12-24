@@ -241,6 +241,16 @@ Type them as they are; anything longer goes to the AI as before.
 The dashboard's **My day** tab (`/day`) edits all of it. Limits: 500 deadlines, 3,000 cards; reminders come while Dom is running; quiet notifications are GNOME only.
 Tests: `node scripts/day-smoke.mjs` (rules and engine, no window) and `npm run test:app` (the real app in a throwaway home folder on a virtual screen).
 
+## Watch something for me (no AI)
+
+- **A program**: `tell me when train.py finishes`, `tell me when blender is done`. Dom finds it among **your own running programs** by its exact name or the script it runs, and tells you when it ends and how long it ran.
+  It can see that a program ended, not whether it worked. If nothing by that name is running, the sentence goes to the AI as usual.
+- **A download**: `tell me when my download is done` (unfinished files of Chrome, Firefox and Safari in your Downloads folder).
+- **A web page**: `watch https://uni.edu/grades for results` tells you when that word appears; without `for …` it tells you which lines are new (lines that are only numbers, dates or times do not count).
+  https only, a look every 15 minutes, for 14 days at most, and it survives a restart. The site gets an ordinary visit from your address without your sign-in, so pages behind a login cannot be watched; pages drawn by a
+  script have no text to compare, and Dom says so.
+- `what are you watching`, `stop watching`, `stop watching blender`. Eight at most. A timer runs only while something is watched. Code: `electron/companion-watch.ts`, tests: `node scripts/watch-smoke.mjs`.
+
 ## Files: find one, tidy Downloads (no AI)
 
 - **Find by what you remember**: `find the pdf about thermodynamics from last week`, `where is my resume document`, `find my latest screenshot`, `find photos from march`. Name a kind of file (pdf, document, slides,
@@ -248,7 +258,7 @@ Tests: `node scripts/day-smoke.mjs` (rules and engine, no window) and `npm run t
   click to open, or drag one into another app. Hidden folders, code dependencies, links and `Confidential` folders are never entered, and files that run (scripts, installers) are never offered.
 - **`tidy my downloads`**: a card first shows what would move where (Documents, Slides, Spreadsheets, Images, Videos, Audio, Archives, Installers), in every permission mode. Exact copies (same size and same content) go to
   `Duplicates` for you to delete. Files from the last hour, unfinished downloads, folders and unknown kinds stay. A move can never replace a file, and nothing is ever deleted.
-- **`undo tidy`** puts every file back, also after a crash half way or days later. Files you moved or deleted since stay as you left them; one whose old name is in use again stays in its new folder.
+- **`undo tidy`** puts the last tidy back, also after a crash half way or days later. Files you moved or deleted since stay as you left them; one whose old name is in use again stays in its new folder.
 
 Tests: `node scripts/files-smoke.mjs` and the real app in `npm run test:app`. Code: `electron/companion-files.ts`.
 

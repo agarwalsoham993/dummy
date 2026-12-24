@@ -15,6 +15,7 @@ import { describeLocal, parseLocal, runLocal } from "./companion-local.js";
 import { listGrants, revoke } from "./companion-grants.js";
 import { allowedFolder, startBatch, BATCH_TASKS, type BatchTask } from "./companion-batch.js";
 import { doTidy, downloadsDir, findFiles, parseFind, parseTidy, planTidy, sayPlan, undoTidy } from "./companion-files.js";
+import { parsePs, parseWatch, watcher } from "./companion-watch.js";
 import { dayEngine } from "./companion-day-run.js";
 import { dayFile, parseDay, recentFiles, sayWhen } from "./companion-day.js";
 import { soundPlaying, wakeVerdict } from "./companion-voice-guard.js";
@@ -329,9 +330,11 @@ function scheduleWater(ms = WATER_EVERY) {
 }
 
 // ---------- My day (companion-day.ts, companion-day-run.ts): deadlines, focus sessions, flashcards; one local file ----------
+const sh = (cmd: string, args: string[]) => new Promise<string>((resolve, reject) => execFile(cmd, args, { timeout: 5000, maxBuffer: 8e6 }, (e, out) => (e ? reject(e) : resolve(String(out)))));
+const myDownloads = () => { let d = ""; try { d = app.getPath("downloads"); } catch {} return downloadsDir(d, homedir()); }; // without a desktop config the system names the HOME folder itself
 const day = dayEngine({
   os: OS,
-  run: (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, { timeout: 5000 }, (e, out) => (e ? reject(e) : resolve(String(out))))),
+  run: sh,
   notify: (title, body) => { new Notification({ title, body }).show(); win?.webContents.send("command", "cheer"); },
   changed: () => { sendPrefs(); buildMenu(); dashWin?.webContents.send("dash-day"); },
   ask: (prompt) => request({ question: prompt, ephemeral: true, rid: (lastRid = newRid()) }) as Promise<{ answer?: string; error?: string }>,
@@ -343,6 +346,34 @@ const day = dayEngine({
       if (newest) chat = chatRow(newest.f.slice(0, -5), JSON.parse(readFileSync(join(CHATS_DIR, newest.f), "utf8")), newest.t)?.title?.slice(0, 80) ?? "";
     } catch {}
     return { files, chat };
+  },
+});
+
+// ---------- watching a program, a download or a page (companion-watch.ts): a timer runs only while something is watched ----------
+const watch = watcher({
+  procs: async () => {
+    if (OS === "win32") { // names only: Windows has no short command for the arguments and the running time
+      const out = await sh("tasklist", ["/fo", "csv", "/nh"]);
+      return [...out.matchAll(/^"([^"]+)","(\d+)"/gm)].map((m) => ({ pid: Number(m[2]), name: m[1]!, args: m[1]!, secs: 0 }));
+    }
+    return parsePs(await sh("ps", ["-ww", "-u", String(process.getuid?.() ?? 0), "-o", "pid=,etime=,comm=,args="])); // your own programs only
+  },
+  downloads: async () => readdirSync(myDownloads()),
+  page: async (url) => {
+    const r = await fetch(url, { signal: AbortSignal.timeout(20_000), headers: { Accept: "text/html,text/plain" } });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    if (!r.url.startsWith("https:")) throw new Error("it leads to an address without https");
+    if (!/text|html|json/.test(r.headers.get("content-type") ?? "text")) throw new Error("it is not a text page");
+    let text = "";
+    const dec = new TextDecoder();
+    for await (const c of r.body ?? []) { text += dec.decode(c as Uint8Array, { stream: true }); if (text.length > 3_000_000) break; } // never more than 3 MB
+    return text;
+  },
+  notify: (title, body, url) => {
+    const n = new Notification({ title, body });
+    if (url) n.on("click", () => void shell.openExternal(url));
+    n.show();
+    win?.webContents.send("command", "cheer");
   },
 });
 
@@ -548,8 +579,7 @@ async function setFiles(paths: string[]) {
 // find a file, tidy Downloads (companion-files.ts): names and dates only, nothing leaves the computer
 async function tryFiles(text: string): Promise<{ say: string; desc: string; files?: string[] } | null> {
   const dir = (n: Parameters<typeof app.getPath>[0]) => { try { return app.getPath(n); } catch { return ""; } };
-  const find = parseFind(text), tidy = find ? null : parseTidy(text), home = homedir();
-  const downloads = downloadsDir(dir("downloads"), home); // without a desktop config the system names the HOME folder itself
+  const find = parseFind(text), tidy = find ? null : parseTidy(text), home = homedir(), downloads = myDownloads();
   if (find) {
     const { hits, cut } = await findFiles(find, find.where ? [downloads] : [downloads, dir("documents"), dir("desktop"), dir("pictures"), dir("videos"), dir("music"), home].filter(Boolean));
     writeLog("main", "find", { hits: hits.length, cut });
@@ -578,6 +608,13 @@ async function tryFiles(text: string): Promise<{ say: string; desc: string; file
 async function tryLocal(text: string): Promise<{ say: string; ai?: string; desc: string; files?: string[] } | null> {
   const f = await tryFiles(text);
   if (f) return f;
+  const w = parseWatch(text);
+  if (w) {
+    if (w.kind === "page" && settings.permission === "manual" && (await askApproval(win, `Look at ${w.url} every 15 minutes`)) === "no") return { say: "Cancelled.", desc: "Watch" };
+    const say = await watch.command(w);
+    writeLog("main", "watch", { kind: w.kind, ok: say !== null });
+    if (say !== null) return { say, desc: "Watch" };
+  }
   const c = parseDay(text);
   if (c) {
     if (c.kind === "focus" && settings.permission === "manual" && (await askApproval(win, `Focus for ${c.mins} min (notifications are quiet meanwhile)`)) === "no") return { say: "Cancelled.", desc: "Focus session" };
@@ -792,6 +829,7 @@ function setOn(next: boolean) {
   tray?.setImage(trayIcon(on));
   if (on) {
     day.start();
+    watch.start();
     if (!brainProc) startBrain();
     if (win) win.showInactive();
     else createWindow(); // shown on ready-to-show
@@ -800,6 +838,7 @@ function setOn(next: boolean) {
     // and the brain, model and keyring proxy end. A running plan stops, and control mode ends with it.
     lifeGen++; // queued mascot requests are dropped, not run on a restarted brain
     void day.stop();
+    watch.stop();
     abortAct();
     batch?.stop(); // a folder run saves its place and ends (Sleep or Quit)
     void setScreenMode(false);
@@ -932,6 +971,7 @@ const atLogin = () => process.argv.includes("--background") || (OS === "darwin" 
 
 function startCompanion() {
   day.start();
+  watch.start();
   if (OS === "darwin") app.dock?.hide(); // menu-bar app: no Dock icon
   if (!tray) tray = new Tray(trayIcon(true));
   if (OS !== "linux") { // an AppIndicator on GNOME has no click event; the launcher opens the panel there
@@ -1118,7 +1158,7 @@ function registerIpc() {
   // My day in the panel: the strip over an empty chat, and the review cards
   handleMascot("companion:day", () => day.strip());
   handleMascot("companion:quiz", (_event, id: unknown, g: unknown) => (id === undefined ? day.quiz() : day.grade(id, g)));
-  handleMascot("companion:is-command", (_event, text: unknown) => typeof text === "string" && Boolean(parseDay(text) || parseFind(text) || parseTidy(text) || parseLocal(text, settings.name.split(" ")[0])));
+  handleMascot("companion:is-command", (_event, text: unknown) => typeof text === "string" && Boolean(parseDay(text) || parseFind(text) || parseTidy(text) || parseWatch(text) || parseLocal(text, settings.name.split(" ")[0])));
   handleMascot("companion:screenshot", async () => (busy ? { error: "Still thinking." } : takeScreenshot()));
   onMascot("companion:clear-shot", () => (shot = null));
   // an image pasted into the box (Ctrl+V): it becomes the pending screenshot, the same as one from the picker
@@ -1514,6 +1554,7 @@ if (!app.requestSingleInstanceLock()) {
     if (settings.chatDays === -1) send({ forget_at_exit: true });
     forgetChats();
     stopListening();
+    watch.stop();
     void day.stop(); // ends a focus session: notifications come back
     abortAct();
     batch?.stop(); // a folder run saves its place and ends (Sleep or Quit)

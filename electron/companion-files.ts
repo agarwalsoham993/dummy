@@ -1,5 +1,5 @@
-// Files, without AI and without reading what is in them: find one by what you remember (kind, a word in its name, when),
-// and tidy the Downloads folder with a preview and an undo. Hidden folders, code dependencies and anything called
+// Files, without AI: find one by what you remember (kind, a word in its name, when),
+// and tidy the Downloads folder with a preview and an undo (contents are only compared, to spot exact copies). Hidden folders, code dependencies and anything called
 // Confidential are never entered. Tidy only ever MOVES files, inside Downloads, never over another file, never deletes.
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
