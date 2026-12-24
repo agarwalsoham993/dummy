@@ -1,0 +1,207 @@
+// The running side of My day (companion-day.ts holds the rules): the focus timer, the deadline reminders, and quiet
+// notifications during a focus session. One timer at most, set for the next thing that happens; nothing polls.
+// Everything outside (clock, notifications, system commands) is passed in, so the tests run it with stand-ins.
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import * as D from "./companion-day.js";
+import type { OS } from "./platform.js";
+
+export type Hooks = {
+  os: OS; now?: () => number; file?: string;
+  run: (cmd: string, args: string[]) => Promise<string>;
+  notify: (title: string, body: string) => void;
+  changed: () => void; // focus started or ended: the mascot and the menu follow
+  ask: (prompt: string) => Promise<{ answer?: string; error?: string }>; // one-off question to the brain, nothing saved
+  extra?: () => { chat?: string; files?: string[] };
+};
+export type Reply = { say: string; quiz?: boolean };
+
+const BANNERS = ["org.gnome.desktop.notifications", "show-banners"];
+const UNIT = "dom-focus-end";
+const LEARN = "Make flashcards from the text below: 3 to 10, only facts worth remembering, each exactly 'Q: question' on one line then 'A: short answer' on the next. " +
+  "No other text. Use only what the text says.\n\n";
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+export function dayEngine(h: Hooks) {
+  const now = h.now ?? Date.now, file = h.file ?? D.dayFile();
+  let s = D.loadDay(file), timer: NodeJS.Timeout | null = null, running = false;
+  let quiet = false; // this session turned the banners off (they were on), so this session turns them back on
+  const save = () => { D.saveDay(s, file); arm(); };
+
+  /** One timer for whatever comes next: the end of the focus session or the next reminder. */
+  function arm() {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    if (!running) return;
+    const next = Math.min(s.focus?.end ?? Infinity, D.nextNudge(s, now()) ?? Infinity);
+    if (next === Infinity) return;
+    timer = setTimeout(tick, Math.max(250, Math.min(next - now(), 6 * 3600_000))); // at most 6 h: a sleeping laptop or a changed clock is noticed
+    timer.unref?.();
+  }
+  function tick() {
+    if (s.focus && now() >= s.focus.end) void finish();
+    if (!s.focus) for (const text of D.takeNudges(s, now())) h.notify("Due soon", text); // held back during a session (a deadline inside it was named at the start)
+    save();
+  }
+
+  async function hush(secs: number) {
+    if (h.os !== "linux") return;
+    try {
+      if ((await h.run("gsettings", ["get", ...BANNERS])).trim() !== "true") return; // already quiet by your own choice: not ours to change
+      // the way back is arranged BEFORE anything is changed: even if Dom is killed, the system itself turns them on again
+      await h.run("systemd-run", ["--user", "--quiet", "--collect", `--unit=${UNIT}`, `--on-active=${secs + 30}s`, "gsettings", "set", ...BANNERS, "true"]);
+      await h.run("gsettings", ["set", ...BANNERS, "false"]);
+      quiet = true;
+    } catch {} // no GNOME or no systemd: the session simply runs without it
+  }
+  async function unhush() {
+    if (!quiet) return;
+    quiet = false;
+    try {
+      await h.run("gsettings", ["set", ...BANNERS, "true"]);
+      await h.run("systemctl", ["--user", "stop", UNIT + ".timer"]);
+    } catch {} // the timer still does it
+  }
+  async function finish() {
+    const on = s.focus?.on, mins = D.endFocus(s, now());
+    save();
+    h.changed();
+    await unhush(); // first, or our own message would be silenced
+    const cards = D.dueCards(s, now()).length;
+    h.notify("Focus done", `${mins} min${on ? " on " + on : ""}. Take a short break.` + (cards ? ` ${plural(cards, "card")} to review: type "quiz me".` : ""));
+  }
+
+  async function command(c: D.DayCommand, lastAnswer = ""): Promise<Reply | null> {
+    const t = now();
+    switch (c.kind) {
+      case "focus": {
+        if (s.focus) return { say: `You are already focusing${s.focus.on ? " on " + s.focus.on : ""}: ${Math.max(1, Math.round((s.focus.end - t) / 60_000))} min left. Type *stop focus* to end it.` };
+        const end = t + c.mins * 60_000, within = D.open(s).filter((d) => d.at > t && d.at <= end + 2 * 3600_000);
+        s.focus = { start: t, end, on: c.on };
+        save();
+        h.changed();
+        await hush(c.mins * 60);
+        if (quiet && s.focus) { s.focus.quiet = true; D.saveDay(s, file); } // remembered: after a crash the next start knows to bring them back
+        return { say: `Focusing for ${c.mins} min${c.on ? " on **" + c.on + "**" : ""}. I'll sit still${quiet ? ", and notifications are quiet until the end" : ""}. *stop focus* ends it.` +
+          (within.length ? `\n\nMind the time: ${within.map((d) => `**${d.what}** is due ${D.sayWhen(d.at, d.timed)}`).join("; ")}.` : "") };
+      }
+      case "unfocus": {
+        if (!s.focus) return { say: "No focus session is running." };
+        const mins = D.endFocus(s, t);
+        save();
+        h.changed();
+        await unhush();
+        return { say: mins ? `Stopped after ${mins} min. ${D.focusMins(s, D.dayKey(t))} min today.` : "Stopped." };
+      }
+      case "today": return { say: D.brief(s, t, h.extra?.() ?? {}) };
+      case "due": return { say: D.sayDue(s, t) };
+      case "add": {
+        const d = D.addDeadline(s, c.what, c.at, c.timed, t);
+        if (!d) return { say: "That is more deadlines than I can keep. Finish or delete some in the dashboard (My day)." };
+        save();
+        return { say: `Noted: **${d.what}**, due ${D.sayWhen(d.at, d.timed)} (${D.inWords(d.at, t)}). I'll remind you the day before and ${d.timed ? "2 hours before" : "that morning"}.` };
+      }
+      case "done": {
+        const d = D.findDeadline(s, c.what);
+        if (!d) return null; // not one of your deadlines: an ordinary sentence for the model
+        d.done = t;
+        save();
+        return { say: `Done: **${d.what}**. ${D.open(s).length ? `Next: ${D.open(s)[0]!.what}, ${D.inWords(D.open(s)[0]!.at, t)}.` : "Nothing else is due."}` };
+      }
+      case "card": {
+        const n = D.addCards(s, [{ q: c.q, a: c.a }], "typed");
+        save();
+        return { say: n ? `Card saved: **${c.q}** → ${c.a}` : "You already have a card with that question." };
+      }
+      case "learn": {
+        if (lastAnswer.trim().length < 40) return { say: "Ask me something first; then *make cards from that* turns the answer into flashcards." };
+        const r = await h.ask(LEARN + lastAnswer.slice(0, 12_000));
+        if (r.error) return { say: "I could not make cards: " + r.error };
+        const cards = D.parseCards(r.answer ?? "").slice(0, 12), n = D.addCards(s, cards, "chat");
+        save();
+        return { say: n ? `${plural(n, "card")} saved. Type *quiz me* any time.\n\n` + cards.map((x) => `- **${x.q}** ${x.a}`).join("\n") : cards.length ? "You already have those cards." : "I found nothing in that answer worth a card." };
+      }
+      case "quiz": {
+        const n = D.dueCards(s, t).length;
+        if (n) return { say: `${plural(Math.min(n, D.SESSION), "card")}. Say the answer to yourself, then check.`, quiz: true };
+        const next = s.cards.filter((x) => x.first).sort((a, b) => a.due - b.due)[0];
+        return { say: s.cards.length ? `Nothing to review now.${next ? ` Next: ${D.sayWhen(next.due, false)}.` : ""}` : "No cards yet. Three ways to get some: *make cards from that* after an answer, *card: question = answer*, or `/batch` → Flashcards on a folder." };
+      }
+    }
+  }
+
+  return {
+    command,
+    start() { // also after a crash or a restart: a session whose time is up is closed, one still running goes on
+      if (running) return;
+      running = true;
+      quiet = Boolean(s.focus?.quiet);
+      if (s.focus && now() >= s.focus.end) { D.endFocus(s, now()); D.saveDay(s, file); void unhush(); }
+      tick();
+    },
+    /** Sleep or Quit: the session ends here and the banners come back (the system's own timer stays as a second way back). */
+    stop() {
+      running = false;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      if (s.focus) { D.endFocus(s, now()); D.saveDay(s, file); h.changed(); }
+      return unhush();
+    },
+    tick,
+    focus: () => s.focus,
+    strip() { // the few words shown when the panel opens empty
+      const d = D.open(s)[0], t = now();
+      return { due: d && d.at < t + 7 * 864e5 ? `${d.what.slice(0, 30)}: ${D.inWords(d.at, t)}` : "", cards: D.dueCards(s, t).length, focus: Boolean(s.focus) };
+    },
+    quiz: () => D.dueCards(s, now()).slice(0, D.SESSION).map(({ id, q, a, src }) => ({ id, q, a, src: src ?? "" })),
+    grade(id: unknown, g: unknown) {
+      if (typeof id !== "string" || (g !== "again" && g !== "good" && g !== "easy")) return null;
+      const c = D.grade(s, id, g, now());
+      if (!c) return null;
+      save();
+      return { next: g === "again" ? "again in a moment" : D.inWords(c.due, now()) };
+    },
+    /** After a /batch run: its flashcards and deadlines become cards and reminders. `dir` is that run's own results folder. */
+    importFolder(dir: string, task: string): string {
+      let n = 0;
+      try {
+        for (const f of readdirSync(dir).filter((x) => (task === "flashcards" ? /\.flashcards(-\d+)?\.md$/ : /^ALL-deadlines(-\d+)?\.md$/).test(x)).slice(0, 1000)) {
+          const p = join(dir, f);
+          if (statSync(p).size > 2_000_000) continue;
+          const text = readFileSync(p, "utf8");
+          n += task === "flashcards" ? D.addCards(s, D.parseCards(text), f.replace(/\.flashcards(-\d+)?\.md$/, "")) : D.importDeadlines(s, text, now());
+        }
+      } catch { return ""; }
+      if (!n) return "";
+      save();
+      return task === "flashcards" ? `${plural(n, "new card")} in your deck: type "quiz me".` : `${plural(n, "upcoming deadline")} added: I'll remind you. Type "what's due".`;
+    },
+    /** What the dashboard's My day tab shows. */
+    view() {
+      const t = now(), decks = new Map<string, { n: number; learned: number }>();
+      for (const c of s.cards) { const k = c.src || "typed", d = decks.get(k) ?? { n: 0, learned: 0 }; d.n++; if (c.box >= 4) d.learned++; decks.set(k, d); }
+      const days = Array.from({ length: 14 }, (_, i) => { const x = new Date(t); const k = D.dayKey(new Date(x.getFullYear(), x.getMonth(), x.getDate() - 13 + i).getTime()); return { day: k, n: D.focusMins(s, k), reviews: s.reviews[k] ?? 0 }; });
+      const row = (d: D.Deadline) => ({ id: d.id, what: d.what, when: D.sayWhen(d.at, d.timed), words: d.done ? "done" : D.inWords(d.at, t), late: !d.done && d.at < t, done: Boolean(d.done), src: d.src ?? "" });
+      return { deadlines: [...D.open(s), ...s.deadlines.filter((d) => d.done).sort((a, b) => b.done! - a.done!).slice(0, 20)].map(row), due: D.dueCards(s, t).length, cards: s.cards.length,
+        decks: [...decks].map(([name, d]) => ({ name, ...d })).sort((a, b) => b.n - a.n), days, streak: D.streak(s, t), focus: s.focus };
+    },
+    edit(op: unknown, arg: unknown): { ok?: true; error?: string; say?: string } {
+      if (typeof arg !== "string") return { error: "Bad request." };
+      const d = s.deadlines.find((x) => x.id === arg);
+      if (op === "add") {
+        const c = D.parseDay(arg, now());
+        if (c?.kind !== "add") return { error: "I could not read a date in that. Write it like: essay due friday 5pm" };
+        const x = D.addDeadline(s, c.what, c.at, c.timed, now());
+        if (!x) return { error: "The list is full." };
+        save();
+        return { ok: true, say: `${x.what}: ${D.sayWhen(x.at, x.timed)}` };
+      }
+      if (op === "done" && d) { if (d.done) delete d.done; else d.done = now(); }
+      else if (op === "delete" && d) s.deadlines = s.deadlines.filter((x) => x !== d);
+      else if (op === "delete-deck" && s.cards.some((c) => (c.src || "typed") === arg)) s.cards = s.cards.filter((c) => (c.src || "typed") !== arg);
+      else return { error: "That is gone already." };
+      save();
+      return { ok: true };
+    },
+  };
+}

@@ -46,3 +46,6 @@ input[type="search"] { font: inherit; padding: 5px 8px; border-radius: 7px; bord
 @media (prefers-color-scheme: dark) { :focus-visible { outline-color: #8ab4ff; } }
 @media (prefers-contrast: more) { :root { --line: #5a564e; --mute: #1d1d1b; } input, select, button { border: 1px solid #1d1d1b; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+#day-add { display: flex; gap: 6px; margin-bottom: 8px; }
+#day-add input { flex: 1; max-width: 360px; font: inherit; padding: 5px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }

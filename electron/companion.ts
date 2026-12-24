@@ -14,6 +14,8 @@ import { aggregate, advice, spendState, parseEvents, chatMarkdown, chatRow, walk
 import { describeLocal, parseLocal, runLocal } from "./companion-local.js";
 import { listGrants, revoke } from "./companion-grants.js";
 import { allowedFolder, startBatch, BATCH_TASKS, type BatchTask } from "./companion-batch.js";
+import { dayEngine } from "./companion-day-run.js";
+import { dayFile, parseDay, recentFiles } from "./companion-day.js";
 import { soundPlaying, wakeVerdict } from "./companion-voice-guard.js";
 import { setPointerEnabled } from "./companion-pointer.js";
 import { abortAct, act, askApproval, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
@@ -201,7 +203,7 @@ unplugged = onBatteryNow();
 
 function sendPrefs() {
   win?.webContents.send("prefs", { activity: effectiveActivity(settings.activity, saving()), battery: saving(), climb: settings.roam, screen: screenModeOn(), permission: settings.permission,
-    textScale: TEXT_SCALE[settings.textSize] ?? 1, voiceAuto: settings.voiceAuto, listening: listenState() === "listening", name: settings.name, screenControl: features().screenControl }); // the ear mark: only while the microphone is open for the name
+    textScale: TEXT_SCALE[settings.textSize] ?? 1, voiceAuto: settings.voiceAuto, focus: day.focus(), listening: listenState() === "listening", name: settings.name, screenControl: features().screenControl }); // the ear mark: only while the microphone is open for the name
 }
 
 function fit(width: number, height: number, open: boolean, form: boolean) {
@@ -287,7 +289,7 @@ function runWalk(start: { x: number; y: number }, legs: { dx: number; dy: number
 }
 
 function stroll() {
-  if (!win || walkTimer || !settings.roam) return null;
+  if (!win || walkTimer || !settings.roam || day.focus()) return null; // during a focus session it sits still
   const b = win.getBounds();
   if (panelOpen) return null; // the input or a card is open
   const wa = screen.getDisplayMatching(b).workArea;
@@ -319,11 +321,29 @@ function scheduleWater(ms = WATER_EVERY) {
   if (waterTimer) clearTimeout(waterTimer);
   waterTimer = settings.water && on
     ? setTimeout(() => {
-        win?.webContents.send("remind", "water");
+        if (!day.focus()) win?.webContents.send("remind", "water");
         scheduleWater(); // the next one comes an hour later even if this one is ignored
       }, ms)
     : null;
 }
+
+// ---------- My day (companion-day.ts, companion-day-run.ts): deadlines, focus sessions, flashcards; one local file ----------
+const day = dayEngine({
+  os: OS,
+  run: (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, { timeout: 5000 }, (e, out) => (e ? reject(e) : resolve(String(out))))),
+  notify: (title, body) => { new Notification({ title, body }).show(); win?.webContents.send("command", "cheer"); },
+  changed: () => { sendPrefs(); buildMenu(); dashWin?.webContents.send("dash-day"); },
+  ask: (prompt) => request({ question: prompt, ephemeral: true, rid: (lastRid = newRid()) }) as Promise<{ answer?: string; error?: string }>,
+  extra: () => { // "where was I": the last chat's first words (kept with placeholders) and file names from GNOME's own recent list
+    let files: string[] = [], chat = "";
+    try { files = recentFiles(readFileSync(join(homedir(), ".local", "share", "recently-used.xbel"), "utf8")); } catch {}
+    try {
+      const newest = readdirSync(CHATS_DIR).filter((f) => f.endsWith(".json")).map((f) => ({ f, t: statSync(join(CHATS_DIR, f)).mtimeMs })).sort((a, b) => b.t - a.t)[0];
+      if (newest) chat = chatRow(newest.f.slice(0, -5), JSON.parse(readFileSync(join(CHATS_DIR, newest.f), "utf8")), newest.t)?.title?.slice(0, 80) ?? "";
+    } catch {}
+    return { files, chat };
+  },
+});
 
 // ---------- eyes follow the cursor: polled only while the mascot is visible and awake ----------
 
@@ -519,6 +539,16 @@ function request(msg: object): Promise<unknown> {
 // the pending screenshot goes with this one question; `used` tells the page whether it was consumed
 // A short command Dom can do itself (volume, pause, timer...): done here, no model, no screenshot. null = not one.
 async function tryLocal(text: string): Promise<{ say: string; ai?: string; desc: string } | null> {
+  const c = parseDay(text);
+  if (c) {
+    if (c.kind === "focus" && settings.permission === "manual" && (await askApproval(win, `Focus for ${c.mins} min (notifications are quiet meanwhile)`)) === "no") return { say: "Cancelled.", desc: "Focus session" };
+    const r = await day.command(c, lastAnswer);
+    writeLog("main", "day", { kind: c.kind, ok: Boolean(r) });
+    if (r) {
+      if (r.quiz) win?.webContents.send("command", "quiz");
+      return { say: r.say, desc: "My day" };
+    }
+  }
   const a = parseLocal(text, settings.name.split(" ")[0]);
   if (!a) return null;
   const desc = describeLocal(a), rid = newRid();
@@ -722,6 +752,7 @@ function setOn(next: boolean) {
   on = next;
   tray?.setImage(trayIcon(on));
   if (on) {
+    day.start();
     if (!brainProc) startBrain();
     if (win) win.showInactive();
     else createWindow(); // shown on ready-to-show
@@ -729,6 +760,7 @@ function setOn(next: boolean) {
     // Sleep: only the tray stays. The mascot page is destroyed (frees its renderer process),
     // and the brain, model and keyring proxy end. A running plan stops, and control mode ends with it.
     lifeGen++; // queued mascot requests are dropped, not run on a restarted brain
+    void day.stop();
     abortAct();
     batch?.stop(); // a folder run saves its place and ends (Sleep or Quit)
     void setScreenMode(false);
@@ -860,6 +892,7 @@ function openInput() {
 const atLogin = () => process.argv.includes("--background") || (OS === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
 
 function startCompanion() {
+  day.start();
   if (OS === "darwin") app.dock?.hide(); // menu-bar app: no Dock icon
   if (!tray) tray = new Tray(trayIcon(true));
   if (OS !== "linux") { // an AppIndicator on GNOME has no click event; the launcher opens the panel there
@@ -1011,7 +1044,7 @@ function registerIpc() {
     const end = await run.done;
     if (batch === run) batch = null; // only this run's own handle
     buildMenu();
-    return end;
+    return { ...end, note: end.folder ? day.importFolder(end.folder, task) : "" }; // its cards and deadlines join My day
     } finally { batchStarting = false; }
   });
 
@@ -1043,6 +1076,10 @@ function registerIpc() {
     }
   });
 
+  // My day in the panel: the strip over an empty chat, and the review cards
+  handleMascot("companion:day", () => day.strip());
+  handleMascot("companion:quiz", (_event, id: unknown, g: unknown) => (id === undefined ? day.quiz() : day.grade(id, g)));
+  handleMascot("companion:is-command", (_event, text: unknown) => typeof text === "string" && Boolean(parseDay(text) || parseLocal(text, settings.name.split(" ")[0])));
   handleMascot("companion:screenshot", async () => (busy ? { error: "Still thinking." } : takeScreenshot()));
   onMascot("companion:clear-shot", () => (shot = null));
   // an image pasted into the box (Ctrl+V): it becomes the pending screenshot, the same as one from the picker
@@ -1151,7 +1188,7 @@ function registerIpc() {
     sendPrefs();
   });
   handleMascot("companion:usage", () => readUsage());
-  onMascot("companion:open-dashboard", (_event, tab: unknown) => openDashboard(tab === "chats" || tab === "storage" ? tab : "usage"));
+  onMascot("companion:open-dashboard", (_event, tab: unknown) => openDashboard(tab === "chats" || tab === "storage" || tab === "day" ? tab : "usage"));
   onMascot("companion:open-settings", () => openSetup());
 
   // setup page: only these calls, and only from the setup window
@@ -1237,11 +1274,14 @@ function registerIpc() {
     }
     return { error: "Bad request." };
   });
+  ipcMain.handle("dash:day", (event) => (fromDash(event) ? day.view() : null));
+  ipcMain.handle("dash:day-edit", (event, op: unknown, arg: unknown) => (fromDash(event) ? day.edit(op, arg) : { error: "Bad request." }));
   // where the disk space goes (sizes only; nothing is read for content)
   ipcMain.handle("dash:storage", async (event) => {
     if (!fromDash(event)) return null;
     const parts: [string, string, string, string][] = [ // [label, path, what it is, may be cleared here]
       ["Chats", CHATS_DIR, "Your saved conversations.", "chats"],
+      ["My day", dayFile(), "Deadlines, focus sessions and flashcards. Edit them in the My day tab.", ""],
       ["Feedback", FEEDBACK_DIR, "Feedback you sent from the chat.", ""],
       ["Voice model", join(CHATS_DIR, "..", "listen"), "The local wake-word and speech model. Reinstall to restore it.", ""],
       ["Notes copy", join(CACHE_DIR, "vault"), "A private copy of your notes, rebuilt when needed.", "cache"],
@@ -1435,6 +1475,7 @@ if (!app.requestSingleInstanceLock()) {
     if (settings.chatDays === -1) send({ forget_at_exit: true });
     forgetChats();
     stopListening();
+    void day.stop(); // ends a focus session: notifications come back
     abortAct();
     batch?.stop(); // a folder run saves its place and ends (Sleep or Quit)
     void setScreenMode(false);

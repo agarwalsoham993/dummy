@@ -8,5 +8,8 @@ contextBridge.exposeInMainWorld("dash", {
   chats: () => ipcRenderer.invoke("dash:chats"),
   chat: (op, id) => ipcRenderer.invoke("dash:chat", op, id),
   storage: () => ipcRenderer.invoke("dash:storage"),
+  day: () => ipcRenderer.invoke("dash:day"),
+  dayEdit: (op, arg) => ipcRenderer.invoke("dash:day-edit", op, arg),
+  onDay: (fn) => ipcRenderer.on("dash-day", () => fn()),
   onTab: (fn) => ipcRenderer.on("dash-tab", (_e, tab) => fn(tab)),
 });

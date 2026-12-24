@@ -12,6 +12,7 @@
   <h1>Dom dashboard</h1>
   <div role="tablist" aria-label="Sections" id="tabs">
     <button role="tab" id="t-usage" aria-controls="p-usage" aria-selected="true">Usage</button>
+    <button role="tab" id="t-day" aria-controls="p-day" aria-selected="false" tabindex="-1">My day</button>
     <button role="tab" id="t-chats" aria-controls="p-chats" aria-selected="false" tabindex="-1">Chats</button>
     <button role="tab" id="t-storage" aria-controls="p-storage" aria-selected="false" tabindex="-1">Storage</button>
   </div>
@@ -39,6 +40,14 @@
   </section>
   <section><h2>Errors</h2><div id="errors"></div></section>
   <p class="muted foot">Only counts, timings and error messages are kept, on this computer (no questions or answers). This page runs only while this window is open.</p>
+</div>
+<div role="tabpanel" id="p-day" aria-labelledby="t-day" hidden>
+  <section class="kpis" id="day-kpis"></section>
+  <section><h2>Deadlines</h2>
+    <form id="day-add"><input id="day-new" type="text" maxlength="200" aria-label="New deadline" placeholder="essay due friday 5pm" autocomplete="off"> <button type="submit">Add</button></form>
+    <div id="day-list"></div></section>
+  <section><h2>Focus minutes, last 14 days</h2><div id="day-chart"></div></section>
+  <section><h2>Flashcard decks</h2><div id="day-decks"></div></section>
 </div>
 <div role="tabpanel" id="p-chats" aria-labelledby="t-chats" hidden>
   <div class="bar sticky">

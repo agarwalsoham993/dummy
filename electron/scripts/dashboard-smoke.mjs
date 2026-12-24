@@ -42,6 +42,10 @@ ipcMain.handle("dash:providers", (_e, ids, off) => (sent.push(["providers", ids,
 const chatsData = [{ ...row, updated: Date.now(), when: [Math.floor(Date.now() / 1000)] }, { id: "c2", title: "Other topic", turns: 1, updated: Date.now() - 1e8, starred: false, when: [], text: "Other topic\nanswer about gears" }];
 ipcMain.handle("dash:chats", () => chatsData);
 ipcMain.handle("dash:chat", (_e, op, id) => (sent.push(["chat", op, id]), { ok: true }));
+const dayData = { deadlines: [{ id: "d1", what: "essay", when: "Fri 25 Dec 2026, 17:00", words: "tomorrow", late: false, done: false, src: "" }, { id: "d2", what: "lab <b>x</b>", when: "Mon", words: "done", late: false, done: true, src: "s.pdf" }], due: 3, cards: 9,
+  decks: [{ name: "w1", n: 9, learned: 3 }], days: Array.from({ length: 14 }, (_, i) => ({ day: `2026-12-${10 + i}`, n: i, reviews: 0 })), streak: 4, focus: null };
+ipcMain.handle("dash:day", () => dayData);
+ipcMain.handle("dash:day-edit", (_e, op, arg) => (sent.push(["day", op, arg]), op === "add" && arg === "x" ? { error: "I could not read a date" } : { ok: true, say: "ok" }));
 ipcMain.handle("dash:storage", () => [{ label: "Chats", path: "/x", what: "Your saved conversations.", clear: "chats", bytes: 2048 }, { label: "Logs", path: "/y", what: "Logs.", clear: "cache", bytes: 5e6 }]);
 ipcMain.handle("dash:action", (_e, n) => (sent.push(["action", n]), { ok: true }));
 app.whenReady().then(async () => {
@@ -61,6 +65,15 @@ app.whenReady().then(async () => {
   await js(`document.getElementById('range').value = '30'; document.getElementById('range').dispatchEvent(new Event('change'))`);
   await wait(200);
   check("changing the period asks again", sent.at(-1)[0] === "get" && sent.at(-1)[1] === 30);
+  await js(`document.getElementById('t-day').click()`);
+  await wait(300);
+  const dt = await js(`document.getElementById('p-day').innerText`);
+  check("My day: deadlines, cards to review, streak and decks are shown; names are text, never HTML", dt.includes("essay") && dt.includes("lab <b>x</b>") && dt.includes("9 in all") && dt.includes("days in a row") && dt.includes("w1") && (await js(`document.querySelectorAll('#day-list b').length`)) === 0, dt);
+  await js(`document.getElementById('day-new').value = 'x'; document.getElementById('day-add').requestSubmit()`); await wait(150);
+  check("a deadline without a readable date is refused and the text is kept", (await js(`document.getElementById('toast').textContent`)).includes("could not read") && (await js(`document.getElementById('day-new').value`)) === "x");
+  await js(`document.querySelector('#day-list button[aria-label="Done: essay"]').click()`); await wait(150);
+  check("Done goes to the main process by id", JSON.stringify(sent.filter((x) => x[0] === "day").at(-1)) === '["day","done","d1"]');
+  check("My day: every control has a name", (await js(UNNAMED)).length === 0);
   await js(`document.getElementById('t-chats').click()`);
   await wait(300);
   check("the Chats tab lists chats with totals and a 14 day chart", (await js(`document.querySelectorAll('#chat-list tr').length`)) === 3 && (await js(`document.getElementById('chat-kpis').innerText`)).includes("3") && (await js(`document.querySelectorAll('#chat-chart rect.n').length`)) >= 1 && (await js(`!document.getElementById('p-chats').hidden && document.getElementById('p-usage').hidden`)));

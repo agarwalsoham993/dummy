@@ -221,6 +221,26 @@ or Cohere's data terms). With only Ollama nothing leaves the computer.
 a question that needs 4 of 6 long notes and a 10-turn chat: prompt **15,375 -> 10,977 characters (-29%)**, about 3,843 -> 2,744 tokens.
 40 questions drawn from 10 distinct ones: **40 -> 10 requests** with the cache (a real person's repeat rate will differ; not measured on real use).
 
+## My day: deadlines, focus, flashcards
+
+Three things that help you get through a day, all kept in one local file (`day.json`, mode 600, next to your chats). No AI and no network, except where noted.
+Type them as they are; anything longer goes to the AI as before.
+
+- **Deadlines.** `essay due friday 5pm`, `lab report is due on 12 jan`, `project demo due in 3 weeks`, `8/1` (day/month). Dom always answers with the full date, so
+  a misread one is easy to spot. It reminds you the day before and two hours before (or at 9:00 the day before and that morning when you gave no time). `what's due` lists them,
+  `done with essay` ticks one off; if two fit, it does not guess.
+- **Focus.** `focus 25`, `focus 50 on thermodynamics` (1 to 180 minutes), `stop focus`. Dom sits down and works next to you: no strolling, no water reminders, minutes left on its badge.
+  On GNOME notification banners are off until the end. The way back is set up before anything changes: a system timer turns them on again even if Dom is killed, and Quit, Sleep and
+  *stop focus* do it at once. If you had them off already, Dom leaves them alone. A deadline that falls inside the session is named at the start.
+- **Flashcards with spaced repetition.** Click **Cards** under an answer (or type `make cards from that`): the AI turns that answer into cards (one request, the same privacy rules as a question).
+  Or type `card: question = answer`. `quiz me` shows a question; you check yourself: **Again** (1), **Got it** (2) or **Easy** (3), Escape stops. A card you know comes back after 1, 3, 7, 16, 35, 90 and
+  180 days, a missed one the same round and again tomorrow. At most 15 new cards a day, so a big import does not bury you.
+- **`today`** (or `where was I`): what is due this week, cards waiting, focus minutes, your last chat and recent file names (from GNOME's own recent list; nothing under a `Confidential` folder).
+- **It feeds itself.** A `/batch` run with **Flashcards** puts its cards in your deck, one with **Deadlines** adds the dates that are still ahead: point it at a course folder once and Dom has the term.
+
+The dashboard's **My day** tab (`/day`) edits all of it. Limits: 500 deadlines, 3,000 cards; reminders come while Dom is running; quiet notifications are GNOME only.
+Tests: `node scripts/day-smoke.mjs` (rules and engine, no window) and `npm run test:app` (the real app in a throwaway home folder on a virtual screen).
+
 ## Run on a folder (`/batch`)
 
 Type `/batch` in the chat: pick the folder with the files, a folder for the results, and what to make: **Summaries**, **Flashcards** or **Deadlines**

@@ -13,6 +13,7 @@ const here = import.meta.dirname, failures = [];
 const check = (name, ok, extra = "") => { console.log(ok ? "  ok  " : "  FAIL", name, ok ? "" : extra); if (!ok) failures.push(name); };
 let log = [], said = "";
 ipcMain.on("companion:listen-resume", () => log.push(["resume", Date.now()]));
+ipcMain.handle("companion:is-command", (_e, text) => /^(mute|focus \d+)$/.test(text)); // what the main process does itself
 let transcript = "what time is it";
 ipcMain.handle("companion:transcribe", () => (log.push(["transcribe", Date.now()]), { text: transcript }));
 let finishAnswer = () => {};
@@ -57,6 +58,10 @@ app.whenReady().then(async () => {
   await scenario("slash", "/batch some folder", { voiceAuto: true }, async () => {
     await new Promise((r) => setTimeout(r, 4500));
     check("a spoken slash command never runs", !log.some((l) => l[0] === "ask" || l[0] === "act"), JSON.stringify(log));
+  });
+  await scenario("local command", "mute", { voiceAuto: true }, async () => {
+    await new Promise((r) => setTimeout(r, 4500));
+    check("a command Dom does itself never runs from the name alone, even with spoken questions allowed", !log.some((l) => l[0] === "ask" || l[0] === "act"), JSON.stringify(log));
   });
   await scenario("web address", "go to https://example.com and log in", { voiceAuto: true }, async () => {
     await new Promise((r) => setTimeout(r, 4500));

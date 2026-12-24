@@ -37,12 +37,14 @@
         <div id="empty" class="empty">
           <b>Hi, I'm <span class="nm">Dom</span>.</b>
           <span>Ask about your notes, speak, show me your screen, or let me fill a form. Every action waits for your OK.</span>
+          <div id="day-strip" role="group" aria-label="My day" hidden></div>
         </div>
         <div id="bubble" class="msg bot" hidden></div>
         <div id="files" hidden></div>
         <div id="actions" hidden>
           <button id="copy" type="button" class="chip">Copy</button>
           <button id="speak" type="button" class="chip">Read aloud</button>
+          <button id="learn" type="button" class="chip" aria-label="Cards: make flashcards from this answer" title="Turn this answer into flashcards; Dom quizzes you on them later">Cards</button>
           <button id="fb-up" type="button" class="chip" title="Good answer" aria-label="Good answer">👍</button>
           <button id="fb-down" type="button" class="chip" aria-expanded="false" title="Something was wrong: tell me what" aria-label="Something was wrong">👎</button>
         </div>
@@ -52,6 +54,18 @@
         <div class="card-buttons">
           <button id="remind-later" type="button" class="chip">In 10 min</button>
           <button id="remind-done" type="button" class="chip accent">Done 💧</button>
+        </div>
+      </div>
+      <div id="quiz" class="card" role="group" aria-labelledby="quiz-label" hidden>
+        <div id="quiz-label" class="card-label"></div>
+        <div id="quiz-q" tabindex="-1"></div>
+        <div id="quiz-a" aria-live="polite" hidden></div>
+        <div class="card-buttons">
+          <button id="quiz-stop" type="button" class="chip">Stop</button>
+          <button id="quiz-show" type="button" class="chip accent" title="Space">Show answer</button>
+          <button id="quiz-again" type="button" class="chip" title="1: comes back in a moment" hidden>Again</button>
+          <button id="quiz-good" type="button" class="chip accent" title="2: comes back in some days" hidden>Got it</button>
+          <button id="quiz-easy" type="button" class="chip" title="3: comes back much later" hidden>Easy</button>
         </div>
       </div>
       <div id="act" class="card" role="alertdialog" aria-labelledby="act-label" aria-describedby="act-text" hidden>
@@ -104,6 +118,7 @@
       <button id="mascot" type="button" aria-label="Ask the companion">
         <span id="art" class="mascot"></span>
         <span id="hearts" aria-hidden="true"></span>
+        <span id="focus-badge" hidden role="timer"></span>
         <span id="ear" hidden aria-hidden="true" title="Listening for your name: the sound is checked on this computer only. Turn it off in the tray or Settings."></span>
       </button>
     </div>

@@ -12,6 +12,9 @@ ipcMain.on("companion:open-dashboard", (_e, t) => opened.push(t));
 ipcMain.handle("companion:paste-shot", (_e, b) => (pasted.push(b.length), { ok: true }));
 const fbSeen = [];
 ipcMain.handle("companion:feedback", (_e, p) => (fbSeen.push(p), p.text ? { id: "x", saved: true, analysis: { summary: "asked too often" } } : { error: "Write a few words first." }));
+const graded = [];
+ipcMain.handle("companion:day", () => ({ due: "essay: tomorrow", cards: 2, focus: false }));
+ipcMain.handle("companion:quiz", (_e, id, g) => (id === undefined ? [{ id: "a", q: "What is Kp?", a: "Gain", src: "w1" }, { id: "b", q: "And Ki?", a: "Integral", src: "" }] : (graded.push([id, g]), { next: "tomorrow" })));
 for (const c of ["companion:history", "companion:chats", "companion:stroll", "companion:ask"]) ipcMain.handle(c, () => ({ turns: [], chats: [] }));
 app.whenReady().then(async () => {
   const w = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "..", "mascot", "preload.cjs"), sandbox: true } });
@@ -65,6 +68,28 @@ app.whenReady().then(async () => {
   await js(`document.getElementById('shot-chip').hidden = true; (async () => { const dt = new DataTransfer(); dt.items.add(new File([new Uint8Array([137,80,78,71])], 'a.png', { type: 'image/png' })); input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); })()`);
   await wait(300);
   check("pasting an image sends it to the main process and shows the screenshot chip", pasted.length === 1 && pasted[0] === 4 && (await js(`!document.getElementById('shot-chip').hidden`)), JSON.stringify(pasted));
+  // My day: the strip, a review by keyboard only, a missed card comes round again, one press is one grade
+  await js(`document.querySelectorAll('.msg').forEach((m) => (m.hidden = true)); empty.hidden = true; updateEmpty()`);
+  await wait(200);
+  check("an empty chat shows the day at a glance", JSON.stringify(await js(`[...document.querySelectorAll('#day-strip button')].map((b) => b.textContent)`)) === JSON.stringify(["essay: tomorrow", "2 cards to review", "Today", "Focus 25"]));
+  const key = async (k) => { await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }))`); await wait(120); };
+  w.webContents.send("command", "quiz");
+  await wait(300);
+  check("a review starts with the question, the answer hidden, and focus on Show answer", (await js(`document.getElementById('quiz-q').textContent`)) === "What is Kp?" && (await js(`document.getElementById('quiz-a').hidden`)) && (await js(`document.activeElement.id`)) === "quiz-show");
+  await key("2");
+  check("no grade before the answer was seen", graded.length === 0);
+  await js(`document.getElementById('quiz-show').click()`);
+  await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, repeat: true }))`);
+  await key("1");
+  check("a held key grades nothing, a press grades once and moves on", JSON.stringify(graded) === '[["a","again"]]' && (await js(`document.getElementById('quiz-q').textContent`)) === "And Ki?", JSON.stringify(graded));
+  await js(`document.getElementById('quiz-show').click()`); await key("3");
+  check("a missed card comes round again at the end", (await js(`document.getElementById('quiz-q').textContent`)) === "What is Kp?");
+  await js(`document.getElementById('quiz-show').click()`); await key("2");
+  check("the review ends with what happened", (await js(`document.getElementById('quiz').hidden`)) && (await js(`bubble.textContent`)).startsWith("2 cards reviewed, 1 right the first time"), await js(`bubble.textContent`));
+  w.webContents.send("prefs", { focus: { start: Date.now(), end: Date.now() + 24.5 * 60000, on: "" } });
+  await wait(150);
+  check("a focus session shows the minutes left on the mascot", (await js(`document.getElementById('focus-badge').textContent`)) === "25m" && !(await js(`document.getElementById('focus-badge').hidden`)));
+  w.webContents.send("prefs", { focus: null });
   await js(`input.value = '/chats'; form.requestSubmit()`);
   await wait(200);
   check("typing /chats opens the dashboard on that tab instead of asking the model", opened.join() === "chats" && (await js(`input.value`)) === "");

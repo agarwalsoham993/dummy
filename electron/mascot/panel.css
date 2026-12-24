@@ -234,3 +234,12 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .chip:focus-
   button, select, textarea, .chip, .composer { border: 1px solid ButtonText; }
   button:focus-visible, select:focus-visible, textarea:focus-visible, #mascot:focus-visible { outline: 3px solid Highlight; }
 }
+
+/* My day: the strip over an empty chat, the review card, the minutes left on the mascot */
+#day-strip { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 10px; }
+#day-strip[hidden] { display: none; }
+#quiz { flex: none; }
+#quiz-q { font-weight: 600; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; outline: none; }
+#quiz-a { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; }
+#focus-badge { position: absolute; top: 0; left: 0; min-width: 22px; padding: 1px 5px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: 11px; font-weight: 700; text-align: center; pointer-events: none; }
+#focus-badge[hidden] { display: none; }

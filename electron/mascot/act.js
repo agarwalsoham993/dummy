@@ -100,7 +100,7 @@ async function doBatch(action) {
   stop.remove();
   if (r.error && !r.folder) { say(r.error, "error"); bubble.append(log); workEnd(true, log); return; }
   const n = (k) => r[k] ?? 0;
-  say(`${n("done")} done, ${n("failed")} failed, ${n("skipped")} skipped, ${n("left")} left.` + (r.paused ? " " + r.paused : r.stopped ? " Stopped: run /batch again to continue where it left off." : "") + (r.folder ? `\n\nResults are in ${r.folder}` : ""), n("failed") ? "error" : undefined);
+  say(`${n("done")} done, ${n("failed")} failed, ${n("skipped")} skipped, ${n("left")} left.` + (r.paused ? " " + r.paused : r.stopped ? " Stopped: run /batch again to continue where it left off." : "") + (r.folder ? `\n\nResults are in ${r.folder}` : "") + (r.note ? `\n\n${r.note}` : ""), n("failed") ? "error" : undefined);
   bubble.append(log); workEnd(n("failed") > 0 || !!r.paused, log);
 }
 

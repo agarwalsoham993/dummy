@@ -123,12 +123,12 @@ $("settings").addEventListener("click", () => window.dash.action("settings"));
 $("export").addEventListener("click", async () => { const r = await window.dash.action("export"); if (r?.message) $("state").textContent = r.message; });
 $("reset").addEventListener("click", async () => { if (confirm("Delete the request history this dashboard is built from? Your chats and keys are not touched.")) { await window.dash.action("reset"); load(); } });
 // ---------- tabs ----------
-const TABS = ["usage", "chats", "storage"], loaded = {};
+const TABS = ["usage", "day", "chats", "storage"], loaded = {};
 function show(tab) {
   if (!TABS.includes(tab)) tab = "usage";
   for (const t of TABS) { $("t-" + t).setAttribute("aria-selected", String(t === tab)); $("t-" + t).tabIndex = t === tab ? 0 : -1; $("p-" + t).hidden = t !== tab; }
   $("toast").textContent = "";
-  if (tab === "chats") loadChats(); else if (tab === "storage") loadStorage();
+  if (tab === "day") loadDay(); else if (tab === "chats") loadChats(); else if (tab === "storage") loadStorage();
   return tab;
 }
 $("tabs").addEventListener("click", (e) => { const b = e.target.closest("[role=tab]"); if (b) show(b.id.slice(2)); });
@@ -167,6 +167,32 @@ $("chat-delete-all").addEventListener("click", async () => {
   if (!confirm("Delete ALL saved chats? This cannot be undone.")) return;
   const x = await window.dash.action("delete-chats"); toast(x?.error || x?.message || "Deleted."); loadChats();
 });
+
+// ---------- my day ----------
+async function loadDay() {
+  const d = await window.dash.day().catch(() => null);
+  if (!d) return;
+  const openOnes = d.deadlines.filter((x) => !x.done), late = openOnes.filter((x) => x.late).length, today = d.days.at(-1);
+  $("day-kpis").replaceChildren(...[["Due", num(openOnes.length), late ? num(late) + " overdue" : "none overdue"], ["Cards to review", num(d.due), num(d.cards) + " in all"],
+    ["Focus today", today.n + " min", d.focus ? "a session is running" : num(d.days.slice(-7).reduce((a, x) => a + x.n, 0)) + " min in 7 days"], ["Streak", num(d.streak), d.streak === 1 ? "day" : "days in a row"]]
+    .map(([k, v, s]) => h("div", { class: "kpi" }, h("span", { textContent: k }), h("b", { textContent: v }), h("span", { textContent: s }))));
+  const act = (label, name, op, arg, ask) => { const b = h("button", { type: "button", textContent: label }); b.setAttribute("aria-label", `${label}: ${name}`);
+    b.addEventListener("click", async () => { if (ask && !confirm(ask)) return; const r = await window.dash.dayEdit(op, arg); toast(r?.error || ""); loadDay(); }); return b; };
+  $("day-list").replaceChildren(d.deadlines.length ? table(["What", "When", "", ""], d.deadlines.map((x) => [
+    h("span", { class: x.done ? "muted" : "" }, x.done ? "✓ " : "", x.what, x.src ? h("small", { class: "muted", textContent: " · " + x.src }) : null), x.when, x.late ? h("b", { textContent: x.words }) : x.words,
+    h("span", { class: "row-actions" }, act(x.done ? "Not done" : "Done", x.what, "done", x.id), act("Delete", x.what, "delete", x.id))])) : empty("No deadlines. Add one above, or run /batch → Deadlines on your course folder."));
+  chart(d.days.map((x) => ({ ...x, err: 0, tokens: 0 })), $("day-chart"), "minutes");
+  $("day-decks").replaceChildren(d.decks.length ? table(["Deck", { label: "Cards", num: 1 }, "Known well", ""], d.decks.map((x) => [x.name, num(x.n), bar(x.learned / x.n),
+    act("Delete", x.name, "delete-deck", x.name, `Delete the ${x.n} cards of “${x.name}” and their progress? This cannot be undone.`)])) : empty("No cards yet. Click “Make cards” under an answer, or run /batch → Flashcards."));
+}
+$("day-add").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const r = await window.dash.dayEdit("add", $("day-new").value);
+  toast(r?.error || r?.say || "");
+  if (!r?.error) $("day-new").value = "";
+  loadDay();
+});
+window.dash.onDay(() => !$("p-day").hidden && loadDay());
 
 // ---------- storage ----------
 const bytes = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : n >= 1e3 ? Math.round(n / 1e3) + " KB" : n + " B");
