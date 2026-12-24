@@ -5,7 +5,7 @@ on:
   push:
   workflow_dispatch:
   schedule:
-    - cron: "23 */4 * * *" # GitHub's Apple-silicon Macs are often all busy; asking again every few hours collects the missing proof when one is free
+    - cron: "23 */4 * * *" # asks again for a busy Apple-silicon Mac. GitHub runs schedules only from the DEFAULT branch: this does nothing until the file is on main
 jobs:
   mac:
     # Two kinds of Mac: Apple silicon and Intel. GitHub's Apple-silicon pool is often full ("job was not acquired"), the

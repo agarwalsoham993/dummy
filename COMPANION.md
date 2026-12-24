@@ -592,6 +592,14 @@ Measured idle on one laptop:
 
 `~/.cache/claude-companion/timings.log` records seconds per answer (no text) for diagnosing slow answers.
 
+## Ideas for later, best first
+
+1. **Answers checked for you**: type your answer in a review and let the model on this computer (Ollama) say what was missing. Needs a local model to stay free and private.
+2. **A week in review**: every Sunday, focus minutes, cards learned, what slipped, in five lines from `day.json` (no AI).
+3. **Search inside your documents**: `find the pdf that mentions Lyapunov`, with a small index on this computer. Costs disk space and a first run over your files, so it should be asked for, not on by default.
+4. **Watch a program's result**: start it through Dom (`run train.py and tell me`), so success or failure is known, not only that it ended.
+5. **Calendar file out**: export deadlines as `.ics`, so a phone can remind you too.
+
 ## Limits
 
 - Answers never fill in a password, card or other secret key from your details file, and a link whose address holds
