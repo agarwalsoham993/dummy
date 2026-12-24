@@ -4,7 +4,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Noti
 import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { watchClaude } from "./claude-watch.js";
 import { CACHE_DIR, CHATS_DIR, FEEDBACK_DIR, LOGS_DIR, log as writeLog, newRid, recentEvents } from "./companion-log.js";
 import { cleanNames, listenHooks, listenInstalled, listenState, resumeListening, startListening, stopListening, usableNames, calibrate } from "./companion-listen.js";
@@ -14,8 +14,9 @@ import { aggregate, advice, spendState, parseEvents, chatMarkdown, chatRow, walk
 import { describeLocal, parseLocal, runLocal } from "./companion-local.js";
 import { listGrants, revoke } from "./companion-grants.js";
 import { allowedFolder, startBatch, BATCH_TASKS, type BatchTask } from "./companion-batch.js";
+import { doTidy, downloadsDir, findFiles, parseFind, parseTidy, planTidy, sayPlan, undoTidy } from "./companion-files.js";
 import { dayEngine } from "./companion-day-run.js";
-import { dayFile, parseDay, recentFiles } from "./companion-day.js";
+import { dayFile, parseDay, recentFiles, sayWhen } from "./companion-day.js";
 import { soundPlaying, wakeVerdict } from "./companion-voice-guard.js";
 import { setPointerEnabled } from "./companion-pointer.js";
 import { abortAct, act, askApproval, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
@@ -538,7 +539,45 @@ function request(msg: object): Promise<unknown> {
 
 // the pending screenshot goes with this one question; `used` tells the page whether it was consumed
 // A short command Dom can do itself (volume, pause, timer...): done here, no model, no screenshot. null = not one.
-async function tryLocal(text: string): Promise<{ say: string; ai?: string; desc: string } | null> {
+/** Files found or named in an answer: chips to open or drag. */
+async function setFiles(paths: string[]) {
+  files = [];
+  for (const path of paths) try { files.push({ path, icon: await app.getFileIcon(path, { size: "normal" }) }); } catch {} // gone since: no chip
+  return files.map((f) => basename(f.path));
+}
+// find a file, tidy Downloads (companion-files.ts): names and dates only, nothing leaves the computer
+async function tryFiles(text: string): Promise<{ say: string; desc: string; files?: string[] } | null> {
+  const dir = (n: Parameters<typeof app.getPath>[0]) => { try { return app.getPath(n); } catch { return ""; } };
+  const find = parseFind(text), tidy = find ? null : parseTidy(text), home = homedir();
+  const downloads = downloadsDir(dir("downloads"), home); // without a desktop config the system names the HOME folder itself
+  if (find) {
+    const { hits, cut } = await findFiles(find, find.where ? [downloads] : [downloads, dir("documents"), dir("desktop"), dir("pictures"), dir("videos"), dir("music"), home].filter(Boolean));
+    writeLog("main", "find", { hits: hits.length, cut });
+    const names = await setFiles(hits.map((h) => h.path)), short = (p: string) => (p.startsWith(home + sep) ? "~" + p.slice(home.length) : p);
+    return { desc: "Find a file", files: names, say: hits.length
+      ? hits.map((h) => `- **${h.name.replace(/[*_`[\]]/g, " ")}**: ${short(dirname(h.path))}, ${sayWhen(h.at, false)}`).join("\n") + "\n\nClick a file below to open it, or drag it into another app."
+      : "I found no file like that by its name and date." + (cut ? " I stopped early because there are very many files." : "") + " Try one word from its name, or a different time." };
+  }
+  if (tidy === "undo") {
+    if (settings.permission === "manual" && (await askApproval(win, "Put the tidied files back where they were")) === "no") return { say: "Cancelled.", desc: "Undo tidy" };
+    const r = await undoTidy();
+    writeLog("main", "tidy", { undo: true, back: r?.back ?? 0 });
+    return { desc: "Undo tidy", say: !r ? "There is nothing to put back." : `Put ${r.back} file${r.back === 1 ? "" : "s"} back.` + (r.kept ? ` ${r.kept} stayed, because their old names are in use now.` : "") };
+  }
+  if (tidy) {
+    const plan = await planTidy(downloads, Date.now() + (process.env.COMPANION_DATA_DIR ? Number(process.env.COMPANION_TEST_SHIFT) || 0 : 0)).catch(() => null);
+    if (!plan?.moves.length) return { desc: "Tidy Downloads", say: "Your Downloads folder is already tidy (files from the last hour are left alone)." };
+    if ((await askApproval(win, sayPlan(plan))) === "no") return { desc: "Tidy Downloads", say: "Left as it is." }; // always asked, in every permission mode: these are your files
+    const r = await doTidy(plan);
+    writeLog("main", "tidy", r);
+    return { desc: "Tidy Downloads", say: `Moved ${r.moved} file${r.moved === 1 ? "" : "s"} into folders.` + (r.failed ? ` ${r.failed} could not be moved and stayed.` : "") + " Type *undo tidy* to put everything back." };
+  }
+  return null;
+}
+
+async function tryLocal(text: string): Promise<{ say: string; ai?: string; desc: string; files?: string[] } | null> {
+  const f = await tryFiles(text);
+  if (f) return f;
   const c = parseDay(text);
   if (c) {
     if (c.kind === "focus" && settings.permission === "manual" && (await askApproval(win, `Focus for ${c.mins} min (notifications are quiet meanwhile)`)) === "no") return { say: "Cancelled.", desc: "Focus session" };
@@ -1001,7 +1040,7 @@ function registerIpc() {
     buildMenu();
     try {
       const local = await tryLocal(question);
-      if (local && !local.ai) { lastAnswer = local.say; return { answer: local.say, filled: [], files: [], shotUsed: false }; }
+      if (local && !local.ai) { lastAnswer = local.say; return { answer: local.say, filled: [], files: local.files ?? [], shotUsed: false }; }
       return await askTracked(local?.ai ?? question); // "summarize my clipboard": the copied text goes to the model as the request
     } finally {
       release();
@@ -1057,7 +1096,7 @@ function registerIpc() {
     buildMenu();
     try {
       const local = await tryLocal(text);
-      if (local && !local.ai) return { say: local.say, done: [local.desc], skipped: [] };
+      if (local && !local.ai) return { say: local.say, done: [local.desc], skipped: [], files: local.files ?? [] };
       if (local?.ai) {
         const r = await askTracked(local.ai);
         return r.error ? { error: r.error } : { say: r.answer ?? "", done: [], skipped: [] };
@@ -1079,7 +1118,7 @@ function registerIpc() {
   // My day in the panel: the strip over an empty chat, and the review cards
   handleMascot("companion:day", () => day.strip());
   handleMascot("companion:quiz", (_event, id: unknown, g: unknown) => (id === undefined ? day.quiz() : day.grade(id, g)));
-  handleMascot("companion:is-command", (_event, text: unknown) => typeof text === "string" && Boolean(parseDay(text) || parseLocal(text, settings.name.split(" ")[0])));
+  handleMascot("companion:is-command", (_event, text: unknown) => typeof text === "string" && Boolean(parseDay(text) || parseFind(text) || parseTidy(text) || parseLocal(text, settings.name.split(" ")[0])));
   handleMascot("companion:screenshot", async () => (busy ? { error: "Still thinking." } : takeScreenshot()));
   onMascot("companion:clear-shot", () => (shot = null));
   // an image pasted into the box (Ctrl+V): it becomes the pending screenshot, the same as one from the picker

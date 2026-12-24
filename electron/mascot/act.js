@@ -138,6 +138,7 @@ async function doIt() {
   speak(lines.length ? lines.join("\n\n") : "I did not do anything: the AI planned no steps. Try saying what you want in other words, or look at the steps above.");
   bubble.append(log);
   workEnd(false, log);
+  showFiles(r.files ?? []);
   actions.hidden = false; // copy, read aloud and the feedback buttons, as after any answer
   speakBtn.textContent = "Read aloud";
 }

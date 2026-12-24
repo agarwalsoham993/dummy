@@ -241,6 +241,17 @@ Type them as they are; anything longer goes to the AI as before.
 The dashboard's **My day** tab (`/day`) edits all of it. Limits: 500 deadlines, 3,000 cards; reminders come while Dom is running; quiet notifications are GNOME only.
 Tests: `node scripts/day-smoke.mjs` (rules and engine, no window) and `npm run test:app` (the real app in a throwaway home folder on a virtual screen).
 
+## Files: find one, tidy Downloads (no AI)
+
+- **Find by what you remember**: `find the pdf about thermodynamics from last week`, `where is my resume document`, `find my latest screenshot`, `find photos from march`. Name a kind of file (pdf, document, slides,
+  spreadsheet, photo, screenshot, video, zip, file, download) and a word from its name or a time. Dom looks at **names and dates only**, never inside a file, for at most 4 seconds, and shows up to 5 as chips:
+  click to open, or drag one into another app. Hidden folders, code dependencies, links and `Confidential` folders are never entered, and files that run (scripts, installers) are never offered.
+- **`tidy my downloads`**: a card first shows what would move where (Documents, Slides, Spreadsheets, Images, Videos, Audio, Archives, Installers), in every permission mode. Exact copies (same size and same content) go to
+  `Duplicates` for you to delete. Files from the last hour, unfinished downloads, folders and unknown kinds stay. A move can never replace a file, and nothing is ever deleted.
+- **`undo tidy`** puts every file back, also after a crash half way or days later. Files you moved or deleted since stay as you left them; one whose old name is in use again stays in its new folder.
+
+Tests: `node scripts/files-smoke.mjs` and the real app in `npm run test:app`. Code: `electron/companion-files.ts`.
+
 ## Run on a folder (`/batch`)
 
 Type `/batch` in the chat: pick the folder with the files, a folder for the results, and what to make: **Summaries**, **Flashcards** or **Deadlines**

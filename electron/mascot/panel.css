@@ -243,3 +243,4 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .chip:focus-
 #quiz-a { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; }
 #focus-badge { position: absolute; top: 0; left: 0; min-width: 22px; padding: 1px 5px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: 11px; font-weight: 700; text-align: center; pointer-events: none; }
 #focus-badge[hidden] { display: none; }
+#actions .chip { white-space: nowrap; padding-inline: 10px; }
