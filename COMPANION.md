@@ -291,8 +291,8 @@ the permission prompts, the real microphone, the menu-bar icon, the login item a
 everything that can be checked on that Mac in one go and prints what to do by hand.
 
 The same features as Linux are built for a Mac. The proof machine is GitHub's `macos-latest` runner (`.github/workflows/mac.yml`, jobs `mac` and `install`, on every push).
-**GitHub's Mac runners were short of capacity while this was written**: most runs were cancelled with "job was not acquired" before they started, so the table says exactly which step has a green run (id) and which has none yet.
-A step with no green run id is built and tested on Linux only, and is not proven on a Mac.
+**Run 51686959685 is green in full**: every step of both jobs on Apple silicon (macOS 26) and Intel (macOS 15), with My day, Files, Watch and the `/` menu in it. GitHub's Macs are often all busy, and a job is then cancelled with
+"job was not acquired" before it starts; `gh run rerun <id> --failed` asks again for just those jobs. The last column lists what no hosted Mac can show.
 
 | Feature | How it works on a Mac | Green on the Mac runner (run id) | Not proven |
 |---|---|---|---|
