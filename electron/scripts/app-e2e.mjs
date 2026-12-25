@@ -62,7 +62,7 @@ try {
   await p.js(`document.getElementById('quiz-show').click()`); await wait(200); await p.shot("4-quiz");
   await p.js(`document.getElementById('quiz-good').click()`); await wait(400);
   // files: found by name in the throwaway home; tidy asks first, moves, and undoes
-  mkdirSync(join(home, "Documents")); mkdirSync(join(home, "Downloads"));
+  for (const d of ["Documents", "Downloads"]) mkdirSync(join(home, d), { recursive: true }); // macOS makes them itself
   writeFileSync(join(home, "Documents", "Kalman filter notes.pdf"), "x"); writeFileSync(join(home, "Downloads", "fresh.pdf"), "x");
   const ff = await say("find the pdf about kalman");
   check("a file is found by its name and offered as a chip", ff.includes("Kalman filter notes.pdf") && ff.includes("~/Documents") && (await p.js(`document.getElementById('files').innerText`)).includes("Kalman"), ff);
