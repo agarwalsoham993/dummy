@@ -1,18 +1,21 @@
-// The real app from end to end: main process, page and My day together, in a throwaway home folder on the virtual screen.
+// The real app from end to end: main process, page and My day together, in a throwaway home folder (Linux: on the virtual screen;
+// macOS: on the real one for about half a minute, as a Mac has no virtual screen).
 // Nothing is stubbed, no provider is set up, nothing leaves the computer. Run: npm run test:app   (SHOTS=<folder> also saves pictures)
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-if (process.platform !== "linux") { console.log("skipped: Linux only"); process.exit(0); }
+const mac = process.platform === "darwin";
+if (process.platform === "win32") { console.log("skipped: Linux and macOS only"); process.exit(0); }
 const here = import.meta.dirname, home = mkdtempSync(join(tmpdir(), "dom-app-")), data = join(home, "data"), port = 20000 + (process.pid % 20000);
 let bad = 0;
 const check = (n, ok, x = "") => { console.log(ok ? "  ok  " : "  FAIL", n, ok ? "" : x); if (!ok) bad++; };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-mkdirSync(join(home, ".config", "desktop-companion"), { recursive: true });
-writeFileSync(join(home, ".config", "desktop-companion", "companion.json"), JSON.stringify({ backend: "multi", providers: [], useNotes: false, vault: join(home, "none"), water: false, roam: false, reactClaude: false }));
+const conf = mac ? join(home, "Library", "Application Support", "desktop-companion") : join(home, ".config", "desktop-companion");
+mkdirSync(conf, { recursive: true });
+writeFileSync(join(conf, "companion.json"), JSON.stringify({ backend: "multi", providers: [], useNotes: false, vault: join(home, "none"), water: false, roam: false, reactClaude: false }));
 const app = spawn("sh", [join(here, "headless.sh"), join(here, "..", "node_modules", ".bin", "electron"), `--remote-debugging-port=${port}`, "--no-sandbox", join(here, "..", "dist", "companion.js")],
-  { env: { ...process.env, HOME: home, XDG_CONFIG_HOME: "", XDG_DATA_HOME: "", XDG_CACHE_HOME: "", COMPANION_DATA_DIR: data, COMPANION_TEST_SHIFT: String(2 * 3600e3) }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  { env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home, /* what macOS itself calls home */ XDG_CONFIG_HOME: "", XDG_DATA_HOME: "", XDG_CACHE_HOME: "", COMPANION_DATA_DIR: data, COMPANION_TEST_SHIFT: String(2 * 3600e3) }, stdio: ["ignore", "pipe", "pipe"], detached: true });
 let out = ""; for (const s of [app.stdout, app.stderr]) s.on("data", (c) => (out = (out + c).slice(-6000)));
 const attach = async (match) => {
   for (let i = 0; i < 80; i++) {

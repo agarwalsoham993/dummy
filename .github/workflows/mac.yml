@@ -87,6 +87,10 @@ jobs:
           npm run test:panel
           npm run test:dash
           npm run test:home
+      - name: The whole app, driven like a person would (real main process and windows, a throwaway home folder)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: npm run test:app
       - name: Install script syntax
         if: ${{ !cancelled() }}
         run: sh -n ../install.sh

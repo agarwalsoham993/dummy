@@ -21,6 +21,7 @@ step "Screenshot of the main display (Screen Recording prompt may appear)" npm r
 step "Global shortcuts register" npm run test:shortcuts
 step "Real clicks, typing, shortcut and scroll (Accessibility)" env MAC_EVENTS_REQUIRED=1 npm run test:mac-events
 step "Windows: Setup, chat, dashboard, home" sh -c 'npm run test:setup && npm run test:panel && npm run test:dash && npm run test:home'
+step "The whole app, driven like a person would" npm run test:app
 step "Control screen engine, instant commands, pointer" npm run test:act
 printf '\n%s passed, %s failed.\n\nOnly a person can check these (tick each):\n' "$pass" "$fail"
 cat <<'LIST'
