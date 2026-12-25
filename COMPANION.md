@@ -326,9 +326,10 @@ While it is on, whatever you type is done on your screen:
 
 1. Dom takes a screenshot and plans **every field it can see** that it has a value for (unknown ones are skipped
    and listed), plus a scroll if the form continues below.
-2. One card shows the whole plan with the exact values: **Approve all**, **Step by step** or **Cancel**.
-3. It clicks and types, scrolls, looks again and plans the next part, up to 8 times. After **Approve all** the later
-   parts run without new cards. A step that may submit, send or pay still asks: a form's submit button (checked in
+2. One card shows the whole plan with the exact values and, for each click, **a cut-out of your real screen with a ring on the
+   spot**: **Approve all**, **Step by step** or **Cancel**.
+3. It clicks and types, scrolls, looks again and plans the next part, up to 8 times. **Approve all** covers the screen you were
+   shown: if the next look wants to click, it asks once more with new cut-outs (scrolling does not ask). A step that may submit, send or pay still asks: a form's submit button (checked in
    the page, so a button called "Continue" counts), a click whose label says so, **Return/Enter**, and typed text
    that contains a newline.
 4. The bubble lists what was filled ("Email: …") and what was skipped.
@@ -364,7 +365,8 @@ spending another AI call on the same plan (a scroll at the bottom of a page, a c
 **Permission mode** (the selector under the chat input):
 - *Ask for each step*: a card per step.
 - *Approve the plan* (default): one overview card, then Approve all or step by step. Opening an app still asks.
-- *Auto*: no overview and no cards for filling, clicking, scrolling, opening apps or "Next"/"Back". **Only a submission asks**:
+- *Auto*: no overview and no cards for scrolling, typing, opening apps, or filling and clicking in Dom's own browser. **Clicks on your
+  screen ask once per look**, with the cut-outs. In Dom's browser only these ask: "Next"/"Back" once your own details are in the form, and a submission:
   a submit button (checked in the page), a label such as Submit/Send/Pay/Confirm, a Return outside a search box, or typed text
   with a newline. Return in a field whose label says search/find just starts the search.
 A request can run on over several pages or screens by itself ("fill the form and submit it"): each look plans what it can
@@ -441,11 +443,14 @@ Each card says why it appears, and the reason is logged too. A step needs its ow
   A new line in typed text presses Return, so it asks too.
 - **Handing something over** asks in every mode, on pages and on the screen: a click named share, publish, upload, transfer, allow,
   accept, grant, pair, connect, install, remove, reset, join, "turn on" and the like (`clickRisk` in `companion-act.ts`).
-- **A click that does not say what it is** ("the blue button", an unnamed icon, "OK", or a label not in Latin letters) asks when it is on the
-  screen, in every mode: there the name is the AI's own description and nothing can check it.
-- Opening an app asks except in Auto; "Next" and "Back" never ask in Auto.
-- **The limit:** on a web page Dom checks with the page what a click does. On the screen it cannot, so if the AI gives a Send button an
-  innocent name, Auto and "Approve all" would not catch it. For anything that matters use *Approve the plan* step by step, or *Ask for each step*.
+- **Every click on the screen asks, in every mode**, because there the button's name is only the AI's own description. The card shows a
+  cut-out of the real screenshot with a ring where the click would land (`cropAt` in `companion-image.ts`; shown on this computer only), so you
+  decide on what is there, not on what the AI calls it. One card covers the clicks of one look, never of the next one. If no cut-out can
+  be made the card says so. A name that says nothing ("the blue button", "OK", not in Latin letters) gets a second card of its own.
+- Opening an app asks except in Auto. In Auto, "Next" and "Back" on a web page do not ask until your own details have been filled in: from then on
+  they do, because they may send them.
+- **The limit:** the cut-out is from the moment Dom looked. If a window pops up between your answer and the click, the click lands on that
+  window. Check the ring, and use *Ask for each step* for anything that matters.
 - A card opens with the keyboard on **Deny**, so an Enter meant for the chat box approves nothing.
 - **Turning Control off ends the plan that is running**, at the next step, and nothing looks at the screen while Control is off.
 
@@ -500,7 +505,7 @@ alone can never do anything that matters**:
 **Other things that need a person, by design:** turning Control on (**a card every time**, whether you used the
 button, the tray, the shortcut or `--control`: it says that your whole screen is sent to your AI provider, and no answer in two minutes means no;
 then GNOME's own "Allow remote interaction" dialog, or the Accessibility permission on macOS); every step that can send, submit, pay, share or give
-access gets its own card even after "Approve all" (see *Permissions* for the limit on the screen; a plain Return is the one kind you can choose to "Always allow", and Setup takes that back); passwords, card numbers and one-time codes are never typed; screenshots go to the AI only
+access gets its own card even after "Approve all", and every click on your screen is shown to you as a cut-out first (see *Permissions*; a plain Return is the one kind you can choose to "Always allow", and Setup takes that back); passwords, card numbers and one-time codes are never typed; screenshots go to the AI only
 when you click the screenshot button or Control looks (never from voice alone); `/batch` is a typed command with a folder you
 choose; Dom opens no network port and never updates itself (an update is you running `install.sh`). **Not covered:** a program
 running as you on this computer can already do what you can, including pressing the shortcut: protect the account, not Dom.

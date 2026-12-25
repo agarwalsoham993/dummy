@@ -26,6 +26,15 @@ window.companion.onActCard((id, text, opts) => {
   if (form.hidden) setOpen(true);
   bubble.hidden = true; // room for the card
   actText.textContent = text; // textContent: model text is never run as HTML
+  // where the clicks would land, cut out of the real screenshot (shown here only, not sent anywhere)
+  document.getElementById("act-shots").replaceChildren(...(opts.shots ?? []).map((s) => {
+    const fig = document.createElement("figure"), pic = document.createElement("div"), ring = document.createElement("i");
+    const img = Object.assign(document.createElement("img"), { src: s.src, alt: `Your screen where Dom would click “${s.label}”` });
+    ring.style.left = s.x + "%"; ring.style.top = s.y + "%";
+    pic.append(img, ring);
+    fig.append(pic, Object.assign(document.createElement("figcaption"), { textContent: s.label }));
+    return fig;
+  }));
   actShownAt = Date.now();
   actYes.disabled = actAll.disabled = true; // visibly off for the first 0.6 s, so it is clear why a click does nothing
   setTimeout(() => {

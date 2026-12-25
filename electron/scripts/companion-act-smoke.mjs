@@ -192,7 +192,7 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     check("...and denying it did not submit", browser.pageInfo().title === "Continue form" && r.done.length === 1, JSON.stringify([browser.pageInfo().title, r]));
   }
 
-  // the screen: plan what is visible, scroll, look again; one "Approve all" covers every pass
+  // the screen: plan what is visible, scroll, look again; "Approve all" covers the clicks of the look it was given for
   const plans = [
     { say: "Filling what I can see.", more: true, actions: [{ do: "click", x: 400, y: 300, what: "Email" }, { do: "type", text: "{{name.full}}" },
       { do: "scroll", x: 500, y: 600, amount: 5 }] },
@@ -214,7 +214,7 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
   await closePageWindow();
   const r3 = await act("fill all the fields on the screen", { request: screenRequest, mascot: () => scr });
   const scrCards = await scr.webContents.executeJavaScript("window.cards");
-  check("screen: two passes, one card", asked.length === 2 && scrCards.length === 1, JSON.stringify({ asked, scrCards }));
+  check("screen: two passes, each asks for its own clicks (Approve all does not cover a screen nobody saw)", asked.length === 2 && scrCards.length === 2 && scrCards[1].includes("City"), JSON.stringify({ asked, scrCards }));
   check("screen: the second look knows what is filled", JSON.stringify(asked[1]) === JSON.stringify(["Email"]), JSON.stringify(asked));
   check("screen: clicked, typed and scrolled", JSON.stringify(fakeSent.map((m) => Object.keys(m)[0])) === JSON.stringify(["click", "type", "scroll", "click", "type"]), JSON.stringify(fakeSent));
   check("screen: summary pairs field and value", JSON.stringify(r3.done) === JSON.stringify(["Email: Test Person", "City: India"]), JSON.stringify(r3));
@@ -436,7 +436,7 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     setPermission("plan");
     if (wantLaunched) {
       check("open an app and play: three looks, launched once, the blind step dropped", seen.length === 3 && fakeLaunched.join() === APP_ID && r.done.length >= 3, JSON.stringify({ seen, fakeLaunched, r }));
-      check("...Auto asked nothing: not for the launch, and Return in a search box starts a search", cards.length === 0, JSON.stringify(cards));
+      check("...Auto asked only for the clicks on the screen, once per look: not for the launch, not for the search's Return", cards.length === 2 && cards[0].includes("Click “Search”") && cards[1].includes("Click “Play”"), JSON.stringify(cards));
       check("...later looks know what was already done", seen[1]?.includes("Open the app “Spotify”") && seen[2]?.some((d) => d.includes("Return")), JSON.stringify(seen));
       check("...the clicks and typing reached the screen helper after the launch", JSON.stringify(fakeSent.map((m) => Object.keys(m)[0])) === JSON.stringify(["click", "type", "key", "click"]), JSON.stringify(fakeSent));
     } else {
@@ -553,25 +553,59 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     }
   }
 
-  // Auto on the screen: Return outside a search box may submit (asks), "Next" only moves on (does not ask)
+  // Auto on the screen: every click asks, whatever the AI calls it (the first card is the plan, "all" in the stand-in);
+  // Return outside a search box asks on top of that; what clicks nothing does not ask
   for (const [what, acts, wantCards] of [
-    ["Return after a non-search field asks", [{ do: "click", x: 500, y: 100, what: "Full name" }, { do: "type", text: "x" }, { do: "key", name: "Return" }], 1],
-    ["a Next button does not ask", [{ do: "click", x: 500, y: 100, what: "Next" }], 0],
+    ["Return after a non-search field asks", [{ do: "click", x: 500, y: 100, what: "Full name" }, { do: "type", text: "x" }, { do: "key", name: "Return" }], 2],
+    ["a button the AI calls Next asks", [{ do: "click", x: 500, y: 100, what: "Next" }], 1],
     ["a Submit button asks", [{ do: "click", x: 500, y: 100, what: "Submit" }], 1],
     ["a Share button asks", [{ do: "click", x: 500, y: 100, what: "Share" }], 1],
     ["an Allow button asks", [{ do: "click", x: 500, y: 100, what: "Allow remote access" }], 1],
     ["a click the model only calls “the blue button” asks", [{ do: "click", x: 500, y: 100, what: "the blue button" }], 1],
-    ["an ordinary click does not ask", [{ do: "click", x: 500, y: 100, what: "Full name" }], 0],
+    ["a click with an innocent name asks", [{ do: "click", x: 500, y: 100, what: "Full name" }], 1],
+    ["a scroll does not ask", [{ do: "scroll", x: 500, y: 500, amount: 5 }], 0],
   ]) {
     const { setPermission } = await import("../dist/companion-act.js");
     setPermission("auto");
     const w3 = await standIn("false");
+    fakeSent.length = 0;
     registerAct(() => w3);
     await closePageWindow();
     await act("do it on the screen", { request: async () => planVia(JSON.stringify({ say: "x", more: false, actions: acts }), undefined), mascot: () => w3 });
     const cards = await cardsOf(w3);
     setPermission("plan");
     check(`Auto: ${what}`, cards.length === wantCards, JSON.stringify(cards));
+    if (wantCards === 1) check("...and denied, nothing reached the screen", fakeSent.length === 0, JSON.stringify(fakeSent));
+  }
+
+  // the card shows the real screen where the click would land, not only the AI's name for it: a red square stands at
+  // (800, 250) of the fake screenshot, and the AI calls it "Next"
+  {
+    const { setPermission } = await import("../dist/companion-act.js");
+    const { cropAt } = await import("../dist/companion-image.js");
+    const { nativeImage } = await import("electron");
+    const W = 1366, H = 768, px = Buffer.alloc(W * H * 4, 255);
+    for (let y = 182; y < 202; y++) for (let x = 1082; x < 1102; x++) px.writeUInt32LE(0xffff0000, (y * W + x) * 4); // BGRA red
+    const data = nativeImage.createFromBitmap(px, { width: W, height: H }).toPNG().toString("base64");
+    const redAt = (c) => { // is the pixel under the ring red?
+      const n = nativeImage.createFromDataURL(c.src), { width, height } = n.getSize(), b = n.toBitmap();
+      const i = (Math.min(height - 1, Math.round((c.y / 100) * height)) * width + Math.min(width - 1, Math.round((c.x / 100) * width))) * 4;
+      return b[i] < 60 && b[i + 1] < 60 && b[i + 2] > 200;
+    };
+    fakeHooks.shot = () => ({ mime: "image/png", data });
+    setPermission("auto");
+    const w = await standIn("(window.shots = opts.shots, false)");
+    await closePageWindow();
+    fakeSent.length = 0;
+    const r = await act("go on", { request: async () => planVia(JSON.stringify({ say: "x", actions: [{ do: "click", x: 800, y: 250, what: "Next" }] })), mascot: () => w });
+    const shots = await w.webContents.executeJavaScript("window.shots"), c = await cardsOf(w);
+    setPermission("plan");
+    fakeHooks.shot = undefined;
+    check("a card for a screen click carries the cut-out, with the ring on what is really there", shots?.length === 1 && redAt(shots[0]) && shots[0].label === "Next" && !c[0].includes("No picture"), JSON.stringify([shots?.length, c]));
+    check("...and Deny leaves it unclicked", fakeSent.length === 0 && r.skipped.some((x) => x.includes("not approved")), JSON.stringify(r));
+    const corners = [[0, 0], [1000, 1000], [0, 1000], [1000, 0]].map(([x, y]) => cropAt({ data }, x, y));
+    check("a click at the edge keeps its ring inside the cut-out", corners.every((k, i) => k && k.x >= 0 && k.x <= 100 && k.y >= 0 && k.y <= 100 && (i === 1 ? k.x > 95 && k.y > 95 : i === 0 ? k.x < 5 && k.y < 5 : true)), JSON.stringify(corners.map((k) => k && [k.x, k.y])));
+    check("a screenshot that cannot be read gives no cut-out (the card then says so)", cropAt({ data: "iVBORw0KGgo=" }, 500, 500) === null && cropAt({ data }, NaN, 5) === null);
   }
 
   // what a click's label says decides whether it needs a card of its own, in every mode
@@ -592,25 +626,26 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     check("a very long label is judged at once", Date.now() - t < 200, String(Date.now() - t));
   }
 
-  // a form over two pages in Auto: the fills and "Next" ask nothing, the second page is planned from a new look, and
-  // only the final Submit asks (denied here, so nothing is sent)
-  {
+  // a form over two pages in Auto: "Next" asks once your own details are in the form (it may send them) and not
+  // otherwise, the second page is planned from a new look, and the final Submit asks (denied here, so nothing is sent)
+  for (const mine of [true, false]) {
     const { setPermission } = await import("../dist/companion-act.js");
     setPermission("auto");
-    const w4 = await standIn("false");
+    const val = mine ? "{{name.full}}" : "Sam";
+    const w4 = await standIn('text.includes("Next")');
     let looks = 0, secondDone = null;
     const r = await act(`fill the form at ${url}wiz1 and submit it`, { request: async (msg) => {
       looks++;
       if (looks === 2) secondDone = msg.done;
       const ref = (n, role) => msg.page.fields.find((f) => f.name.includes(n) && (!role || f.role === role))?.ref;
-      const acts = looks === 1 ? { more: true, actions: [{ do: "fill", ref: ref("Full name"), value: "{{name.full}}" }, { do: "click", ref: ref("Next", "button") }, { do: "fill", ref: ref("Nickname"), value: "{{name.full}}" }] }
-        : { more: false, actions: [{ do: "fill", ref: ref("Email"), value: "{{name.full}}" }, { do: "click", ref: ref("Submit", "button") }] };
+      const acts = looks === 1 ? { more: true, actions: [{ do: "fill", ref: ref("Full name"), value: val }, { do: "click", ref: ref("Next", "button") }, { do: "fill", ref: ref("Nickname"), value: val }] }
+        : { more: false, actions: [{ do: "fill", ref: ref("Email"), value: val }, { do: "click", ref: ref("Submit", "button") }] };
       return planVia(JSON.stringify({ say: "x", ...acts }), msg.page);
     }, mascot: () => w4 });
     const cards = await cardsOf(w4);
     setPermission("plan");
-    check("what is sent for the second page names the fields done, never the values filled", Array.isArray(secondDone) && secondDone.some((d) => d.startsWith("Filled “Full name")) && !JSON.stringify(secondDone).includes("Test Person"), JSON.stringify(secondDone));
-    check("Auto, two-page form: two looks, only the final Submit asked", looks === 2 && cards.length === 1 && cards[0].includes("Submit") && browser.pageInfo().title === "Wizard 2" && r.done.length === 3, JSON.stringify({ looks, cards, title: browser.pageInfo().title, r }));
+    check("what is sent for the second page names the fields done, never the values filled", Array.isArray(secondDone) && secondDone.some((d) => d.startsWith("Filled “Full name")) && !JSON.stringify(secondDone).includes(mine ? "Test Person" : "Sam"), JSON.stringify(secondDone));
+    check(`Auto, two-page form with ${mine ? "your details: Next and Submit ask" : "nothing of yours: only Submit asks"}`, looks === 2 && cards.length === (mine ? 2 : 1) && cards.at(-1).includes("Submit") && (!mine || cards[0].includes("Next")) && browser.pageInfo().title === "Wizard 2" && r.done.length === 3, JSON.stringify({ looks, cards, title: browser.pageInfo().title, r }));
   }
 
   // Control turned off while GNOME's prompt is still open ends that helper (the prompt goes with it) and returns quickly

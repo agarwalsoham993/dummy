@@ -98,6 +98,22 @@ app.whenReady().then(async () => {
     check(`a card (${opts.overview ? "a whole plan" : text.includes("⚠") ? "with a warning" : "a plain step"}) puts the keyboard on Deny`, (await js(`document.activeElement.id`)) === "act-no", await js(`document.activeElement.id`));
     w.webContents.send("act-card", null, "");
   }
+  // a card for screen clicks shows the cut-outs, the page's own rules let them load, and the buttons stay in reach
+  {
+    const { nativeImage } = await import("electron");
+    const src = nativeImage.createFromBitmap(Buffer.alloc(328 * 98 * 4, 200), { width: 328, height: 98 }).toDataURL();
+    const shots = Array.from({ length: 6 }, (_, i) => ({ src, x: 50, y: 50, label: `${i + 1}. <b>Email</b>` }));
+    w.webContents.send("act-card", "c2", "1. Click “Email”", { overview: true, shots }); await wait(750);
+    const s = await js(`(() => { const seen = (id) => { const a = document.getElementById(id).getBoundingClientRect(), b = document.getElementById('act').getBoundingClientRect(); return Math.round(Math.min(a.bottom, b.bottom, innerHeight) - Math.max(a.top, b.top)); }; const im = [...document.querySelectorAll('#act-shots img')], no = document.getElementById('act-no').getBoundingClientRect(), ring = document.querySelector('#act-shots i').getBoundingClientRect(), pic = im[0].getBoundingClientRect();
+      return { n: im.length, ok: im.every((x) => x.naturalWidth === 328), focus: document.activeElement.id, text: seen('act-text'), pics: seen('act-shots'), reach: no.bottom <= innerHeight && no.height > 0, html: document.querySelectorAll('#act-shots b').length,
+        centred: Math.abs(ring.left + ring.width / 2 - pic.left - pic.width / 2) < 2 && Math.abs(ring.top + ring.height / 2 - pic.top - pic.height / 2) < 2 }; })()`);
+    check("a card shows a picture for each click, with the plan readable, Deny in reach and focused, and no label run as HTML (short window)", s.n === 6 && s.text >= 20 && s.pics >= 80 && s.ok && s.focus === "act-no" && s.reach && s.html === 0 && s.centred, JSON.stringify(s));
+    w.webContents.send("act-card", null, ""); await wait(50);
+    check("the input box and its draft are back after the card", await js(`document.getElementById('form').getBoundingClientRect().height > 40 && input.value.length > 0`));
+    w.webContents.send("act-card", "c3", "Open the app", {}); await wait(100);
+    check("the next card does not keep the old pictures", (await js(`document.querySelectorAll('#act-shots img').length`)) === 0);
+    w.webContents.send("act-card", null, "");
+  }
   // the "/" menu: filters as you type, arrows and Enter, a gap is left for you to fill, Escape closes only the menu
   const type = async (t) => { await js(`input.focus(); input.value = ${JSON.stringify(t)}; input.dispatchEvent(new Event('input', { bubbles: true }))`); await wait(60); };
   const press = async (k) => { await js(`input.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }))`); await wait(120); };

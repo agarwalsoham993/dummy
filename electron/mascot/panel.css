@@ -144,6 +144,14 @@ body.busy .dot { background: var(--accent); }
 .card-label { font-size: calc(12px * var(--ts, 1)); color: var(--muted); margin-bottom: 3px; }
 #act-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; }
 #act.overview #act-text { max-height: 260px; font-size: calc(12.5px * var(--ts, 1)); line-height: 1.55; }
+/* cut-outs of the screen where the clicks would land, with a ring on the exact spot */
+#act-shots { flex: 0 1 auto; min-height: 84px; max-height: 210px; overflow-y: auto; margin-top: 8px; display: grid; gap: 8px; }
+#act-shots:empty { display: none; }
+#act-shots figure { margin: 0; }
+#act-shots div { position: relative; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; }
+#act-shots img { display: block; width: 100%; }
+#act-shots i { position: absolute; box-sizing: border-box; width: 22px; height: 22px; margin: -11px 0 0 -11px; border: 3px solid var(--accent); border-radius: 50%; box-shadow: 0 0 0 1.5px #fff, inset 0 0 0 1.5px #fff; }
+#act-shots figcaption { font-size: calc(11.5px * var(--ts, 1)); color: var(--muted); overflow-wrap: anywhere; }
 .card-buttons { display: flex; gap: 6px; justify-content: flex-end; margin-top: 9px; }
 
 /* ---------- composer ---------- */
@@ -182,6 +190,12 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .chip:focus-
 #act { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 #act .card-label, #act .card-buttons { flex: none; }
 #act-text { flex: 1 1 auto; min-height: 40px; }
+/* a waiting card gets the room: nobody may be left with the buttons but not what they approve. The input box (nothing can
+   be sent meanwhile; its draft stays) steps aside and the conversation shrinks first */
+#panel:has(#act:not([hidden])) #form { display: none; }
+#panel:has(#act:not([hidden])) #log { flex: 1 100 auto; min-height: 0; }
+#act:not([hidden]) { min-height: 130px; margin-bottom: 12px; }
+#act:has(figure) { min-height: 230px; }
 
 /* ---------- permission mode + usage dial ---------- */
 .meta { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; }

@@ -13,7 +13,7 @@ import { createInterface } from "node:readline";
 import * as browser from "./browser/window.js";
 import { log as writeLog, newRid } from "./companion-log.js";
 import { allow, grantKey, isAllowed, noteApproval, shouldOffer } from "./companion-grants.js";
-import { shrinkImage, thumbOf, sameScreen } from "./companion-image.js";
+import { shrinkImage, thumbOf, sameScreen, cropAt, type Crop } from "./companion-image.js";
 import { showPointer, hidePointer } from "./companion-pointer.js";
 import { matchInstant, type LastScroll } from "./companion-instant.js";
 
@@ -54,11 +54,13 @@ let waiting: { id: string; finish: (d: Decision) => void } | null = null;
 
 // One card. The overview card lists the whole plan: "all" runs it (steps that may submit still ask), "yes" goes
 // step by step, "no" cancels. A step card: "yes" or "no".
-function approve(mascot: BrowserWindow | null, text: string, overview = false, offer = ""): Promise<Decision> {
+// `shots`: cut-outs of the real screenshot where the clicks land. On the screen the label is only the AI's word for a
+// button, so this is what the person decides on.
+function approve(mascot: BrowserWindow | null, text: string, overview = false, offer = "", shots: (Crop & { label: string })[] = []): Promise<Decision> {
   if (!mascot) return Promise.resolve("no");
   const id = randomUUID(); // the page can only answer the card it was shown
   mascot.showInactive();
-  mascot.webContents.send("act-card", id, text, { overview, offer });
+  mascot.webContents.send("act-card", id, text, { overview, offer, shots });
   return new Promise((resolve) => {
     const timer = setTimeout(() => finish("no"), APPROVE_WAIT);
     const finish = (yes: Decision) => {
@@ -74,7 +76,7 @@ function approve(mascot: BrowserWindow | null, text: string, overview = false, o
 /** What the card says before Control turns on, whichever way it was asked for (button, tray, shortcut, --control). */
 export const controlCard = (mode: Permission, os: Os = OS) => "Take control of your screen: click, type and scroll in your apps, until you turn Control off.\n" +
   "⚠ Each request then sends a picture of your whole screen to your AI provider as it is: personal details in it are not hidden." +
-  (mode === "auto" ? "\n⚠ Permission mode is Auto: ordinary steps run without a card. Steps that may send, pay, share or give access still ask." : "") +
+  (mode === "auto" ? "\n⚠ Permission mode is Auto: typing, scrolling and opening apps run without a card. Clicks on your screen ask once per look, with a picture of each spot." : "") +
   (os === "linux" ? "\nGNOME asks next: turn on “Allow remote interaction” and click Share." : "");
 
 /** One approval card, for actions that are not part of a plan (a local command in "Ask for each step" mode). */
@@ -466,7 +468,9 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
   // text that contains a newline (which presses Return).
   const submitRefs = new Set<number>();
   // Auto: "Next" and "Back" only move through a form, they are not the submission
-  const navOnly = (step: Step) => mode === "auto" && step.do === "click" && /^(next( step| page)?|back|previous)$/i.test((onPage ? label(step.ref) : step.what ?? "").trim());
+  // (pages only: there the label is the page's own; and not once your details were typed, which "Next" may send)
+  const navOnly = (step: Step, all: Step[] = []) => onPage && mode === "auto" && step.do === "click" && !personalTyped && !all.some((s) => s.personal) &&
+    /^(next( step| page)?|back|previous)$/i.test(label(step.ref).trim());
   const infoOf = new Map<number, SubmitInfo>(); // page: what each planned click would do (from the page itself)
   const searchRefs = new Set<number>(); // page: clicks that only run a search (GET): no card
   let personalTyped = false; // something filled from the user's details: a GET would put it in the address
@@ -474,7 +478,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
   const riskWhy = (step: Step, all: Step[] = []): { code: string; text: string } | null => {
     if (step.do === "launch") return mode === "auto" ? null : { code: "launch", text: "This opens an app on your computer." };
     if (step.do === "click") {
-      if (navOnly(step)) return null;
+      if (navOnly(step, all)) return null;
       const lab = onPage ? label(step.ref) : step.what ?? "";
       if (onPage && searchRefs.has(step.ref!)) return null;
       if (onPage && submitRefs.has(step.ref!)) {
@@ -514,6 +518,16 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
   const mode = permission; // fixed for this request
   let all = mode === "auto"; // "Approve all" covers every later pass too
   let waited = 0;
+  let shot: { mime: string; data: string } | null = null; // the screenshot the current plan was made from
+  /** Cut-outs for the clicks among these steps, and a line for the card when one could not be made. */
+  const shotsOf = (list: Step[]) => {
+    const clicks = onPage ? [] : list.filter((s) => s.do === "click");
+    const shots = clicks.flatMap((s) => {
+      const c = shot && cropAt(shot, s.x!, s.y!);
+      return c ? [{ ...c, label: (list.length > 1 ? `${list.indexOf(s) + 1}. ` : "") + (s.what || "?") }] : [];
+    });
+    return { shots, note: shots.length < clicks.length ? "\n⚠ No picture of where this clicks: the name is only the AI's word for it." : "" };
+  };
   let lookThumb: Uint8Array | null = null; // a tiny copy of the last look, to tell whether the screen changed
   const quick = !url && !onPage && screenSession ? matchInstant(text, OS, lastScroll) : null; // instant commands run in control mode only
   let fixed = 0; // ms spent in the engine's own settle waits (HIDE_MS and the like)
@@ -576,6 +590,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
           }
         }
         lookThumb = thumb;
+        shot = image;
         p(`look${pass}`, `Looked at your screen (${secs(t)} s)`, "ok");
         if (gone()) { skipped.push(stopped()); break; } // Sleep during the capture: the image is never handed to the brain
         t = Date.now();
@@ -609,18 +624,22 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
       }
 
       // ---- one card for the whole pass (unless "Approve all" was given earlier) ----
-      if (!all && mode !== "manual" && steps.length > 1 && !steps.every((x) => x.instant)) {
+      // Clicks on the screen are approved look by look, in every mode: nothing but a person can tell what is really under
+      // them, so an earlier "Approve all" (or Auto) does not cover a screen nobody has seen yet.
+      let passAll = all && (onPage || !steps.some((s) => s.do === "click"));
+      if (!passAll && mode !== "manual" && steps.length > 1 && !steps.every((x) => x.instant)) {
         const t = Date.now();
         const list = steps.map((s, i) => `${i + 1}. ${describe(s)}${risky(s, steps) ? "  ⚠ may submit or send (asks again)" : s.do === "launch" ? "  (asks again)" : ""}`).join("\n");
         const head = (plan.say ? plan.say + "\n\n" : "") +
           (pass ? `More of the form (part ${pass + 1}). This look sent a new screenshot, which shows what was typed so far.\n` : "");
-        const d = await approve(ctx.mascot(), head + list, true);
+        const pics = shotsOf(steps);
+        const d = await approve(ctx.mascot(), head + list + pics.note, true, "", pics.shots);
         waited += Date.now() - t;
         if (d === "no") {
           skipped.push(pass ? "Stopped before the rest of the form." : "Cancelled before any step ran.");
           break;
         }
-        all = d === "all";
+        all = passAll = d === "all";
       }
 
       // ---- run it ----
@@ -683,13 +702,14 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
         const remembered = isAllowed(gk); // "Always allow" was chosen before for exactly this
         if (remembered) log("card", { code: "remembered", kind: step.do, decision: "skipped" });
         const inert = step.instant === true && mode !== "manual"; // a command the user typed word for word and that cannot send or pay
-        if (!remembered && !inert && (!all || askedAsRisky || (step.do === "launch" && mode !== "auto"))) { // Approve all does not cover opening an app; Auto does
+        if (!remembered && !inert && (!passAll || askedAsRisky || (step.do === "launch" && mode !== "auto"))) { // Approve all does not cover opening an app; Auto does
           if (hidden) ctx.mascot()?.showInactive();
           hidden = false;
           const t = Date.now();
-          const d = await approve(ctx.mascot(), card, false, shouldOffer(gk) ? (step.do === "launch" ? `opening ${step.app ?? "this app"}` : "Return in this kind of box") : "");
+          const pics = shotsOf([step]);
+          const d = await approve(ctx.mascot(), card + pics.note, false, shouldOffer(gk) ? (step.do === "launch" ? `opening ${step.app ?? "this app"}` : "Return in this kind of box") : "", pics.shots);
           waited += Date.now() - t;
-          log("card", { code: why?.code ?? (all ? "approve-all" : "step"), kind: step.do, decision: d });
+          log("card", { code: why?.code ?? (passAll ? "approve-all" : "step"), kind: step.do, decision: d });
           if (gk && d !== "no") { if (d === "always") allow(gk); else noteApproval(gk); }
           if (d === "no") {
             skipped.push(`${card} (not approved; stopped here)`);
@@ -725,7 +745,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
               // that has become a submit control then gets its own card, even after "Approve all"
               // a click already approved as a submit has no check; a plain click is checked after the scroll and guarded
               // against submitting during the click itself (see clickRef)
-              const verify = askedAsRisky || navOnly(step) || searchRefs.has(step.ref!) ? undefined : async (run: <T>(fn: string) => Promise<T>) => {
+              const verify = askedAsRisky || navOnly(step, steps) || searchRefs.has(step.ref!) ? undefined : async (run: <T>(fn: string) => Promise<T>) => {
                 await fakeHooks.afterScroll?.(run); // test-only: the page changes while the element is scrolled into view
                 try {
                   const info = await run<SubmitInfo>(SUBMIT_INFO);

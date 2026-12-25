@@ -13,6 +13,24 @@ export function shrinkImage(png: Buffer, maxWidth = SHOT_WIDTH): { mime: string;
   return jpg.length < png.length ? { mime: "image/jpeg", data: jpg.toString("base64") } : { mime: "image/png", data: png.toString("base64") };
 }
 
+export type Crop = { src: string; x: number; y: number }; // x, y: where the click lands inside the cut-out, in %
+
+/** The piece of a screenshot around a planned click (0-1000 scale), for the approval card. Null when it cannot be cut. */
+export function cropAt(img: { data: string }, x: number, y: number): Crop | null {
+  try {
+    const n = nativeImage.createFromBuffer(Buffer.from(img.data, "base64"));
+    const { width: W, height: H } = n.getSize();
+    if (n.isEmpty() || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    const w = Math.min(W, Math.round(W * 0.24)), h = Math.min(H, Math.round(w * 0.3)); // the same part of the screen at any size
+    const px = Math.max(0, Math.min(1, x / 1000)) * (W - 1), py = Math.max(0, Math.min(1, y / 1000)) * (H - 1);
+    const left = Math.round(Math.max(0, Math.min(W - w, px - w / 2))), top = Math.round(Math.max(0, Math.min(H - h, py - h / 2)));
+    if (w < 8 || h < 8) return null;
+    return { src: n.crop({ x: left, y: top, width: w, height: h }).toDataURL(), x: ((px - left) / w) * 100, y: ((py - top) / h) * 100 };
+  } catch {
+    return null;
+  }
+}
+
 // "Did the screen change?": a tiny grey copy of a screenshot. The same idea as Freefall's change gate (MIT, see
 // THIRD_PARTY.md): when the next look is the same picture, another model call would plan the same thing again.
 const THUMB_W = 64, THUMB_H = 40;

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
 <title>Dom</title>
 <link rel="stylesheet" href="art.css">
 <link rel="stylesheet" href="claude/claude-art.css">
@@ -71,9 +71,10 @@
       <div id="act" class="card" role="alertdialog" aria-labelledby="act-label" aria-describedby="act-text" hidden>
         <div id="act-label" class="card-label">Dom wants to:</div>
         <div id="act-text"></div>
+        <div id="act-shots" tabindex="0" role="group" aria-label="Where the clicks would land on your screen"></div>
         <div class="card-buttons">
           <button id="act-no" type="button" class="chip">Deny (stop)</button>
-          <button id="act-all" type="button" class="chip accent" hidden title="Run every step; anything that may submit or send still asks">Approve all</button>
+          <button id="act-all" type="button" class="chip accent" hidden title="Run every step in this list; anything that may submit or send still asks, and so do clicks on the next screen">Approve all</button>
           <button id="act-always" type="button" class="chip" hidden title="Stop asking for this routine step. Remove it any time in Setup">Always allow</button>
           <button id="act-yes" type="button" class="chip accent">Approve</button>
         </div>
