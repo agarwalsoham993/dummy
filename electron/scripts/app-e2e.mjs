@@ -72,6 +72,8 @@ try {
   const c2 = await card(), d2 = await deny();
   check("the shortcut's --control asks the same way", c2.includes("Take control of your screen") && d2 === '["Control stays off.","false"]', JSON.stringify([c2, d2]));
   again.kill();
+  const off = await p.js(`window.companion.act("click Save").then((r) => r.error)`), off2 = await p.js(`window.companion.act("click Save https:// ").then((r) => r.error)`);
+  check("with Control off the main process refuses to act on the screen, whatever the page asks", off.includes("Control is off") && off2.includes("Control is off"), JSON.stringify([off, off2]));
   // files: found by name in the throwaway home; tidy asks first, moves, and undoes
   for (const d of ["Documents", "Downloads"]) mkdirSync(join(home, d), { recursive: true }); // macOS makes them itself
   writeFileSync(join(home, "Documents", "Kalman filter notes.pdf"), "x"); writeFileSync(join(home, "Downloads", "fresh.pdf"), "x");

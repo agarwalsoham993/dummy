@@ -425,11 +425,14 @@ export const screenModeOn = () => Boolean(screenSession);
 
 // ---------- the plan ----------
 
+/** The web address a request names: it then uses Dom's own browser, not the screen. */
+export const urlIn = (text: string) => text.match(/https?:\/\/[^\s"'<>]+/)?.[0];
+
 export async function act(text: string, ctx: ActContext): Promise<{ say: string; answer?: string; done: string[]; skipped: string[] } | { error: string }> {
   const t0 = Date.now();
   const rid = (currentRid = newRid());
   const gen = actGen; // taken before anything is awaited: a Sleep during the page open must stop the action too
-  const url = text.match(/https?:\/\/[^\s"'<>]+/)?.[0];
+  const url = urlIn(text);
   // started under Control: turning Control off (here or in GNOME's bar) ends the plan too, it never opens a helper of its own
   const session = url ? null : screenSession;
   const gone = () => gen !== actGen || (session !== null && screenSession !== session);

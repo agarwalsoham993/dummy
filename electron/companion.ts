@@ -20,7 +20,7 @@ import { dayEngine } from "./companion-day-run.js";
 import { dayFile, parseDay, recentFiles, sayWhen } from "./companion-day.js";
 import { soundPlaying, wakeVerdict } from "./companion-voice-guard.js";
 import { setPointerEnabled } from "./companion-pointer.js";
-import { abortAct, act, askApproval, controlCard, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
+import { abortAct, act, askApproval, controlCard, registerAct, screenModeOn, setPermission, setScreenMode, urlIn } from "./companion-act.js";
 import {
   addKey, fetchModels, hasSecret, isFirstRun, listKeys, loadSettings, readKey, readSecret, removeKey, renameKey, saveSecret,
   saveSettings, TEXT_SCALE, updateKey, type Backend, type Settings,
@@ -1162,7 +1162,7 @@ function registerIpc() {
         return r.error ? { error: r.error } : { say: r.answer ?? "", done: [], skipped: [] };
       }
       // the page decides from its own copy of the switch; this side decides for real: no Control, no look at the screen
-      if (!screenModeOn() && !/https?:\/\//.test(text)) return { error: "Control is off, so nothing was done. Turn it on and try again." };
+      if (!screenModeOn() && !urlIn(text)) return { error: "Control is off, so nothing was done. Turn it on and try again." };
       const r = await act(text, { request, mascot: () => win, progress: (e) => win?.webContents.send("act-progress", e) });
       if ("error" in r) return r;
       // keep the exchange in the chat, so the history and the feedback form can see what was asked and done
