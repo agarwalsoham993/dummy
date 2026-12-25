@@ -69,7 +69,10 @@ const check = (label, ok, detail = "") => {
 };
 
 async function run() {
-  const server = createServer((q, r) => r.end(q.url === "/continue" ? CONTINUE_FORM : q.url === "/dynamic" ? DYNAMIC_FORM : q.url === "/swap" ? SWAP_FORM : q.url === "/pointer" ? POINTER_FORM : q.url === "/noguard" ? NOGUARD_FORM : q.url === "/sleep" ? (abortAct(), "ok") : q.url === "/sleepform" ? SLEEP_FORM : q.url === "/dest" ? DEST_FORM : q.url === "/valid" ? VALID_FORM : q.url.startsWith("/results") ? "<!doctype html><title>Results</title>ok" : q.url === "/gsearch" ? searchForm("get") : q.url === "/psearch" ? searchForm("post") : q.url === "/gsearch-pw" ? searchForm("get", "<input type=password name=p>") : q.url === "/wiz1" ? WIZ1 : q.url === "/wiz2" ? WIZ2 : q.url === "/formact" ? FORMACT_FORM : q.url === "/stop" ? STOP_FORM : FORM)).listen(0, "127.0.0.1");
+  // no form at all: plain buttons whose own script could send what was typed
+  const SCRIPT_FORM = `<!doctype html><title>Script form</title><label>Full name <input id=n></label>` +
+    ["Back", "Previous", "Next", "Carry on"].map((b) => `<button type=button onclick="document.title='SENT '+n.value">${b}</button>`).join("");
+  const server = createServer((q, r) => r.end(q.url === "/continue" ? CONTINUE_FORM : q.url === "/dynamic" ? DYNAMIC_FORM : q.url === "/script" ? SCRIPT_FORM : q.url === "/swap" ? SWAP_FORM : q.url === "/pointer" ? POINTER_FORM : q.url === "/noguard" ? NOGUARD_FORM : q.url === "/sleep" ? (abortAct(), "ok") : q.url === "/sleepform" ? SLEEP_FORM : q.url === "/dest" ? DEST_FORM : q.url === "/valid" ? VALID_FORM : q.url.startsWith("/results") ? "<!doctype html><title>Results</title>ok" : q.url === "/gsearch" ? searchForm("get") : q.url === "/psearch" ? searchForm("post") : q.url === "/gsearch-pw" ? searchForm("get", "<input type=password name=p>") : q.url === "/wiz1" ? WIZ1 : q.url === "/wiz2" ? WIZ2 : q.url === "/formact" ? FORMACT_FORM : q.url === "/stop" ? STOP_FORM : FORM)).listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   const url = `http://127.0.0.1:${server.address().port}/`;
 
@@ -251,7 +254,7 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const w = await standIn('!text.includes("Proceed")');
     const r = await act(`fill my name at ${url}dynamic`, { request: async (msg) => {
       const ref = (n, role) => msg.page.fields.find((f) => f.name.includes(n) && (!role || f.role === role))?.ref;
-      return planVia(JSON.stringify({ say: "ok", actions: [{ do: "fill", ref: ref("Full name"), value: "{{name.full}}" }, { do: "click", ref: ref("Proceed", "button") }] }), msg.page);
+      return planVia(JSON.stringify({ say: "ok", actions: [{ do: "fill", ref: ref("Full name"), value: "Sam" }, { do: "click", ref: ref("Proceed", "button") }] }), msg.page);
     }, mascot: () => w });
     const c = await cardsOf(w);
     check("a button that turns into a submit mid-plan asks before the click", c.length === 2 && !c[0].includes("asks again") && c[1].includes("Proceed") && c[1].includes("⚠"), JSON.stringify(c));
@@ -646,6 +649,23 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     setPermission("plan");
     check("what is sent for the second page names the fields done, never the values filled", Array.isArray(secondDone) && secondDone.some((d) => d.startsWith("Filled “Full name")) && !JSON.stringify(secondDone).includes(mine ? "Test Person" : "Sam"), JSON.stringify(secondDone));
     check(`Auto, two-page form with ${mine ? "your details: Next and Submit ask" : "nothing of yours: only Submit asks"}`, looks === 2 && cards.length === (mine ? 2 : 1) && cards.at(-1).includes("Submit") && (!mine || cards[0].includes("Next")) && browser.pageInfo().title === "Wizard 2" && r.done.length === 3, JSON.stringify({ looks, cards, title: browser.pageInfo().title, r }));
+  }
+
+  // once your own details are in a page, any button may send them (its script can, without a form): each asks, whatever it
+  // is called and also after "Approve all"; with nothing of yours in it, moving on does not ask in Auto
+  for (const [mode, name, val, wantAsk] of [["auto", "Back", "{{name.full}}", true], ["auto", "Previous", "{{name.full}}", true], ["auto", "Next", "{{name.full}}", true],
+    ["auto", "Carry on", "{{name.full}}", true], ["plan", "Carry on", "{{name.full}}", true], ["auto", "Back", "Sam", false], ["auto", "Carry on", "Sam", false]]) {
+    const { setPermission } = await import("../dist/companion-act.js");
+    setPermission(mode);
+    const w = await standIn("false");
+    await act(`fill it in at ${url}script`, { request: async (msg) => {
+      const ref = (n, role) => msg.page.fields.find((f) => f.name.includes(n) && (!role || f.role === role))?.ref;
+      return planVia(JSON.stringify({ say: "x", actions: [{ do: "fill", ref: ref("Full name"), value: val }, { do: "click", ref: ref(name, "button") }] }), msg.page);
+    }, mascot: () => w });
+    const c = (await cardsOf(w)).filter((x) => x.startsWith("Click")), title = browser.pageInfo().title;
+    setPermission("plan");
+    check(`${mode}: “${name}” ${wantAsk ? "asks once your details are in the page, and Deny sends nothing" : "does not ask with nothing of yours in the page"}`,
+      wantAsk ? c.length === 1 && title === "Script form" : c.length === 0 && title === "SENT Sam", JSON.stringify([c, title]));
   }
 
   // Control turned off while GNOME's prompt is still open ends that helper (the prompt goes with it) and returns quickly

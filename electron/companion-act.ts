@@ -469,7 +469,8 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
   const submitRefs = new Set<number>();
   // Auto: "Next" and "Back" only move through a form, they are not the submission
   // (pages only: there the label is the page's own; and not once your details were typed, which "Next" may send)
-  const navOnly = (step: Step, all: Step[] = []) => onPage && mode === "auto" && step.do === "click" && !personalTyped && !all.some((s) => s.personal) &&
+  const mineIn = (step: Step, all: Step[]) => personalTyped || all.slice(0, Math.max(0, all.indexOf(step))).some((s) => s.personal); // your details are in the page by then
+  const navOnly = (step: Step, all: Step[] = []) => onPage && mode === "auto" && step.do === "click" && !mineIn(step, all) &&
     /^(next( step| page)?|back|previous)$/i.test(label(step.ref).trim());
   const infoOf = new Map<number, SubmitInfo>(); // page: what each planned click would do (from the page itself)
   const searchRefs = new Set<number>(); // page: clicks that only run a search (GET): no card
@@ -485,7 +486,12 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
         const i = infoOf.get(step.ref!);
         return { code: i?.method === "post" ? "submit-post" : "submit", text: `This submits a form${i?.host ? " (" + (i.method ?? "post").toUpperCase() + " to " + i.host + ")" : ""}.` };
       }
-      return clickRisk(lab, onPage);
+      const risk = clickRisk(lab, onPage);
+      // a page's own script can send what was filled in from any button, with no form submission to see: not without a yes
+      if (!risk && onPage && mineIn(step, all) && /button|link|menuitem/i.test(fields.find((f) => f.ref === step.ref)?.role ?? "button")) {
+        return { code: "may-send", text: "It may send the details just filled in from your file." };
+      }
+      return risk;
     }
     if (step.do === "key" && /^(Return|Enter)$/i.test(step.name ?? "")) {
       const i = all.indexOf(step);

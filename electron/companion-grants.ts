@@ -7,7 +7,7 @@ import { CACHE_DIR } from "./companion-log.js";
 
 const FILE = () => join(CACHE_DIR, "permissions.json");
 const OFFER_AFTER = 2; // approvals of the same routine step before "Always allow" is offered (never granted silently)
-const HARD = /^(submit|submit-post|submit-label|late-submit|return-compose|newline|hand-over|vague-click)$/; // reason codes that always ask
+const HARD = /^(submit|submit-post|submit-label|late-submit|return-compose|newline|hand-over|vague-click|may-send)$/; // reason codes that always ask
 
 type Store = { allow: string[]; seen: Record<string, number> };
 let cache: Store | null = null;

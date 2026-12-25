@@ -366,7 +366,7 @@ spending another AI call on the same plan (a scroll at the bottom of a page, a c
 - *Ask for each step*: a card per step.
 - *Approve the plan* (default): one overview card, then Approve all or step by step. Opening an app still asks.
 - *Auto*: no overview and no cards for scrolling, typing, opening apps, or filling and clicking in Dom's own browser. **Clicks on your
-  screen ask once per look**, with the cut-outs. In Dom's browser only these ask: "Next"/"Back" once your own details are in the form, and a submission:
+  screen ask once per look**, with the cut-outs. In Dom's browser only these ask: any button or link once your own details are in the page, and a submission:
   a submit button (checked in the page), a label such as Submit/Send/Pay/Confirm, a Return outside a search box, or typed text
   with a newline. Return in a field whose label says search/find just starts the search.
 A request can run on over several pages or screens by itself ("fill the form and submit it"): each look plans what it can
@@ -447,8 +447,9 @@ Each card says why it appears, and the reason is logged too. A step needs its ow
   cut-out of the real screenshot with a ring where the click would land (`cropAt` in `companion-image.ts`; shown on this computer only), so you
   decide on what is there, not on what the AI calls it. One card covers the clicks of one look, never of the next one. If no cut-out can
   be made the card says so. A name that says nothing ("the blue button", "OK", not in Latin letters) gets a second card of its own.
-- Opening an app asks except in Auto. In Auto, "Next" and "Back" on a web page do not ask until your own details have been filled in: from then on
-  they do, because they may send them.
+- **Once your own details are filled into a web page, every button or link on it asks**, also after "Approve all" and also "Next" and "Back": a page's script
+  can send them from any button. Before that, "Next" and "Back" do not ask in Auto.
+- Opening an app asks except in Auto.
 - **The limit:** the cut-out is from the moment Dom looked. If a window pops up between your answer and the click, the click lands on that
   window. Check the ring, and use *Ask for each step* for anything that matters.
 - A card opens with the keyboard on **Deny**, so an Enter meant for the chat box approves nothing.
