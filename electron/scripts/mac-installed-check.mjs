@@ -70,6 +70,19 @@ const flip = (on) => run("home.html", `window.home.autostart(${on}).then(() => n
 check("'Start when I sign in' stays on, and macOS lists Dom", (await flip(true)) === true && btm().includes("com.clawd.companion"), btm().slice(0, 1500));
 check("...and switches off again", (await flip(false)) === false);
 
+// The menu-bar icon: a real click on it, then a real click on an item of the menu it opens.
+const menu = async (item) => {
+  const p = spawnSync(py, [join(import.meta.dirname, "mac-menubar.py"), pids(), item], { timeout: 60000 });
+  console.log("       " + (p.stdout + " " + p.stderr).trim().replace(/\n/g, " | ")); await wait(1500);
+  return p.status === 0;
+};
+await fetch(`http://127.0.0.1:${port}/json/close/${(await page("home.html")).id}`); await wait(1000);
+const gone = !(await pages()).some((t) => t.url.includes("home.html"));
+check("a click on the menu-bar icon opens its menu, and 'Show the panel' there does it", gone && (await menu("Show the panel")) && (await page("home.html", 30)));
+check("'Quit' in that menu quits Dom", (await menu("Quit")) && !pids(), pids());
+open(); await wait(4000); // running again, for the update step
+check("and it starts again afterwards", pids());
+
 // Whose Accessibility permission counts for the click helper? A copy of the app (its own id, no permission given) starts the same
 // Python that the test's own shell can start. macOS must judge the helper by the app that started it. Nothing is granted or reset.
 const probe = join(homedir(), "Applications", "DomProbe.app"), out = join(tmpdir(), "dom-probe.json");
