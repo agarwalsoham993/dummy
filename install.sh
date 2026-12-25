@@ -180,7 +180,9 @@ else
   pb NSAppleEventsUsageDescription "Dom controls Spotify or Music and the dark mode switch when you ask." string
   if [ -f "$BASE/icons/clawd.icns" ]; then cp "$BASE/icons/clawd.icns" "$BUNDLE/Contents/Resources/clawd.icns"; pb CFBundleIconFile clawd.icns string; fi
   mkdir -p "$BUNDLE/Contents/Resources/app"
-  node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ name: "clawd", productName: "Dom", version: "1.0.0", main: process.argv[2] }) + "\n")' "$BUNDLE/Contents/Resources/app/package.json" "$EL/dist/companion.js"
+  # through a starter file: Electron reads "main" as relative, even an absolute path; the name is the one companion.ts sets, for one settings folder
+  printf '%s\n' '{ "name": "desktop-companion", "version": "1.0.0", "main": "main.mjs" }' >"$BUNDLE/Contents/Resources/app/package.json"
+  node -e 'require("fs").writeFileSync(process.argv[1], `import ${JSON.stringify(require("url").pathToFileURL(process.argv[2]).href)};\n`)' "$BUNDLE/Contents/Resources/app/main.mjs" "$EL/dist/companion.js"
   xattr -cr "$BUNDLE" 2>/dev/null || true
   codesign --force --deep --sign - "$BUNDLE" >/dev/null 2>&1 || say "(could not sign the app; if macOS refuses to open it, right-click it and choose Open)"
   say ""
