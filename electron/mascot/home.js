@@ -13,4 +13,4 @@ window.home.get().then(show);
 window.home.onState(show);
 $("power").addEventListener("click", () => window.home.power($("power").getAttribute("aria-checked") !== "true"));
 $("autostart").addEventListener("change", (e) => window.home.autostart(e.target.checked));
-for (const id of ["chat", "settings", "quit"]) $(id).addEventListener("click", () => window.home.go(id));
+for (const id of ["chat", "dashboard", "settings", "quit"]) $(id).addEventListener("click", () => window.home.go(id));

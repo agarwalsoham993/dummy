@@ -1,6 +1,7 @@
 // The wake-word listener (pii/listen.py): its own process, started only when "Listen for my name" is on and the
 // local recogniser is installed. Audio never leaves the computer; the only thing that comes back is the name heard.
-import { PY } from "./platform.js";
+import { OS, PY } from "./platform.js";
+import { startTap, stopTap } from "./companion-tap.js";
 import { execFile, spawn, type ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { existsSync, readdirSync } from "node:fs";
@@ -49,7 +50,26 @@ let retry: NodeJS.Timeout | null = null;
 let onWake: (name: string) => void = () => {};
 let onState: () => void = () => {};
 
-const set = (s: ListenState) => { if (s !== state) { state = s; onState(); } };
+// macOS has no arecord: the app captures the microphone (companion-tap.ts) and writes the audio to the listener's fd 3
+const useTap = OS === "darwin";
+const spawnArgs = (names: string[], model: string) => ["-B", script, "serve", "--names", names.join(","), "--libs", libs, "--model", model, ...(useTap ? ["--audio-fd", "3"] : [])];
+const spawnOpts = { stdio: (useTap ? ["pipe", "pipe", "ignore", "pipe"] : ["pipe", "pipe", "ignore"]) as ["pipe", "pipe", "ignore"] };
+/** Sends the microphone to `child` until stopTap(). Resolves with an error text if the microphone could not be opened. */
+export function feedMicrophone(child: ChildProcessByStdio<Writable, Readable, null>) {
+  const audio = child.stdio[3] as Writable | undefined;
+  audio?.on("error", () => {});
+  return startTap((chunk) => { if (audio && !audio.destroyed && audio.writableLength < 64_000) audio.write(chunk); }); // a slow listener drops audio, never piles it up
+}
+const set = (s: ListenState) => {
+  if (s === state) return;
+  state = s;
+  onState();
+  if (!useTap) return;
+  if (s === "listening" && proc) { // the microphone is open exactly while the name is being listened for
+    const mine = proc;
+    void feedMicrophone(mine).then((r) => { if (r.error && r.error !== "stopped" && proc === mine) { proc = null; mine.kill(); set("error"); } });
+  } else stopTap();
+};
 export const listenState = () => state;
 
 export function listenHooks(wake: (name: string) => void, changed: () => void) {
@@ -61,7 +81,7 @@ function spawnListener() {
   const model = modelDir();
   if (!want.length || !model) return set("missing");
   set("starting");
-  const child = spawn(PY, ["-B", script, "serve", "--names", want.join(","), "--libs", libs, "--model", model], { stdio: ["pipe", "pipe", "ignore"] });
+  const child = spawn(PY, spawnArgs(want, model), spawnOpts);
   proc = child;
   child.stdin.on("error", () => {});
   child.on("error", () => { // python3 could not start: "exit" never comes
@@ -94,12 +114,13 @@ export function calibrate(names: string[], ms = 10_000): Promise<{ heard?: strin
   const model = modelDir();
   if (!model || !listenInstalled()) return Promise.resolve({ error: "The local listener is not installed yet." });
   return new Promise((resolve) => {
-    const child = spawn(PY, ["-B", script, "serve", "--names", names.join(","), "--libs", libs, "--model", model], { stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(PY, spawnArgs(names, model), spawnOpts);
     let done = false;
     const end = (r: { heard?: string; error?: string }) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      if (useTap) stopTap();
       try { child.stdin.write('{"quit": true}\n'); child.stdin.end(); } catch {}
       setTimeout(() => child.kill(), 500).unref();
       resolve(r);
@@ -110,8 +131,9 @@ export function calibrate(names: string[], ms = 10_000): Promise<{ heard?: strin
     child.on("exit", () => end({ error: "The listener stopped (is the microphone free?)." }));
     createInterface({ input: child.stdout }).on("line", (line) => {
       try {
-        const m = JSON.parse(line) as { wake?: string; error?: string };
-        if (m.wake) end({ heard: m.wake }); else if (m.error) end({ error: m.error });
+        const m = JSON.parse(line) as { ready?: boolean; wake?: string; error?: string };
+        if (m.ready && useTap) void feedMicrophone(child).then((r) => { if (r.error && r.error !== "stopped") end({ error: r.error }); });
+        else if (m.wake) end({ heard: m.wake }); else if (m.error) end({ error: m.error });
       } catch {}
     });
   });

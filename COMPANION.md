@@ -10,8 +10,23 @@
 It needs git, Node 20+ and Python 3.9+ (a Mac with Homebrew and a Windows with winget get them added; on Linux it tells you what to install).
 It puts everything in `~/.clawd` (Windows: `%LOCALAPPDATA%\Dom`), builds the app there, and adds **Dom** to your apps: Applications on a Mac,
 the Start menu on Windows, the app grid on Linux. Nothing is installed system-wide and nothing needs sudo, except one optional step on Ubuntu 24.04+
-(the installer asks first). Run the same line again to update. To remove it: `... | sh -s -- --uninstall` (Windows: `$env:CLAWD_UNINSTALL=1` before the line); your chats and settings stay.
+(the installer asks first). Run the same line again to update. To remove it, see **Removing Dom** below.
 Change the branch name in the address to `main` once this is merged.
+
+## Removing Dom
+
+Two steps, so nothing is deleted by surprise. Use the same address as the install line, with `sh -s -- <flag>`:
+
+| Command | What goes | What stays |
+|---|---|---|
+| `... \| sh -s -- --uninstall` (Windows: `$env:CLAWD_UNINSTALL=1` before the line) | The app (`~/.clawd`, `~/Applications/Dom.app` or the Start menu entry), the launcher, the "start when I sign in" entry, and on Linux the four GNOME shortcuts Dom added (your own shortcuts stay) | Your settings, saved API keys, chats, feedback, voice model and caches |
+| `... \| sh -s -- --purge` (Windows: `$env:CLAWD_PURGE=1`) | Everything above **and** all Dom saved: `~/.config/desktop-companion` (settings and encrypted keys; Mac: `~/Library/Application Support/desktop-companion`), `~/.local/share/claude-companion` (chats, feedback, voice model), `~/.cache/claude-companion` (usage, answer cache, notes copy, Dom's own agy/Claude/Codex sessions) | Your notes folder, anything in a `Confidential` folder, and the sign-ins of the `claude`, `codex` and `agy` programs themselves (they belong to those programs) |
+
+Things the script cannot do alone:
+- **Ubuntu 24.04+ sandbox rule.** If you allowed it during install, the uninstall offers to remove `/etc/apparmor.d/desktop-companion-*` (it needs your password; with no terminal it prints the exact command).
+- **Linux keyring.** Delete the entry "desktop-companion Safe Storage" in *Passwords and Keys* if you want no trace. It no longer protects anything once the data is gone. (A Mac purge removes it from Keychain itself and resets Dom's Screen Recording, Microphone and Automation permissions.)
+- **Ollama and the free-tier accounts** are not Dom's: remove them with their own tools and delete any API key you created at the provider.
+- Dom keeps nothing outside the folders above. To check after a purge: `ls ~/.clawd ~/.config/desktop-companion ~/.local/share/claude-companion ~/.cache/claude-companion` should find none of them.
 
 **Using it like a background app.** Open Dom from your apps: a small panel shows with an On/Off switch (Off = only the tray or menu-bar icon runs, nothing else),
 **Start when I sign in**, Settings and Quit. Starting at sign-in is off until you switch it on, and then it starts quietly with no panel.
@@ -20,20 +35,20 @@ Click the tray or menu-bar icon (Windows, macOS) or open Dom again (Linux) to br
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | Chat with Gemini API keys, model order, usage dial | yes | yes | yes |
-| agy and Claude Code brains (sandboxed) | yes | no | no |
+| agy, Claude Code and Codex brains (sandboxed: bwrap on Linux, `sandbox-exec` on a Mac) | yes | yes | no |
 | Screenshot for the next question | yes | yes (asks for Screen Recording once) | yes |
 | Form filling in Dom's own browser | yes | yes | yes |
-| Control screen (mouse and keyboard on any app) | yes | no | no |
-| Wake word ("Hey Claude") | yes | no | no |
+| Control screen (mouse and keyboard on any app) | yes (GNOME portal) | yes (needs the Accessibility permission; one monitor) | no |
+| Wake word ("Hey Claude") | yes (`arecord`) | yes (Dom's own microphone page; asks for Microphone) | no |
 | Open apps by name | yes | yes | yes |
 | Pause / next / what's playing | any MPRIS player | Spotify, Music | one play/pause key (it toggles), next, previous; no "what's playing" |
 | Volume, mute | yes | yes | steps of 2% by key press; mute toggles |
 | Dark / light mode | GNOME | yes | yes |
 | Timers and reminders | work even if Dom is closed | only while Dom runs (it can start at sign-in) | same as Mac |
 | Speak answers | speech-dispatcher | `say` | built-in Windows voice |
-| Global keys | GNOME shortcuts | Cmd+Alt+C / V / S | Ctrl+Alt+C / V / S |
+| Global keys | GNOME shortcuts: Super+Shift+C / V / S / X | Cmd+Option+C / V / S / X | Ctrl+Alt+C / V / S |
 
-macOS and Windows were written against their documented commands and are checked by tests that assert exactly which command would run; they have not been run on a real Mac or PC yet. Feedback from there is welcome (use the Feedback button).
+The Mac column is checked on a real Mac runner on every push (`.github/workflows/mac.yml`, see the macOS section for exactly what that proves and what it cannot). Windows was written against its documented commands and is checked by tests that assert which command would run; it has not been run on a real PC yet. Feedback from there is welcome (use the Feedback button).
 
 
 A small mascot that floats on the desktop and answers questions from your Obsidian vault.
@@ -43,7 +58,7 @@ The model reads a copy of the notes outside `Confidential/`, with the values fro
 
 1. `pii/brain.py` copies every note outside `Confidential/` into a cache, replacing your personal details with `{{key}}` names.
 2. For each question it picks the few notes that share the question's rarer words and puts them, plus a list of all note names, in the prompt.
-3. The Antigravity CLI (`agy`) runs inside `bwrap` and stays running between questions. It sees no files of yours at all, only the prompt.
+3. The Antigravity CLI (`agy`) runs inside `bwrap` (on a Mac: `sandbox-exec`, see the macOS section) and stays running between questions. It sees no files of yours at all, only the prompt.
 4. The reply comes back with `{{key}}` names; local code fills in the values for display. If the reply names a note it was not given, that note is sent and the question asked once more.
 
 Speed: about 3-4 s per answer (8 s when the follow-up runs). The first question after start-up waits for `agy` to warm up (~10 s). A fresh `agy` session starts every 6 questions so prompts stay small.
@@ -69,7 +84,7 @@ Sprout, an original character (`electron/mascot/art.js`, `art.css`). Open `elect
 
 ## Set up
 
-Needs Linux, `bwrap`, `xdg-dbus-proxy`, Python 3, Node 22, and one of: a signed-in `agy`, Claude Code, or a Gemini API key.
+Needs Python 3, Node 22, and one of: a signed-in `agy`, Claude Code, or a Gemini API key. On Linux also `bwrap` and `xdg-dbus-proxy`; macOS uses its own `sandbox-exec`.
 
 Put your details in `~/Obsidian/Main/Confidential/Severity1/details.json` (flat JSON, for example
 `{"name.full": "…", "email.primary": "…", "phone.primary": "…", "dob": "YYYY-MM-DD"}`).
@@ -130,6 +145,179 @@ or the panel by its header) and remembers where you left it.
   personal details on screen are not hidden.** Works with the Gemini API and Claude Code brains; agy is text only.
 - Under an answer: **Copy**, and **Read aloud** (local `spd-say`; the text goes over stdin, nothing leaves the laptop).
 
+## Several providers at once
+
+In Setup choose **Several providers at once** and connect any of: agy, Claude Code, Codex (all three on Linux and macOS, not Windows), Gemini API,
+OpenRouter, Cohere and Ollama (a model on this computer). The list order is the priority. For each request Dom uses the first provider that can do the job:
+enabled, has a key, can read a screenshot when one is attached (agy and Codex are text only; voice input is Gemini only).
+If it fails (quota, overload, bad key, no answer in time) the next one answers, and the failed one goes to the back for a
+while (2 minutes after a quota error, 10 after "no credit", an hour after a rejected key) so the next questions do not wait
+on it again. A bad request (400) is not retried elsewhere. A provider that answers sees the chat history in the prompt, because
+a different one may answer next time.
+
+**Provider usage** (Setup, when this mode is on) shows per provider: requests, errors and tokens today and in total, how often it
+answered as a backup, its average speed and whether it is paused. OpenRouter also shows its own spend and the credit left (read
+from its key endpoint). Counts are kept on this computer in `usage.json` (no text). Keys for OpenRouter and Cohere are stored
+encrypted with the system keyring and are never shown again.
+
+**Dashboard.** Settings → **Open dashboard** opens a separate window (created on click, gone when closed; no background work).
+It shows requests, success rate, tokens, typical and slow times, a per-day chart, each provider's state with on/off and order,
+credits and spend (OpenRouter reports real spend and remaining balance; Gemini shows today's request count; subscriptions and
+Cohere have no per-token balance to show, so there is a link to each billing page), models used, and error analysis with plain hints.
+It is built from `events.jsonl` in the cache folder: one line per provider attempt with counts, timings and error text only,
+never questions or answers; the file stays under 600 KB. **Export CSV** and **Clear history** are in the window.
+
+**Chats and Storage tabs.** The same window has a **Chats** tab (search inside questions and answers, a 14-day chart, Export as
+Markdown, Delete, Delete all) and a **Storage** tab (size of chats, feedback, voice model, notes copy, logs, request history, brain
+sign-ins; open or clear what is safe to clear). Open them from the tray (Dashboard…), the home window, Settings, or by typing
+`/dashboard`, `/chats`, `/storage` or `/settings` in the chat box. `details.json` is deliberately not shown or edited there.
+
+**Pasting.** Ctrl+V of an image in the chat box attaches it like a screenshot. Pasted text of 500 characters or more stays out of
+the box as a `[Pasted text #1 · N chars]` chip and the full text goes with the question (up to 20,000 characters).
+
+## No subscription needed (free-first)
+
+Setup opens with **No subscription needed**: links to get each free key, plain limits, and one button, **Use the free setup**, that turns on
+Gemini, OpenRouter, Cohere and Ollama in that order and leaves Claude Code, Codex and agy off (add them in Setup only if you already have them).
+New installs start this way. Order of use: the first provider in your list that can do the job; a failed one goes to the back for a while.
+
+| Provider | What you need | Limit (from the provider's own docs, read 2026-12-15) |
+|---|---|---|
+| Gemini API | free key, aistudio.google.com/apikey | Google sets and changes it; **not verified here**, AI Studio shows yours |
+| OpenRouter | free key; Dom asks for `openrouter/free` (its router over free models) | 50 requests a day without credit, 1,000 a day after buying credit |
+| Cohere | trial key | 20 requests a minute, 1,000 a month; trial keys are for testing, not commercial use |
+| Ollama | install from ollama.com, `ollama pull llama3.2` | none; slower; works offline and on a Mac |
+
+**Ollama** (`pii/providers.py`): Dom finds it at `127.0.0.1:11434` (`COMPANION_OLLAMA_URL` changes it in tests), lists installed models (`/api/tags`) and
+asks each whether it has `vision` (`/api/show`); a screenshot only goes to a model that does. It is **always the last fallback**, whatever the saved
+order, so Dom still answers on a plane or when every free quota is used.
+
+**Cost guard.** Only OpenRouter can charge, and only for a model without `:free`. Dom reads the cost each answer reports, adds it up per day and
+per month, and skips OpenRouter once a cap is reached (default **$0.50 a day, $5 a month**; change in Setup > Providers; 0 means never spend). The next
+provider answers. The dashboard shows spend against the cap and "PAUSED". One request can overshoot a cap by its own cost. Free models never count.
+Clear cache keeps the spend record, so it cannot be used to lift a cap. A different model per task is already possible through the per-task order
+(`routing`); not exposed in Setup.
+
+## What data Dom uses and why
+
+| Data | Where | Why | Leaves the computer? |
+|---|---|---|---|
+| Your question, recent turns | chat file `~/.local/share/claude-companion/chats/` (redacted, 0600) | so a follow-up makes sense | Yes, to the provider that answers: the last turns (6,000 characters; only the newest 2 answers in full, older ones cut to 300) or a summary |
+| Chat summaries | in the chat file | cheaper than resending old turns | Made by the small Gemini model (needs a Gemini key) |
+| Your notes | redacted copy in the cache folder | answer about you | Only when the question is about you, and then only the matching paragraphs: up to 4 notes, 1,800 characters each, 6,000 in all (before: up to 6,000 each, 10,000 in all) |
+| Answer cache | `cache/answers.json` (0600) | the same prompt is answered once: 200 entries, 7 days; never with a screenshot, in Setup's Test, or for time-bound or "give me something new" questions | No. Cleared by **Clear cache** |
+| Usage and spend | `usage.json`, `events.jsonl` | dashboard, caps | No (counts and timings, never text) |
+| Screenshot | not kept | the Screen button and Control | Yes, as it is (not redacted), with that one question |
+| Voice | not kept | Speak | Yes, to Gemini |
+| Folder runs | files you choose; results and `.dom-batch.json` in the folder you choose | /batch | Yes: up to 24,000 characters of each file (redacted) to the provider that answers |
+| Keys | system keyring (Electron safeStorage: Keychain on a Mac) | sign in to providers | Only to their own provider |
+| Your details file | read by `pii/pii.py` only | hide and fill personal details | Never: only `{{placeholders}}` leave |
+| `Confidential/` folders | never opened, listed or searched, by chat or folder runs | | No |
+
+Free tiers can use what you send to improve their products (Google says so for its free Gemini tier; check each provider's terms: I did not verify OpenRouter's
+or Cohere's data terms). With only Ollama nothing leaves the computer.
+
+**Measured on synthetic data** (`npm run bench:ctx`, fake provider, tokens estimated as characters / 4, not a real tokenizer):
+a question that needs 4 of 6 long notes and a 10-turn chat: prompt **15,375 -> 10,977 characters (-29%)**, about 3,843 -> 2,744 tokens.
+40 questions drawn from 10 distinct ones: **40 -> 10 requests** with the cache (a real person's repeat rate will differ; not measured on real use).
+
+## Finding out what Dom can do
+
+Type `/` in the chat box for a menu of everything Dom does itself; keep typing to filter (`/tidy`, `/quiz`), arrows and Enter choose, Escape closes it. An entry with `…` goes into the box for you to finish.
+`help` or `what can you do` lists it all. A test (`scripts/menu-smoke.mjs`) checks that every command in that list is really understood.
+
+## My day: deadlines, focus, flashcards
+
+Three things that help you get through a day, all kept in one local file (`day.json`, mode 600, next to your chats). No AI and no network, except where noted.
+Type them as they are; anything longer goes to the AI as before.
+
+- **Deadlines.** `essay due friday 5pm`, `lab report is due on 12 jan`, `project demo due in 3 weeks`, `8/1` (day/month). Dom always answers with the full date, so
+  a misread one is easy to spot. It reminds you the day before and two hours before (or at 9:00 the day before and that morning when you gave no time). `what's due` lists them,
+  `done with essay` ticks one off; if two fit, it does not guess.
+- **Focus.** `focus 25`, `focus 50 on thermodynamics` (1 to 180 minutes), `stop focus`. Dom sits down and works next to you: no strolling, no water reminders, minutes left on its badge.
+  On GNOME notification banners are off until the end. The way back is set up before anything changes: a system timer turns them on again even if Dom is killed, and Quit, Sleep and
+  *stop focus* do it at once. If you had them off already, Dom leaves them alone. A deadline that falls inside the session is named at the start.
+- **Flashcards with spaced repetition.** Click **Cards** under an answer (or type `make cards from that`): the AI turns that answer into cards (one request, the same privacy rules as a question).
+  Or type `card: question = answer`. `quiz me` shows a question; you check yourself: **Again** (1), **Got it** (2) or **Easy** (3), Escape stops. A card you know comes back after 1, 3, 7, 16, 35, 90 and
+  180 days, a missed one the same round and again tomorrow. At most 15 new cards a day, so a big import does not bury you.
+- **`today`** (or `where was I`): what is due this week, cards waiting, focus minutes, your last chat and recent file names (from GNOME's own recent list; nothing under a `Confidential` folder).
+- **It feeds itself.** A `/batch` run with **Flashcards** puts its cards in your deck, one with **Deadlines** adds the dates that are still ahead: point it at a course folder once and Dom has the term.
+
+The dashboard's **My day** tab (`/day`) edits all of it. Limits: 500 deadlines, 3,000 cards; reminders come while Dom is running; quiet notifications are GNOME only.
+Tests: `node scripts/day-smoke.mjs` (rules and engine, no window) and `npm run test:app` (the real app in a throwaway home folder on a virtual screen).
+
+## Watch something for me (no AI)
+
+- **A program**: `tell me when train.py finishes`, `tell me when blender is done`. Dom finds it among **your own running programs** by its exact name or the script it runs, and tells you when it ends and how long it ran.
+  It can see that a program ended, not whether it worked. If nothing by that name is running, the sentence goes to the AI as usual.
+- **A download**: `tell me when my download is done` (unfinished files of Chrome, Firefox and Safari in your Downloads folder).
+- **A web page**: `watch https://uni.edu/grades for results` tells you when that word appears; without `for …` it tells you which lines are new (lines that are only numbers, dates or times do not count).
+  https only, a look every 15 minutes, for 14 days at most, and it survives a restart. The site gets an ordinary visit from your address without your sign-in, so pages behind a login cannot be watched; pages drawn by a
+  script have no text to compare, and Dom says so.
+- `what are you watching`, `stop watching`, `stop watching blender`. Eight at most. A timer runs only while something is watched. Code: `electron/companion-watch.ts`, tests: `node scripts/watch-smoke.mjs`.
+
+## Files: find one, tidy Downloads (no AI)
+
+- **Find by what you remember**: `find the pdf about thermodynamics from last week`, `where is my resume document`, `find my latest screenshot`, `find photos from march`. Name a kind of file (pdf, document, slides,
+  spreadsheet, photo, screenshot, video, zip, file, download) and a word from its name or a time. Dom looks at **names and dates only**, never inside a file, for at most 4 seconds, and shows up to 5 as chips:
+  click to open, or drag one into another app. Hidden folders, code dependencies, links and `Confidential` folders are never entered, and files that run (scripts, installers) are never offered.
+- **`tidy my downloads`**: a card first shows what would move where (Documents, Slides, Spreadsheets, Images, Videos, Audio, Archives, Installers), in every permission mode. Exact copies (same size and same content) go to
+  `Duplicates` for you to delete. Files from the last hour, unfinished downloads, folders and unknown kinds stay. A move can never replace a file, and nothing is ever deleted.
+- **`undo tidy`** puts the last tidy back, also after a crash half way or days later. Files you moved or deleted since stay as you left them; one whose old name is in use again stays in its new folder.
+
+Tests: `node scripts/files-smoke.mjs` and the real app in `npm run test:app`. Code: `electron/companion-files.ts`.
+
+## Run on a folder (`/batch`)
+
+Type `/batch` in the chat: pick the folder with the files, a folder for the results, and what to make: **Summaries**, **Flashcards** or **Deadlines**
+(one combined `ALL-deadlines.md` too). It reads `.txt .md .rst .csv .tex .docx` and PDFs with text (needs `pdftotext`: `apt install poppler-utils` or `brew install poppler`;
+scans need OCR first and are skipped with a reason). Results go to `<results>/<task>/` as new files; your originals are never touched, a results folder inside the source
+is refused, and a file that is already there and not Dom's own is never replaced (it gets `-1`). `/batch stop` or the **Stop** button saves the place.
+It is **resumable**: `.dom-batch.json` records each file; run `/batch` again with the same folders and only the missing or changed files are done (failed ones are retried).
+Each file goes through the normal provider fail-over (and so the spend cap); a file is retried twice, and two files in a row failing for quota, credit or no provider
+**pause** the run instead of hammering. Progress, failures and the final count show live in the work log. It is `pii/batch.py` run as its own process,
+so the chat stays usable; tests: `python3 pii/batch.py selftest` (resume, failure, collision, quota pause, refusals) and `node electron/scripts/batch-smoke.mjs`
+(whole path against a stand-in Ollama). Long files: only the first two thirds and the last third of 24,000 characters are read, and the result says so.
+
+## macOS
+
+**How the Mac side is tested without a Mac** (all in `.github/workflows/mac.yml` and `mac-probe.yml`, on GitHub's real Macs): every push runs
+the build, window checks, the helper's real CoreGraphics calls, the sandbox, the install/update/uninstall/purge cycle and the voice
+rules on **both an Apple-silicon and an Intel Mac** (GitHub's Apple-silicon pool is often full; the Intel pool is separate, so a run can
+still prove things when one is unavailable). `test:mac-events` posts a real click, typing, a shortcut and a scroll into a real window and
+checks what arrived (Retina point mapping, scroll direction included); it needs the Accessibility permission, which a hosted Mac may not
+grant: `mac-probe.yml` records what each runner allows (screen, permissions, audio). A **person on a real Mac** is still needed for:
+the permission prompts, the real microphone, the menu-bar icon, the login item and VoiceOver; `sh electron/scripts/mac-selftest.sh` runs
+everything that can be checked on that Mac in one go and prints what to do by hand.
+
+The same features as Linux are built for a Mac. The proof machine is GitHub's `macos-latest` runner (`.github/workflows/mac.yml`, jobs `mac` and `install`, on every push).
+**Run 51686959685 is green in full**: every step of both jobs on Apple silicon (macOS 26) and Intel (macOS 15), with My day, Files, Watch and the `/` menu in it. GitHub's Macs are often all busy, and a job is then cancelled with
+"job was not acquired" before it starts; `gh run rerun <id> --failed` asks again for just those jobs. **Run 51712482631** adds the whole app driven
+like a person would (`npm run test:app`, all 19 checks, with Control asking first every time) on both Apple silicon and Intel; its Apple-silicon `install` job was still waiting for a machine. The last column lists what no hosted Mac can show.
+
+| Feature | How it works on a Mac | Green on the Mac runner (run id) | Not proven |
+|---|---|---|---|
+| agy, Claude Code, Codex | `pii/macbox.py` runs them under `sandbox-exec` with a generated profile: writes only in their private home under `~/.cache/claude-companion` and temp, your home folder unreadable (file names still visible), network open, clean environment. Keys stay in Electron safeStorage (Keychain); Claude's token goes in on stdin, never a file | step "CLI sandbox": a fake CLI writes inside its home and temp, is refused outside it, cannot write to or read your home, cannot see the parent's environment, reaches the network and answers on stdin: **run 49540867196** (and the same checks printed ok in run 49566146321). The later change that starts the CLI inside its home is not yet green | the real CLIs' sign-in; that each CLI still works with your home unreadable (Claude Code installed by npm/nvm lives under your home, which the sandbox cannot read: use its own installer); that the Keychain service name `gemini` is right |
+| Control screen | `electron/scripts/remote_mac.py` (Python and ctypes, no packages) posts CGEvents with the same JSON-lines protocol as `remote.py` (one shared command loop). Positions use points, so Retina works. Screenshots come from Electron (main display). Needs **Accessibility** for Dom | **runs 50142554803 and 50120169410** (Apple silicon, macOS 26; the first also on Intel with the latest code) and **run 50115761068** (Intel, macOS 15): a real click landed where aimed, typing arrived as the typed text, Control+Tab arrived with Control held, a scroll "down" arrived with positive deltaY, the helper reports the display in points, and the screenshot is a real image | natural-scrolling users (a posted event is not the trackpad); that the Accessibility permission *you* give Dom covers the Python helper (the runner pre-grants its shell, so this is the one real gap) |
+| Wake word | no `arecord`: a hidden page (`mascot/tap.html`, getUserMedia and an AudioWorklet) sends 16 kHz mono audio to `pii/listen.py` on fd 3 only while listening; Vosk runs locally as on Linux. Install the recogniser once with `sh electron/scripts/install-listener.sh` | **runs 50115761068 and 50120169410**: the audio page and framing, and macOS `say` speaking the name into the real Vosk model, which heard it. That run also found that `vosk` 0.3.45 has no Intel-Mac build, so the installer now falls back to 0.3.44 | the Microphone prompt and hearing you across a room (a person is needed). The real input path was opened on a real Mac: macOS reported access granted and `getUserMedia` returned the real default input at 48 kHz (probe run 50126482879; the app resamples to 16 kHz in the audio worklet, tested with a fake microphone) |
+| Shortcuts | `Cmd+Option+C` open, `V` speak, `S` screenshot, `X` Control screen, registered by Electron while Dom is awake | **run 50115761068** (all four register with macOS) | pressing them (needs a person) |
+| Start at login, menu bar, no Dock icon | Electron login item, tray template icon, `LSUIElement` | job `install`: bundle id, `LSUIElement`, microphone text, signature, starts and stays up, update over an existing install, uninstall and purge: **run 51686959685** (Apple silicon and Intel, with My day, Files, Watch and the menu in it) | the login item firing at a real sign-in; the menu-bar click |
+| Setup, chat, dashboard, home, Act suite | the same windows as Linux, with the CLI backends, wake word and Control screen shown on a Mac and the GNOME shortcuts hidden | **run 50115761068**: Setup, chat panel, dashboard, home, the whole Act suite (instant commands, orange pointer, form filling) and the voice rules, all on a real Mac | |
+
+**Permissions you will see on a Mac:** *Screen Recording* (first screenshot), *Microphone* (first voice or wake word use), *Accessibility* (first Control screen; Dom opens
+the pane and says so if it was refused) and the *Keychain* prompt of a CLI's own sign-in. The ad-hoc signed app changes its signature on every update, so macOS may ask
+again after an update. Control screen needs one monitor, as on Linux.
+
+`sandbox-exec` is marked deprecated by Apple but still ships and is what Chrome and Bazel use. It is weaker than `bwrap`: it hides file contents, not the process list or the Keychain service.
+`install.sh` finds Homebrew in `/opt/homebrew/bin` and `/usr/local/bin`, refuses the Xcode stub `/usr/bin/python3` until the command line tools exist
+(`xcode-select --install`), builds `~/Applications/Dom.app` (menu bar, no Dock icon), and `--uninstall` also removes the login item. Update: run the install line again.
+
+## Accessibility: names, keyboard, contrast, text size
+
+Every control has a name (a test fails if one has none: Setup, chat panel, dashboard), Escape closes Setup and the dashboard as well as the chat, focus is visible everywhere,
+`prefers-reduced-motion` and `prefers-contrast: more` are followed, and Windows high-contrast (`forced-colors`) keeps borders and focus. **Settings > Text size** (Normal, Large 120%, Larger 140%) scales the chat panel's text and width;
+the window sizes itself from the page, so it grows instead of clipping and the conversation scrolls inside it (tested at 140%: no button or word cut off sideways). Reasoned, not run with a screen reader (VoiceOver, Orca): the roles and labels are there, how they sound is not checked.
+
 ## Control screen: fill forms and act on the screen
 
 Turn it on with the panel's **Control** button, the tray or Super+Shift+X. GNOME asks once (turn on **Allow remote
@@ -138,9 +326,10 @@ While it is on, whatever you type is done on your screen:
 
 1. Dom takes a screenshot and plans **every field it can see** that it has a value for (unknown ones are skipped
    and listed), plus a scroll if the form continues below.
-2. One card shows the whole plan with the exact values: **Approve all**, **Step by step** or **Cancel**.
-3. It clicks and types, scrolls, looks again and plans the next part, up to 8 times. After **Approve all** the later
-   parts run without new cards. A step that may submit, send or pay still asks: a form's submit button (checked in
+2. One card shows the whole plan with the exact values and, for each click, **a cut-out of your real screen with a ring on the
+   spot**: **Approve all**, **Step by step** or **Cancel**.
+3. It clicks and types, scrolls, looks again and plans the next part, up to 8 times. **Approve all** covers the screen you were
+   shown: if the next look wants to click, it asks once more with new cut-outs (scrolling does not ask). A step that may submit, send or pay still asks: a form's submit button (checked in
    the page, so a button called "Continue" counts), a click whose label says so, **Return/Enter**, and typed text
    that contains a newline.
 4. The bubble lists what was filled ("Email: …") and what was skipped.
@@ -153,10 +342,31 @@ the app's window is not there yet, the rest of that plan is dropped and Dom look
 presses Return (its own card: it may submit) and clicks Play, up to 8 looks in all. Each look is told what was already
 done so it does not repeat it. It works through what is visible, so an app that needs a login or a dialog stops there.
 
+**Instant commands (Control on, no AI).** A short, exact phrase runs at once: no screenshot, no model call, nothing leaves your
+computer, usually under a second. Say **scroll down / up** (with a number, "a bit", "a lot"), **page down / up**, **half a page**,
+**scroll to the top / bottom**, **next / previous tab**, **zoom in / out**, **go back**, **go forward**, **reload**, **new tab**,
+**find**, **undo**, and **again** or **a little more** within 15 seconds of a scroll. Anything longer ("scroll down and click
+Submit", "find the invoice for Anna") is not instant and goes to the AI as before. These keys go to whatever window is in front
+(Dom hides first), so say them when the right window is. They never type text and never send or pay: in *Ask for each step* they
+still show a card, in the other modes they do not. A shortcut is pressed as a chord (`{"chord": ["ctrl","Tab"]}` in the helper
+protocol, only from this fixed list), so the AI cannot make Dom press arbitrary shortcuts. The scroll happens at the middle of the
+screen (Dom cannot read where your pointer is on Wayland). On a Mac the shortcuts use Cmd.
+
+**Orange pointer.** Just before Dom clicks or scrolls, an orange ring (white edge, so it shows on any picture) appears for about a third
+of a second where it is about to act, with arrows for a scroll. It is a transparent window that the mouse and keyboard pass through, made
+only while Control acts, hidden before each screenshot (so the AI never sees it) and destroyed a few seconds later. Turn it off or on in
+**Settings > Mascot > Orange pointer**; off, Dom acts at once with nothing drawn. It follows reduced-motion (no pulse). Control works with one
+monitor, so the ring is on the main display.
+
+**Stops when nothing changed.** Before asking the AI for the next look, Dom compares the new screenshot with the last one (a tiny
+grey copy, nothing stored). If it is the same picture, even after a second try 0.7 s later, Dom stops and says so instead of
+spending another AI call on the same plan (a scroll at the bottom of a page, a click that did nothing).
+
 **Permission mode** (the selector under the chat input):
 - *Ask for each step*: a card per step.
 - *Approve the plan* (default): one overview card, then Approve all or step by step. Opening an app still asks.
-- *Auto*: no overview and no cards for filling, clicking, scrolling, opening apps or "Next"/"Back". **Only a submission asks**:
+- *Auto*: no overview and no cards for scrolling, typing, opening apps, or filling and clicking in Dom's own browser. **Clicks on your
+  screen ask once per look**, with the cut-outs. In Dom's browser only these ask: any button or link once your own details are in the page, and a submission:
   a submit button (checked in the page), a label such as Submit/Send/Pay/Confirm, a Return outside a search box, or typed text
   with a newline. Return in a field whose label says search/find just starts the search.
 A request can run on over several pages or screens by itself ("fill the form and submit it"): each look plans what it can
@@ -179,6 +389,9 @@ own (separate logins, no file or camera access) where fields are filled directly
   reach the app underneath. It assumes one monitor.
 - How the screen is controlled: the xdg RemoteDesktop portal (`electron/scripts/remote.py`), which GNOME provides on
   Wayland: no root, no daemon, nothing installed.
+
+Ideas from [Freefall](https://github.com/walidboulanouar/freefall) (MIT): the instant commands and the unchanged-screen check; see
+`THIRD_PARTY.md`.
 
 Tests: `npm run test:act` (form filling on a local test page, Approve all, permission modes, opening an app over three
 looks, and a two-part screen run with stand-ins for GNOME's portals; no real details), `npm run test:setup` (the key
@@ -228,8 +441,19 @@ Each card says why it appears, and the reason is logged too. A step needs its ow
   (search, find, play, open, go to…), the field is not a message box (message, reply, comment, email, post…), nothing
   personal was typed, and the request does not name a chat or mail app (Slack, Discord, WhatsApp, Gmail…) or a sending verb.
   A new line in typed text presses Return, so it asks too.
-- Opening an app asks except in Auto; "Next" and "Back" never ask in Auto. Page text and the model can only make a step
-  stricter, never skip a card.
+- **Handing something over** asks in every mode, on pages and on the screen: a click named share, publish, upload, transfer, allow,
+  accept, grant, pair, connect, install, remove, reset, join, "turn on" and the like (`clickRisk` in `companion-act.ts`).
+- **Every click on the screen asks, in every mode**, because there the button's name is only the AI's own description. The card shows a
+  cut-out of the real screenshot with a ring where the click would land (`cropAt` in `companion-image.ts`; shown on this computer only), so you
+  decide on what is there, not on what the AI calls it. One card covers the clicks of one look, never of the next one. If no cut-out can
+  be made the card says so. A name that says nothing ("the blue button", "OK", not in Latin letters) gets a second card of its own.
+- **Once your own details are filled into a web page, every button or link on it asks**, also after "Approve all" and also "Next" and "Back": a page's script
+  can send them from any button. Before that, "Next" and "Back" do not ask in Auto.
+- Opening an app asks except in Auto.
+- **The limit:** the cut-out is from the moment Dom looked. If a window pops up between your answer and the click, the click lands on that
+  window. Check the ring, and use *Ask for each step* for anything that matters.
+- A card opens with the keyboard on **Deny**, so an Enter meant for the chat box approves nothing.
+- **Turning Control off ends the plan that is running**, at the next step, and nothing looks at the screen while Control is off.
 
 ## Logs and feedback
 
@@ -258,8 +482,36 @@ model fails the record is kept anyway. Read them with `npm run feedback` (list) 
 
 Switch on **Listen for my name** (Settings → Hands-free, or the tray) and choose the name(s) Dom answers to (default
 "claude"; letters only, up to five). Say the name, wait for the ear, then speak your request; Dom stops recording when
-you stop talking, shows what it heard for 3 seconds (**Escape cancels**), then asks it, or does it on the screen if
-Control is on (so in Auto a misheard request would act: that is why the 3-second pause is there).
+you stop talking and shows what it heard in the box. **Then it waits for your Enter key.** See the next section for why.
+
+### A voice is not a person: what can and cannot control Dom
+
+Software cannot tell your voice from a video, a call, a speaker phone or another phone saying the same words, and a
+small on-computer recogniser cannot tell voices apart at all. So Dom does not try to trust a voice; it makes sure **a voice
+alone can never do anything that matters**:
+
+1. **The name is ignored while this computer is playing sound** (Linux: PulseAudio/PipeWire is playing; checked with
+   `pactl`) **or when nobody has touched the keyboard or mouse for 5 minutes**, so a video that says the name, or a call
+   that carries on while you are away, is not heard. Switch: Settings → Hands-free → *Ignore the name while…* (on by
+   default). On macOS the audio system's sleep assertion is read with `pmset` (a real Mac played audio with `afplay` and it was noticed, then quiet again: runs 50119231777 and 50120169410; the microphone alone does not count as playing); on Windows only the "away" check applies (nothing cheap tells it whether sound is playing).
+   If it never fires, pause the music or use the shortcut instead.
+2. **What was heard only waits in the box.** Press **Enter** to run it, or clear it. A real key press or click is the human step
+   that a recording cannot make. This applies to the name *and* to the Speak button.
+3. **An action never starts from voice, whatever the settings say**: anything Control would do, a slash command (`/batch`…),
+   or a web address. It waits for Enter even if "answer spoken questions" is on.
+4. **A spoken question** (not an action) waits for Enter too, unless you turn on *Answer a spoken question without waiting for Enter*
+   (off by default). Then it is asked after 3 seconds (Escape cancels) and nothing but text comes back.
+5. An ignored name is logged as a count only (`wake-ignored`, with the reason); no audio or words are kept.
+
+**Other things that need a person, by design:** turning Control on (**a card every time**, whether you used the
+button, the tray, the shortcut or `--control`: it says that your whole screen is sent to your AI provider, and no answer in two minutes means no;
+then GNOME's own "Allow remote interaction" dialog, or the Accessibility permission on macOS); every step that can send, submit, pay, share or give
+access gets its own card even after "Approve all", and every click on your screen is shown to you as a cut-out first (see *Permissions*; a plain Return is the one kind you can choose to "Always allow", and Setup takes that back); passwords, card numbers and one-time codes are never typed; screenshots go to the AI only
+when you click the screenshot button or Control looks (never from voice alone); `/batch` is a typed command with a folder you
+choose; Dom opens no network port and never updates itself (an update is you running `install.sh`). **Not covered:** a program
+running as you on this computer can already do what you can, including pressing the shortcut: protect the account, not Dom.
+Tests: `npm run test:voice` (a spoken question, action, slash command and address with the setting on and off) and
+`scripts/voice-guard-smoke.mjs` and `voice-sound-smoke.mjs` (the sound and away checks, against a stand-in `pactl` on Linux and real afplay audio on a Mac; in `npm run test:act`).
 
 - **Private by design.** The name is spotted by a small speech model (Vosk) running here: `pii/listen.py` reads the
   microphone with `arecord`, skips silence with a loudness check (a quiet room costs about 0.005% of one core;
@@ -271,7 +523,8 @@ Control is on (so in Auto a misheard request would act: that is why the 3-second
   into `~/.local/share/claude-companion/listen`, nothing system-wide): `sh electron/scripts/install-listener.sh`.
 - The name must be a word the model knows ("claude" is; "clawd" is not: Setup says so and offers other spellings;
   "claude, clawed" is a good pair). Short names mishear more. Needs a Gemini key for the spoken request itself.
-- Tests: `npm run test:voice` (the whole flow with a fake microphone), the listener selftest in `npm run test:act`.
+- Tests: `npm run test:voice` (the whole flow with a fake microphone: the words wait for Enter, actions never run from voice),
+  the listener selftest in `npm run test:act`.
 
 ## Accessibility
 
@@ -354,6 +607,14 @@ Measured idle on one laptop:
 
 `~/.cache/claude-companion/timings.log` records seconds per answer (no text) for diagnosing slow answers.
 
+## Ideas for later, best first
+
+1. **Answers checked for you**: type your answer in a review and let the model on this computer (Ollama) say what was missing. Needs a local model to stay free and private.
+2. **A week in review**: every Sunday, focus minutes, cards learned, what slipped, in five lines from `day.json` (no AI).
+3. **Search inside your documents**: `find the pdf that mentions Lyapunov`, with a small index on this computer. Costs disk space and a first run over your files, so it should be asked for, not on by default.
+4. **Watch a program's result**: start it through Dom (`run train.py and tell me`), so success or failure is known, not only that it ended.
+5. **Calendar file out**: export deadlines as `.ics`, so a phone can remind you too.
+
 ## Limits
 
 - Answers never fill in a password, card or other secret key from your details file, and a link whose address holds
@@ -364,7 +625,7 @@ Measured idle on one laptop:
 - Redaction only catches what is in your details file, plus patterns for email, phone, Aadhaar, PAN, SSN, IBAN and
   card numbers (Luhn-checked).
 - Note picking is word matching, not meaning: a question worded differently from the note can miss it.
-- `agy` signs in through the system keyring. The sandbox may read that one entry only; `check` verifies others are refused.
+- `agy` signs in through the system keyring. On Linux the sandbox may read that one entry only; `check` verifies others are refused. On a Mac the Keychain is reached through a system service that the sandbox cannot filter, so agy's sandbox can in principle ask for other Keychain items (macOS shows its own approval prompt for items another app owns).
 - City, state and the GitHub handle are not replaced.
 - The sandbox shares the network.
 - Screenshots (📷 Screen and Control screen) and voice recordings go to the model as they are; they cannot be redacted.
@@ -372,4 +633,4 @@ Measured idle on one laptop:
   of them while remote control targets one (clicks would land in the wrong place).
 - Dom cannot check where a screen click landed before it types; the card says what it aims at, you approve it.
 - Claude Code reactions cannot tell when Claude is waiting for your input; the logs do not show it reliably.
-- Codex is not offered as a brain yet: it would need its login copied into the sandbox.
+- Codex runs in the sandbox with its own copy of the sign-in file (`~/.codex/auth.json`), refreshed when the original changes.

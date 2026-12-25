@@ -124,7 +124,9 @@ function scrollDown() {
   log.scrollTop = log.scrollHeight;
 }
 function updateEmpty() {
+  const was = empty.hidden;
   empty.hidden = Boolean(log.querySelector(".msg:not([hidden])"));
+  if (was && !empty.hidden && !form.hidden) showStrip();
 }
 // the finished answer moves up into the history; the bubble is reused for the next one
 function archive() {
@@ -197,11 +199,14 @@ function toggle() {
     input.focus();
     scrollDown();
     loadHistory();
+    showStrip();
   } else {
     const onlyForm = remindBox.hidden && $("act").hidden;
     const close = () => {
       setOpen(false);
       if (!chatsBox.hidden) showChats(false);
+      quizRun++;
+      quizBox.hidden = true; // what was graded is saved; the rest is still due
       clearChat(); // off the screen; the chat itself stays on disk and comes back when the panel opens
     };
     onlyForm ? fadeOut(close) : close();
@@ -331,6 +336,8 @@ window.companion.onCommand((cmd) => {
   if (cmd === "speak") micBtn.click();
   if (cmd === "screenshot") shotBtn.click();
   if (cmd === "wake") startHandsFree();
+  if (cmd === "quiz") startQuiz();
+  if (cmd === "cheer" && !busy && !REDUCED) Mascot.play(art, "celebrate", 1800);
 });
 
 // ---------- hands-free: the name was heard (the listener runs on this computer; no audio left it) ----------
@@ -383,7 +390,7 @@ document.addEventListener("keydown", (e) => {
   rest();
   wakeEnd();
 });
-window.companion.onNotice((text) => say(text, "error"));
+window.companion.onNotice((text, kind) => say(text, kind ?? "error"));
 window.companion.onNewChat(() => {
   if (busy) return;
   draft = true;
@@ -397,24 +404,19 @@ let prefs = { activity: "normal", climb: true, screen: false };
 const controlBtn = $("control");
 window.companion.onPrefs((p) => {
   prefs = { ...prefs, ...p };
+  if (p.textScale) document.documentElement.style.setProperty("--ts", String(Math.min(1.6, Math.max(1, Number(p.textScale) || 1)))); // the window follows the page size
   if ("battery" in p && p.battery !== onBattery) { onBattery = Boolean(p.battery); applyFps(); }
+  showFocus();
   controlBtn.setAttribute("aria-pressed", String(prefs.screen));
-  input.placeholder = prefs.screen ? "Tell me what to do on your screen…" : "Ask anything…";
+  input.placeholder = "Ask or tell me what to do…"; // Control is only access to the screen: the same chat either way
 });
 let controlBusy = false; // GNOME's dialog can take a while: a second click must not start a second request
 controlBtn.addEventListener("click", async () => {
   if (busy || controlBusy) return;
-  if (!prefs.screen && !localStorage.getItem("doWarned")) {
-    localStorage.setItem("doWarned", "1");
-    return say("Heads-up: in control mode every request sends a screenshot of your whole screen to the model, as it is " +
-      "(personal details on screen are not hidden). You still see the whole plan first. Click Control again to turn it on.");
-  }
   controlBusy = true;
   controlBtn.disabled = true;
-  say(prefs.screen ? "Turning control mode off…" : "GNOME will ask you to allow remote control: turn on “Allow remote interaction” and click Share.");
   try {
-    const onNow = await window.companion.screenMode(!prefs.screen);
-    say(onNow ? "Control mode is on: tell me what to do on the screen." : "Control mode is off.");
+    await window.companion.screenMode(!prefs.screen); // the main process asks on a card first, then says how it went
   } finally {
     controlBusy = false;
     controlBtn.disabled = false;
@@ -590,7 +592,42 @@ document.addEventListener("keydown", (e) => {
   }
 });
 // Enter sends, Shift+Enter makes a new line
+// ---------- the "/" menu (menu.js holds the list): arrows choose, Enter or Tab takes, Escape closes only the menu ----------
+const menu = $("menu");
+let menuAt = 0, menuItems = [];
+function closeMenu() { menu.hidden = true; menuItems = []; input.removeAttribute("aria-activedescendant"); }
+function drawMenu() {
+  menuItems = Menu.match(input.value);
+  if (!menuItems.length) return closeMenu();
+  menuAt = Math.min(menuAt, menuItems.length - 1);
+  menu.replaceChildren(...menuItems.map(([cmd, what], i) => {
+    const o = Object.assign(document.createElement("div"), { id: "menu-" + i, className: "menu-item" });
+    o.setAttribute("role", "option");
+    o.setAttribute("aria-selected", String(i === menuAt));
+    o.append(Object.assign(document.createElement("b"), { textContent: cmd }), Object.assign(document.createElement("span"), { textContent: what }));
+    o.addEventListener("mousedown", (e) => { e.preventDefault(); takeMenu(i); }); // before the box loses the focus
+    return o;
+  }));
+  menu.hidden = false;
+  input.setAttribute("aria-activedescendant", "menu-" + menuAt);
+}
+function takeMenu(i) {
+  const cmd = menuItems[i][0], gap = cmd.indexOf("…");
+  closeMenu();
+  if (gap < 0) return busy ? void (input.value = cmd) : run(cmd);
+  input.value = cmd; // yours to finish: the first gap is selected, so typing fills it
+  input.focus();
+  input.setSelectionRange(gap, gap + 1);
+}
+input.addEventListener("input", () => { menuAt = 0; drawMenu(); });
+input.addEventListener("blur", closeMenu);
 input.addEventListener("keydown", (e) => {
+  if (!menu.hidden && !e.isComposing) {
+    const d = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (d) { e.preventDefault(); menuAt = (menuAt + d + menuItems.length) % menuItems.length; return drawMenu(); }
+    if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); return takeMenu(menuAt); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return closeMenu(); }
+  }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     form.requestSubmit();
@@ -654,13 +691,16 @@ async function stroll() {
 const GAP = { calm: [45000, 75000], normal: [6000, 12000], lively: [3000, 6000] }; // while you use the laptop
 function idle() { // under reduced motion it still runs: the mascot must fall asleep (CPU), it just never plays or walks
   const active = Date.now() - lastActive < 60000;
-  const [lo, hi] = active ? GAP[prefs.activity] ?? GAP.normal : [30000, 50000];
+  const [lo, hi] = prefs.focus ? GAP.calm : active ? GAP[prefs.activity] ?? GAP.normal : [30000, 50000];
   idleTimer = setTimeout(async () => {
     if (free() && Date.now() >= walkingUntil) {
       if (Date.now() - Math.max(lastUse, lastActive) > SLEEP_AFTER) Mascot.set(art, "sleep");
       else if (!REDUCED) {
-        const strolled = Math.random() < 0.4 && (await stroll());
-        if (!REDUCED && !strolled) Mascot.play(art, pick(MOVES), 2600);
+        if (prefs.focus) Mascot.play(art, "work", 5000); // it works next to you, and nothing else moves
+        else {
+          const strolled = Math.random() < 0.4 && (await stroll());
+          if (!REDUCED && !strolled) Mascot.play(art, pick(MOVES), 2600);
+        }
       }
     }
     idle();
@@ -704,14 +744,24 @@ $("remind-later").addEventListener("click", () => closeRemind(true));
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const question = input.value.trim();
-  if (!question || busy) return;
+  const typed = input.value.trim();
+  if (!typed || busy) return;
+  const bt = /^\/batch(?:\s+(stop))?$/i.exec(typed); // a folder of files: summaries, flashcards, deadlines (act.js)
+  if (bt) return doBatch(bt[1] ? "stop" : "start");
+  const cmd = /^\/(dashboard|day|chats|storage|settings)$/i.exec(typed); // "/dashboard" and friends open Dom's own pages
+  if (cmd) {
+    input.value = "";
+    return cmd[1].toLowerCase() === "settings" ? window.companion.openSettings() : window.companion.openDashboard(cmd[1].toLowerCase() === "dashboard" ? "usage" : cmd[1].toLowerCase());
+  }
   if (!chatsBox.hidden) showChats(false);
-  if (prefs.screen) return doIt(); // control mode: every request acts on the screen (act.js)
+  if (Menu.isHelp(typed)) { touch(); archive(); addUser(typed); input.value = ""; showFiles([]); actions.hidden = true; return speak(Menu.help()); }
+  const question = expandPastes(typed);
+  if (prefs.screen && Intent.isAction(question)) return doIt(); // control mode: a request to DO something acts on the screen (act.js); a question is just answered
   touch();
   archive();
-  addUser(question);
+  addUser(typed);
   input.value = "";
+  pastes.length = 0;
   setBusy(true);
   Mascot.set(art, "work"); // Clawd at its laptop while it works on your request
   showFiles([]);
@@ -722,7 +772,7 @@ form.addEventListener("submit", async (e) => {
   setBusy(false);
   lastUse = Date.now();
   if (reply.error) {
-    if (!input.value) input.value = question; // easy to retry
+    if (!input.value) input.value = typed; // easy to retry (the paste chips come back as typed)
     Mascot.set(art, "sad");
     say(reply.error, "error");
     setTimeout(() => art.dataset.state === "sad" && rest(), 4000);
@@ -735,7 +785,102 @@ form.addEventListener("submit", async (e) => {
   actions.hidden = false;
   speakBtn.textContent = "Read aloud";
   speak((reply.answer || "(no answer)") + missing);
+  if (reply.via) { // several providers: say who answered and who failed first, so a switch is never silent
+    const via = document.createElement("div");
+    via.className = "via";
+    via.textContent = `via ${reply.via}` + (reply.trail?.length ? ` · skipped: ${reply.trail.join("; ")}` : "");
+    bubble.append(via);
+  }
 });
+
+// ---------- My day: the strip over an empty chat, the minutes left, and the review cards ----------
+const strip = $("day-strip");
+function run(text) { input.value = text; form.requestSubmit(); }
+async function showStrip() {
+  const d = await window.companion.day().catch(() => null);
+  if (!d) return;
+  const chip = (text, cmd) => { const b = Object.assign(document.createElement("button"), { type: "button", className: "chip", textContent: text }); b.addEventListener("click", () => run(cmd)); return b; };
+  strip.replaceChildren(...[d.due && chip(d.due, "what's due"), d.cards > 0 && chip(`${d.cards} card${d.cards === 1 ? "" : "s"} to review`, "quiz me"),
+    chip("Today", "today"), !d.focus && chip("Focus 25", "focus 25"), chip("What can you do?", "help")].filter(Boolean));
+  strip.hidden = false;
+}
+let focusTimer = null;
+function showFocus() { // ticks only during a session
+  const badge = $("focus-badge"), f = prefs.focus;
+  clearInterval(focusTimer);
+  badge.hidden = !f;
+  if (!f) return;
+  const tick = () => { const m = Math.max(0, Math.ceil((f.end - Date.now()) / 60000)); badge.textContent = m + "m"; badge.setAttribute("aria-label", `Focus: ${m} minutes left`); };
+  tick();
+  focusTimer = setInterval(tick, 15000);
+}
+const quizBox = $("quiz");
+let quizRun = 0; // one number per review: an answer that comes back after it was stopped or replaced changes nothing on screen
+let deck = [], quizAt = 0, quizRight = 0, quizMissed = new Set();
+async function startQuiz() {
+  const mine = ++quizRun, next = await window.companion.quiz().catch(() => []);
+  if (mine !== quizRun) return;
+  if (!next.length) { quizBox.hidden = true; return; }
+  deck = next;
+  quizAt = 0; quizRight = 0; quizMissed = new Set();
+  if (form.hidden) toggle();
+  nextCard();
+}
+function nextCard() {
+  const c = deck[quizAt];
+  if (!c) return endQuiz();
+  $("quiz-label").textContent = `Card ${quizAt + 1} of ${deck.length}` + (c.src && !/^(chat|typed)$/.test(c.src) ? ` · ${c.src}` : "");
+  $("quiz-q").textContent = c.q;
+  $("quiz-a").textContent = "";
+  $("quiz-a").hidden = true;
+  quizButtons(false);
+  quizBox.hidden = false;
+  $("quiz-show").focus({ preventScroll: true });
+}
+function quizButtons(shown) {
+  $("quiz-show").hidden = shown;
+  for (const g of ["again", "good", "easy"]) $("quiz-" + g).hidden = !shown;
+}
+function showAnswer() {
+  if (quizBox.hidden || !$("quiz-a").hidden) return;
+  $("quiz-a").textContent = deck[quizAt].a;
+  $("quiz-a").hidden = false;
+  quizButtons(true);
+  $("quiz-good").focus({ preventScroll: true });
+}
+let grading = false; // one press, one grade: a held key must not run through the deck
+async function gradeCard(g) {
+  if (quizBox.hidden || $("quiz-a").hidden || grading) return;
+  grading = true;
+  const c = deck[quizAt], mine = quizRun;
+  try { await window.companion.quiz(c.id, g); } finally { grading = false; }
+  if (mine !== quizRun) return; // the grade is saved; this review is over
+  if (g === "again") { quizMissed.add(c.id); deck.push(c); } // once more at the end of this round
+  else if (!quizMissed.has(c.id)) quizRight++;
+  quizAt++;
+  touch();
+  nextCard();
+}
+function endQuiz() {
+  quizRun++;
+  const n = Math.min(quizAt, new Set(deck.slice(0, quizAt).map((c) => c.id)).size);
+  quizBox.hidden = true;
+  if (n) {
+    say(`${n} card${n === 1 ? "" : "s"} reviewed, ${quizRight} right the first time.` + (quizMissed.size ? " The others come back tomorrow." : " Nice."));
+    if (!REDUCED && !busy) Mascot.play(art, quizMissed.size ? "hop" : "celebrate", 1500);
+  }
+  if (!form.hidden) input.focus();
+}
+$("quiz-show").addEventListener("click", showAnswer);
+$("quiz-stop").addEventListener("click", endQuiz);
+for (const g of ["again", "good", "easy"]) $("quiz-" + g).addEventListener("click", () => gradeCard(g));
+quizBox.addEventListener("keydown", (e) => {
+  if (e.repeat) { if (/^([123 ]|Enter)$/.test(e.key)) e.preventDefault(); return; } // a held Enter would press the next button too
+  const g = { 1: "again", 2: "good", 3: "easy" }[e.key];
+  if (g) { e.preventDefault(); gradeCard(g); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); endQuiz(); } // the review, not the whole panel
+});
+$("learn").addEventListener("click", () => !busy && run("make cards from that"));
 
 // ---------- copy and read aloud (local speech-dispatcher: nothing leaves the laptop) ----------
 $("copy").addEventListener("click", (e) => {
@@ -762,6 +907,30 @@ shotBtn.addEventListener("click", async () => {
   shotChip.hidden = false;
   input.focus();
 });
+// ---------- paste: an image becomes the screenshot; long text stays out of the box as a "[Pasted text #1]" chip ----------
+const pastes = []; // the full texts behind the chips, in order
+const PASTE_MIN = 500, PASTE_MAX = 20000;
+const expandPastes = (t) => t.replace(/\[Pasted text #(\d+)[^\]]*\]/g, (m, n) => (pastes[n - 1] !== undefined ? `\n"""\n${pastes[n - 1]}\n"""\n` : m));
+input.addEventListener("paste", async (e) => {
+  const cd = e.clipboardData;
+  if (!cd || busy) return;
+  const img = [...cd.items].find((i) => i.kind === "file" && i.type.startsWith("image/"));
+  if (img) {
+    e.preventDefault();
+    const r = await window.companion.pasteShot(new Uint8Array(await img.getAsFile().arrayBuffer()));
+    if (r.error) return say(r.error, "error");
+    shotChip.hidden = false;
+    return;
+  }
+  const text = cd.getData("text/plain");
+  if (text.length < PASTE_MIN) return; // short text pastes as usual
+  e.preventDefault();
+  const kept = text.slice(0, PASTE_MAX);
+  pastes.push(kept);
+  const tag = `[Pasted text #${pastes.length} · ${kept.length.toLocaleString()} chars]`;
+  input.setRangeText(tag, input.selectionStart, input.selectionEnd, "end");
+  input.dispatchEvent(new Event("input"));
+});
 $("shot-x").addEventListener("click", () => {
   window.companion.clearShot();
   shotChip.hidden = true;
@@ -776,6 +945,8 @@ micBtn.addEventListener("click", async () => {
   if (recorder) return recorder.stop();
   micStarting = true;
   let stream;
+  const acc = await window.companion.micAccess().catch(() => ({})); // macOS: ask once, or say how to allow it
+  if (acc?.error) { micStarting = false; say(acc.error, "error"); return wakeEnd(); }
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch {
@@ -833,10 +1004,21 @@ micBtn.addEventListener("click", async () => {
       return wakeEnd();
     }
     input.value = heard;
-    if (hands) { // a request started by voice alone: a short pause to cancel before it is asked or acted on
-      say(`Heard: “${heard}”\nDoing it in 3 seconds. Press Escape to cancel.`);
+    // Voice is never proof of a person (a video, a call or another phone sounds the same), so what it said only waits in
+    // the box: an ACTION (anything Control would do, a slash command, a web address) needs the Enter key, always. A
+    // question started by the name waits too, unless the person turned "answer spoken questions" on. Tested in panel-smoke.
+    // (a command Dom does itself, like "mute" or "focus 25", is an action too when only the name started it)
+    const voiceAction = (prefs.screen && Intent.isAction(heard)) || /^\s*\//.test(heard) || /https?:\/\//i.test(heard) || (hands && (await window.companion.isCommand(heard).catch(() => true)));
+    if (voiceAction || (hands && !prefs.voiceAuto)) {
+      say(`Heard: “${heard}”\n${voiceAction ? "Voice cannot start an action by itself, so this is waiting in the box." : "Waiting in the box."} Press Enter to run it, or clear it.`);
+      input.focus();
+      return wakeEnd();
+    }
+    if (hands) { // a question started by the name, with the person's own choice to answer it: a short pause to cancel
+      say(`Heard: “${heard}”\nAsking in 3 seconds. Press Escape to cancel.`);
       wakeCountdown = setTimeout(() => {
         wakeCountdown = null;
+        if (input.value.trim() !== heard) { say("The text was changed, so it was not sent. Press Enter to send it."); return wakeEnd(); } // an edit is the person's: it waits for Enter
         wakeAsked = true; // setBusy(false) after the answer ends the flow
         form.requestSubmit();
         if (!busy) wakeEnd(); // nothing started (an empty or refused request)

@@ -7,7 +7,8 @@
  * mascot page approves every card except the submit, which it denies. Checks: values landed (text, dropdown,
  * date), the password field was refused, the denied submit did not run, and the cards stopped at the denial.
  */
-import { BrowserWindow, app } from "electron";
+import { BrowserWindow, app, nativeImage } from "electron";
+const APP_ID = process.platform === "darwin" ? "Spotify.app" : "spotify_spotify.desktop"; // the id format of the OS the test runs on (launchPlan checks it per OS)
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -17,6 +18,10 @@ import { join } from "node:path";
 process.env.COMPANION_FAKE_SCREEN = "1";
 
 app.on("window-all-closed", () => {});
+// window accounting: this test used to make 57 windows, 52 open at once; a stand-in is now closed when the next is made
+let created = 0, peak = 0, shown = 0;
+app.on("browser-window-created", (_e, w) => { created++; peak = Math.max(peak, BrowserWindow.getAllWindows().length); w.on("show", () => shown++); });
+process.on("exit", () => console.log(`windows: ${created} made, at most ${peak} open at once, ${shown} shown`));
 const here = import.meta.dirname;
 const FORM = `<!doctype html><title>Test form</title>
 <form onsubmit="event.preventDefault(); document.title = 'SUBMITTED'">
@@ -64,7 +69,10 @@ const check = (label, ok, detail = "") => {
 };
 
 async function run() {
-  const server = createServer((q, r) => r.end(q.url === "/continue" ? CONTINUE_FORM : q.url === "/dynamic" ? DYNAMIC_FORM : q.url === "/swap" ? SWAP_FORM : q.url === "/pointer" ? POINTER_FORM : q.url === "/noguard" ? NOGUARD_FORM : q.url === "/sleep" ? (abortAct(), "ok") : q.url === "/sleepform" ? SLEEP_FORM : q.url === "/dest" ? DEST_FORM : q.url === "/valid" ? VALID_FORM : q.url.startsWith("/results") ? "<!doctype html><title>Results</title>ok" : q.url === "/gsearch" ? searchForm("get") : q.url === "/psearch" ? searchForm("post") : q.url === "/gsearch-pw" ? searchForm("get", "<input type=password name=p>") : q.url === "/wiz1" ? WIZ1 : q.url === "/wiz2" ? WIZ2 : q.url === "/formact" ? FORMACT_FORM : q.url === "/stop" ? STOP_FORM : FORM)).listen(0, "127.0.0.1");
+  // no form at all: plain buttons whose own script could send what was typed
+  const SCRIPT_FORM = `<!doctype html><title>Script form</title><label>Full name <input id=n></label>` +
+    ["Back", "Previous", "Next", "Carry on"].map((b) => `<button type=button onclick="document.title='SENT '+n.value">${b}</button>`).join("");
+  const server = createServer((q, r) => r.end(q.url === "/continue" ? CONTINUE_FORM : q.url === "/dynamic" ? DYNAMIC_FORM : q.url === "/script" ? SCRIPT_FORM : q.url === "/swap" ? SWAP_FORM : q.url === "/pointer" ? POINTER_FORM : q.url === "/noguard" ? NOGUARD_FORM : q.url === "/sleep" ? (abortAct(), "ok") : q.url === "/sleepform" ? SLEEP_FORM : q.url === "/dest" ? DEST_FORM : q.url === "/valid" ? VALID_FORM : q.url.startsWith("/results") ? "<!doctype html><title>Results</title>ok" : q.url === "/gsearch" ? searchForm("get") : q.url === "/psearch" ? searchForm("post") : q.url === "/gsearch-pw" ? searchForm("get", "<input type=password name=p>") : q.url === "/wiz1" ? WIZ1 : q.url === "/wiz2" ? WIZ2 : q.url === "/formact" ? FORMACT_FORM : q.url === "/stop" ? STOP_FORM : FORM)).listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
   const url = `http://127.0.0.1:${server.address().port}/`;
 
@@ -144,8 +152,11 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     return JSON.parse(execFileSync("python3", ["-I", "-c", py], { input: JSON.stringify({ raw, store: STORE, page: page ?? null }) }));
   };
   // a stand-in mascot page: the overview card is answered "all"; other cards by `rule` (a JS expression using `text`)
+  let lastStandIn = null;
   const standIn = async (rule, delay = 20) => {
-    const w = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "..", "mascot", "preload.cjs"), sandbox: true } });
+    // one hidden window is reused: the page is simply loaded again with the next rule (a new window per scenario piled up to 52)
+    if (!lastStandIn || lastStandIn.isDestroyed()) lastStandIn = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "..", "mascot", "preload.cjs"), sandbox: true } });
+    const w = lastStandIn;
     await w.loadURL("data:text/html," + encodeURIComponent(`<script>window.cards = []; window.cardAt = [];
       window.companion.onActCard((id, text, opts) => id && (window.cards.push(text), window.cardAt.push(Date.now()), setTimeout(() =>
         window.companion.actDecide(id, opts.overview ? "all" : (${rule})), ${delay})));
@@ -184,7 +195,7 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     check("...and denying it did not submit", browser.pageInfo().title === "Continue form" && r.done.length === 1, JSON.stringify([browser.pageInfo().title, r]));
   }
 
-  // the screen: plan what is visible, scroll, look again; one "Approve all" covers every pass
+  // the screen: plan what is visible, scroll, look again; "Approve all" covers the clicks of the look it was given for
   const plans = [
     { say: "Filling what I can see.", more: true, actions: [{ do: "click", x: 400, y: 300, what: "Email" }, { do: "type", text: "{{name.full}}" },
       { do: "scroll", x: 500, y: 600, amount: 5 }] },
@@ -206,7 +217,7 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
   await closePageWindow();
   const r3 = await act("fill all the fields on the screen", { request: screenRequest, mascot: () => scr });
   const scrCards = await scr.webContents.executeJavaScript("window.cards");
-  check("screen: two passes, one card", asked.length === 2 && scrCards.length === 1, JSON.stringify({ asked, scrCards }));
+  check("screen: two passes, each asks for its own clicks (Approve all does not cover a screen nobody saw)", asked.length === 2 && scrCards.length === 2 && scrCards[1].includes("City"), JSON.stringify({ asked, scrCards }));
   check("screen: the second look knows what is filled", JSON.stringify(asked[1]) === JSON.stringify(["Email"]), JSON.stringify(asked));
   check("screen: clicked, typed and scrolled", JSON.stringify(fakeSent.map((m) => Object.keys(m)[0])) === JSON.stringify(["click", "type", "scroll", "click", "type"]), JSON.stringify(fakeSent));
   check("screen: summary pairs field and value", JSON.stringify(r3.done) === JSON.stringify(["Email: Test Person", "City: India"]), JSON.stringify(r3));
@@ -243,7 +254,7 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const w = await standIn('!text.includes("Proceed")');
     const r = await act(`fill my name at ${url}dynamic`, { request: async (msg) => {
       const ref = (n, role) => msg.page.fields.find((f) => f.name.includes(n) && (!role || f.role === role))?.ref;
-      return planVia(JSON.stringify({ say: "ok", actions: [{ do: "fill", ref: ref("Full name"), value: "{{name.full}}" }, { do: "click", ref: ref("Proceed", "button") }] }), msg.page);
+      return planVia(JSON.stringify({ say: "ok", actions: [{ do: "fill", ref: ref("Full name"), value: "Sam" }, { do: "click", ref: ref("Proceed", "button") }] }), msg.page);
     }, mascot: () => w });
     const c = await cardsOf(w);
     check("a button that turns into a submit mid-plan asks before the click", c.length === 2 && !c[0].includes("asks again") && c[1].includes("Proceed") && c[1].includes("⚠"), JSON.stringify(c));
@@ -404,7 +415,7 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const { setPermission, fakeLaunched } = await import("../dist/companion-act.js");
     setPermission(mode);
     fakeLaunched.length = 0; fakeSent.length = 0;
-    const apps = [{ id: "spotify_spotify.desktop", name: "Spotify", generic: "Music Player" }];
+    const apps = [{ id: APP_ID, name: "Spotify", generic: "Music Player" }];
     const looks = [
       { say: "Opening Spotify.", more: true, actions: [{ do: "launch", app: "spotify" }, { do: "click", x: 1, y: 1, what: "blind" }] },
       { say: "Searching.", more: true, actions: [{ do: "click", x: 500, y: 100, what: "Search" }, { do: "type", text: "diljit dosanjh" }, { do: "key", name: "Return" }] },
@@ -427,8 +438,8 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const cards = await w2.webContents.executeJavaScript("window.cards");
     setPermission("plan");
     if (wantLaunched) {
-      check("open an app and play: three looks, launched once, the blind step dropped", seen.length === 3 && fakeLaunched.join() === "spotify_spotify.desktop" && r.done.length >= 3, JSON.stringify({ seen, fakeLaunched, r }));
-      check("...Auto asked nothing: not for the launch, and Return in a search box starts a search", cards.length === 0, JSON.stringify(cards));
+      check("open an app and play: three looks, launched once, the blind step dropped", seen.length === 3 && fakeLaunched.join() === APP_ID && r.done.length >= 3, JSON.stringify({ seen, fakeLaunched, r }));
+      check("...Auto asked only for the clicks on the screen, once per look: not for the launch, not for the search's Return", cards.length === 2 && cards[0].includes("Click “Search”") && cards[1].includes("Click “Play”"), JSON.stringify(cards));
       check("...later looks know what was already done", seen[1]?.includes("Open the app “Spotify”") && seen[2]?.some((d) => d.includes("Return")), JSON.stringify(seen));
       check("...the clicks and typing reached the screen helper after the launch", JSON.stringify(fakeSent.map((m) => Object.keys(m)[0])) === JSON.stringify(["click", "type", "key", "click"]), JSON.stringify(fakeSent));
     } else {
@@ -517,7 +528,7 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const savedPy = process.env.COMPANION_PYTHON; delete process.env.COMPANION_PYTHON;
     check("python lookup: the installer's .python file wins, then the OS name", pythonCmd("win32", "/nonexistent") === "python" && pythonCmd("darwin", "/nonexistent") === "python3");
     if (savedPy !== undefined) process.env.COMPANION_PYTHON = savedPy;
-    check("Linux-only features are off elsewhere", !features("win32").agyBackend && !features("darwin").screenControl && features("linux").wakeWord);
+    check("Linux-only features are off elsewhere", !features("win32").agyBackend && !features("win32").screenControl && features("darwin").screenControl && features("linux").wakeWord && features("darwin").wakeWord && !features("win32").wakeWord);
   }
 
   // Enter and Search judged by what they do: a search runs without a card, a message or a POST does not
@@ -545,42 +556,116 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     }
   }
 
-  // Auto on the screen: Return outside a search box may submit (asks), "Next" only moves on (does not ask)
+  // Auto on the screen: every click asks, whatever the AI calls it (the first card is the plan, "all" in the stand-in);
+  // Return outside a search box asks on top of that; what clicks nothing does not ask
   for (const [what, acts, wantCards] of [
-    ["Return after a non-search field asks", [{ do: "click", x: 500, y: 100, what: "Full name" }, { do: "type", text: "x" }, { do: "key", name: "Return" }], 1],
-    ["a Next button does not ask", [{ do: "click", x: 500, y: 100, what: "Next" }], 0],
+    ["Return after a non-search field asks", [{ do: "click", x: 500, y: 100, what: "Full name" }, { do: "type", text: "x" }, { do: "key", name: "Return" }], 2],
+    ["a button the AI calls Next asks", [{ do: "click", x: 500, y: 100, what: "Next" }], 1],
     ["a Submit button asks", [{ do: "click", x: 500, y: 100, what: "Submit" }], 1],
+    ["a Share button asks", [{ do: "click", x: 500, y: 100, what: "Share" }], 1],
+    ["an Allow button asks", [{ do: "click", x: 500, y: 100, what: "Allow remote access" }], 1],
+    ["a click the model only calls “the blue button” asks", [{ do: "click", x: 500, y: 100, what: "the blue button" }], 1],
+    ["a click with an innocent name asks", [{ do: "click", x: 500, y: 100, what: "Full name" }], 1],
+    ["a scroll does not ask", [{ do: "scroll", x: 500, y: 500, amount: 5 }], 0],
   ]) {
     const { setPermission } = await import("../dist/companion-act.js");
     setPermission("auto");
     const w3 = await standIn("false");
+    fakeSent.length = 0;
     registerAct(() => w3);
     await closePageWindow();
     await act("do it on the screen", { request: async () => planVia(JSON.stringify({ say: "x", more: false, actions: acts }), undefined), mascot: () => w3 });
     const cards = await cardsOf(w3);
     setPermission("plan");
     check(`Auto: ${what}`, cards.length === wantCards, JSON.stringify(cards));
+    if (wantCards === 1) check("...and denied, nothing reached the screen", fakeSent.length === 0, JSON.stringify(fakeSent));
   }
 
-  // a form over two pages in Auto: the fills and "Next" ask nothing, the second page is planned from a new look, and
-  // only the final Submit asks (denied here, so nothing is sent)
+  // the card shows the real screen where the click would land, not only the AI's name for it: a red square stands at
+  // (800, 250) of the fake screenshot, and the AI calls it "Next"
   {
     const { setPermission } = await import("../dist/companion-act.js");
+    const { cropAt } = await import("../dist/companion-image.js");
+    const { nativeImage } = await import("electron");
+    const W = 1366, H = 768, px = Buffer.alloc(W * H * 4, 255);
+    for (let y = 182; y < 202; y++) for (let x = 1082; x < 1102; x++) px.writeUInt32LE(0xffff0000, (y * W + x) * 4); // BGRA red
+    const data = nativeImage.createFromBitmap(px, { width: W, height: H }).toPNG().toString("base64");
+    const redAt = (c) => { // is the pixel under the ring red?
+      const n = nativeImage.createFromDataURL(c.src), { width, height } = n.getSize(), b = n.toBitmap();
+      const i = (Math.min(height - 1, Math.round((c.y / 100) * height)) * width + Math.min(width - 1, Math.round((c.x / 100) * width))) * 4;
+      return b[i] < 60 && b[i + 1] < 60 && b[i + 2] > 200;
+    };
+    fakeHooks.shot = () => ({ mime: "image/png", data });
     setPermission("auto");
-    const w4 = await standIn("false");
+    const w = await standIn("(window.shots = opts.shots, false)");
+    await closePageWindow();
+    fakeSent.length = 0;
+    const r = await act("go on", { request: async () => planVia(JSON.stringify({ say: "x", actions: [{ do: "click", x: 800, y: 250, what: "Next" }] })), mascot: () => w });
+    const shots = await w.webContents.executeJavaScript("window.shots"), c = await cardsOf(w);
+    setPermission("plan");
+    fakeHooks.shot = undefined;
+    check("a card for a screen click carries the cut-out, with the ring on what is really there", shots?.length === 1 && redAt(shots[0]) && shots[0].label === "Next" && !c[0].includes("No picture"), JSON.stringify([shots?.length, c]));
+    check("...and Deny leaves it unclicked", fakeSent.length === 0 && r.skipped.some((x) => x.includes("not approved")), JSON.stringify(r));
+    const corners = [[0, 0], [1000, 1000], [0, 1000], [1000, 0]].map(([x, y]) => cropAt({ data }, x, y));
+    check("a click at the edge keeps its ring inside the cut-out", corners.every((k, i) => k && k.x >= 0 && k.x <= 100 && k.y >= 0 && k.y <= 100 && (i === 1 ? k.x > 95 && k.y > 95 : i === 0 ? k.x < 5 && k.y < 5 : true)), JSON.stringify(corners.map((k) => k && [k.x, k.y])));
+    check("a screenshot that cannot be read gives no cut-out (the card then says so)", cropAt({ data: "iVBORw0KGgo=" }, 500, 500) === null && cropAt({ data }, NaN, 5) === null);
+  }
+
+  // what a click's label says decides whether it needs a card of its own, in every mode
+  {
+    const { clickRisk, controlCard } = await import("../dist/companion-act.js");
+    const { grantKey } = await import("../dist/companion-grants.js");
+    const code = (l, seen = false) => clickRisk(l, seen)?.code ?? null;
+    const got = (want, seen, ...ls) => ls.filter((l) => code(l, seen) !== want);
+    const bad = [...got("hand-over", false, "Share", "Upload file", "Allow", "Accept all", "Grant access", "Pair device", "Install", "Uninstall", "Remove account", "Enable remote access", "Join meeting", "Go live", "Authorise app"),
+      ...got("submit-label", false, "Send", "Pay now", "Delete"), ...got("vague-click", false, "", "button", "the blue button", "arrow icon", "OK", "отправить", "送信"),
+      ...got(null, false, "Full name", "File menu", "Search box", "Volume", "Bluetooth settings", "Marketshare chart"), ...got(null, true, "", "OK", "送信")];
+    check("clicks that share, allow, pair or install ask, and so does a label that says nothing; ordinary ones do not", bad.length === 0, JSON.stringify(bad));
+    check("neither can be remembered as always allowed", grantKey({ do: "click" }, "hand-over") === null && grantKey({ do: "launch", id: "a.desktop" }, "hand-over") === null && grantKey({ do: "launch", id: "a.desktop" }, "vague-click") === null);
+    const c = (m, os) => controlCard(m, os);
+    check("the Control card says what is sent, warns about Auto, and names GNOME's dialog only on Linux",
+      ["plan", "auto"].every((m) => c(m, "darwin").includes("whole screen")) && c("auto", "darwin").includes("Auto") && !c("plan", "darwin").includes("Auto") && c("plan", "linux").includes("GNOME") && !c("plan", "darwin").includes("GNOME"));
+    const t = Date.now(); clickRisk("a an the blue arrow icon ".repeat(2000) + "x", false);
+    check("a very long label is judged at once", Date.now() - t < 200, String(Date.now() - t));
+  }
+
+  // a form over two pages in Auto: "Next" asks once your own details are in the form (it may send them) and not
+  // otherwise, the second page is planned from a new look, and the final Submit asks (denied here, so nothing is sent)
+  for (const mine of [true, false]) {
+    const { setPermission } = await import("../dist/companion-act.js");
+    setPermission("auto");
+    const val = mine ? "{{name.full}}" : "Sam";
+    const w4 = await standIn('text.includes("Next")');
     let looks = 0, secondDone = null;
     const r = await act(`fill the form at ${url}wiz1 and submit it`, { request: async (msg) => {
       looks++;
       if (looks === 2) secondDone = msg.done;
       const ref = (n, role) => msg.page.fields.find((f) => f.name.includes(n) && (!role || f.role === role))?.ref;
-      const acts = looks === 1 ? { more: true, actions: [{ do: "fill", ref: ref("Full name"), value: "{{name.full}}" }, { do: "click", ref: ref("Next", "button") }, { do: "fill", ref: ref("Nickname"), value: "{{name.full}}" }] }
-        : { more: false, actions: [{ do: "fill", ref: ref("Email"), value: "{{name.full}}" }, { do: "click", ref: ref("Submit", "button") }] };
+      const acts = looks === 1 ? { more: true, actions: [{ do: "fill", ref: ref("Full name"), value: val }, { do: "click", ref: ref("Next", "button") }, { do: "fill", ref: ref("Nickname"), value: val }] }
+        : { more: false, actions: [{ do: "fill", ref: ref("Email"), value: val }, { do: "click", ref: ref("Submit", "button") }] };
       return planVia(JSON.stringify({ say: "x", ...acts }), msg.page);
     }, mascot: () => w4 });
     const cards = await cardsOf(w4);
     setPermission("plan");
-    check("what is sent for the second page names the fields done, never the values filled", Array.isArray(secondDone) && secondDone.some((d) => d.startsWith("Filled “Full name")) && !JSON.stringify(secondDone).includes("Test Person"), JSON.stringify(secondDone));
-    check("Auto, two-page form: two looks, only the final Submit asked", looks === 2 && cards.length === 1 && cards[0].includes("Submit") && browser.pageInfo().title === "Wizard 2" && r.done.length === 3, JSON.stringify({ looks, cards, title: browser.pageInfo().title, r }));
+    check("what is sent for the second page names the fields done, never the values filled", Array.isArray(secondDone) && secondDone.some((d) => d.startsWith("Filled “Full name")) && !JSON.stringify(secondDone).includes(mine ? "Test Person" : "Sam"), JSON.stringify(secondDone));
+    check(`Auto, two-page form with ${mine ? "your details: Next and Submit ask" : "nothing of yours: only Submit asks"}`, looks === 2 && cards.length === (mine ? 2 : 1) && cards.at(-1).includes("Submit") && (!mine || cards[0].includes("Next")) && browser.pageInfo().title === "Wizard 2" && r.done.length === 3, JSON.stringify({ looks, cards, title: browser.pageInfo().title, r }));
+  }
+
+  // once your own details are in a page, any button may send them (its script can, without a form): each asks, whatever it
+  // is called and also after "Approve all"; with nothing of yours in it, moving on does not ask in Auto
+  for (const [mode, name, val, wantAsk] of [["auto", "Back", "{{name.full}}", true], ["auto", "Previous", "{{name.full}}", true], ["auto", "Next", "{{name.full}}", true],
+    ["auto", "Carry on", "{{name.full}}", true], ["plan", "Carry on", "{{name.full}}", true], ["auto", "Back", "Sam", false], ["auto", "Carry on", "Sam", false]]) {
+    const { setPermission } = await import("../dist/companion-act.js");
+    setPermission(mode);
+    const w = await standIn("false");
+    await act(`fill it in at ${url}script`, { request: async (msg) => {
+      const ref = (n, role) => msg.page.fields.find((f) => f.name.includes(n) && (!role || f.role === role))?.ref;
+      return planVia(JSON.stringify({ say: "x", actions: [{ do: "fill", ref: ref("Full name"), value: val }, { do: "click", ref: ref(name, "button") }] }), msg.page);
+    }, mascot: () => w });
+    const c = (await cardsOf(w)).filter((x) => x.startsWith("Click")), title = browser.pageInfo().title;
+    setPermission("plan");
+    check(`${mode}: “${name}” ${wantAsk ? "asks once your details are in the page, and Deny sends nothing" : "does not ask with nothing of yours in the page"}`,
+      wantAsk ? c.length === 1 && title === "Script form" : c.length === 0 && title === "SENT Sam", JSON.stringify([c, title]));
   }
 
   // Control turned off while GNOME's prompt is still open ends that helper (the prompt goes with it) and returns quickly
@@ -658,6 +743,18 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     check("sleep during the helper start sends nothing", fakeSent.length === 0 && r.skipped.some((x) => x.includes("went to sleep")), JSON.stringify({ n: fakeSent.length, r }));
   }
 
+  // Control turned off while the AI is still planning, or between two steps: the plan ends and never starts a helper of its own
+  for (const at of ["while planning", "between steps"]) {
+    await setScreenMode(true);
+    fakeSent.length = 0;
+    const starts = fakeStats.starts, w = await standIn("true");
+    fakeHooks.onSend = () => at === "between steps" && fakeSent.length === 1 && void setScreenMode(false);
+    const raw = JSON.stringify({ say: "x", actions: [{ do: "click", x: 400, y: 300, what: "Email" }, { do: "type", text: "a" }, { do: "click", x: 400, y: 500, what: "City" }, { do: "type", text: "b" }] });
+    const r = await act("fill", { request: async () => { if (at === "while planning") await setScreenMode(false); return planVia(raw); }, mascot: () => w });
+    fakeHooks.onSend = undefined;
+    check(`Control turned off ${at} ends the plan, with no new helper`, !screenModeOn() && fakeStats.starts === starts && fakeSent.length === (at === "between steps" ? 2 : 0) && r.skipped.some((x) => x.includes("Control was turned off")), JSON.stringify({ n: fakeSent.length, starts: fakeStats.starts - starts, r }));
+  }
+
   // Sleep while a browser fill is in flight: that field and the later ones stay empty
   {
     const w = await standIn("true");
@@ -732,6 +829,134 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     await Promise.all([p, q]);
     check("off while starting leaves no helper running", !screenModeOn() && fakeStats.starts === 1 && fakeStats.closes === 1, JSON.stringify(fakeStats));
   }
+
+  // remembered permissions: the same routine launch asked three times offers "Always allow"; once chosen, no card.
+  // The hard floor (Return that may send, a Send click) asks whatever is remembered.
+  {
+    const { setPermission, fakeLaunched } = await import("../dist/companion-act.js");
+    const grants = await import("../dist/companion-grants.js");
+    setPermission("plan");
+    const apps = [{ id: APP_ID, name: "Spotify", generic: "Music Player" }];
+    const planOf = (actions, extra = {}) => { let looks = 0; return async () => looks++ ? { say: "", skipped: [], actions: [] } : JSON.parse(execFileSync("python3", ["-I", "-c", `import json, sys; sys.path.insert(0, ${JSON.stringify(join(here, "..", "..", "pii"))}); import brain
+d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"], None, d["apps"])))`], { input: JSON.stringify({ raw: JSON.stringify({ say: "", more: false, actions, ...extra }), store: STORE, apps }) })); }; // a launch asks for a second look: that one has nothing left to do
+    const run1 = async (req, actions) => {
+      const w = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "..", "mascot", "preload.cjs"), sandbox: true } });
+      await w.loadURL("data:text/html," + encodeURIComponent(`<script>window.cards = []; window.offers = [];
+        window.companion.onActCard((id, text, opts) => id && (window.cards.push(text), window.offers.push(opts.offer || ""), setTimeout(() => window.companion.actDecide(id, opts.offer ? "always" : true), 20)));</script>`));
+      registerAct(() => w);
+      await closePageWindow();
+      await act(req, { request: planOf(actions), mascot: () => w });
+      return { cards: await w.webContents.executeJavaScript("window.cards"), offers: await w.webContents.executeJavaScript("window.offers") };
+    };
+    const launch = [{ do: "launch", app: "spotify" }];
+    const a = await run1("open spotify", launch), b = await run1("open spotify", launch), c = await run1("open spotify", launch);
+    check("launch: asked the first two times, no offer yet", a.cards.length === 1 && !a.offers[0] && b.cards.length === 1 && !b.offers[0], JSON.stringify([a, b]));
+    check("launch: the third card offers Always allow, and choosing it is remembered", c.cards.length === 1 && Boolean(c.offers[0]) && grants.isAllowed(`launch:${APP_ID}`), JSON.stringify([c, grants.listGrants()]));
+    fakeLaunched.length = 0;
+    const d = await run1("open spotify", launch);
+    check("launch: remembered, so no card, and it still opened", d.cards.length === 0 && fakeLaunched.join() === APP_ID, JSON.stringify([d, fakeLaunched]));
+    grants.revoke(`launch:${APP_ID}`);
+    const e = await run1("open spotify", launch);
+    check("launch: revoked, so it asks again", e.cards.length === 1, JSON.stringify(e));
+    // the floor: Return after typing in a message box, with return-unknown remembered, still asks
+    grants.allow("return-unknown");
+    const send = [{ do: "click", x: 10, y: 10, what: "Message" }, { do: "type", text: "hi" }, { do: "key", name: "Return" }];
+    const f = await run1("reply hi to sam", send);
+    check("hard floor: Return that may send still asks when return-unknown is remembered", f.cards.some((t) => /Return/.test(t)), JSON.stringify(f));
+    grants.revoke("return-unknown");
+
+    // the work log: every look, plan and step is reported as it happens; an answer-only plan returns its answer
+    {
+      const w9 = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "..", "mascot", "preload.cjs"), sandbox: true } });
+      await w9.loadURL("data:text/html," + encodeURIComponent(`<script>window.companion.onActCard((id, t, o) => id && window.companion.actDecide(id, o.overview ? "all" : true));</script>`));
+      registerAct(() => w9);
+      await closePageWindow();
+      const ev1 = [];
+      const r1 = await act("summarize the screen", { request: planOf([], { say: "Here it is.", answer: "# Notes\n- a" }), mascot: () => w9, progress: (e) => ev1.push(e) });
+      check("answer-only plan: the full answer comes back with no steps", r1.answer === "# Notes\n- a" && r1.done.length === 0 && r1.say === "Here it is.", JSON.stringify(r1));
+      check("progress: the look and the plan are reported, in order", ev1.map((e) => e.id + ":" + e.state).join() === "look0:run,look0:ok,plan0:run,plan0:ok", JSON.stringify(ev1));
+      const ev2 = [];
+      await act("type hello", { request: planOf([{ do: "type", text: "hello" }]), mascot: () => w9, progress: (e) => ev2.push(e) });
+      const step = ev2.filter((e) => e.id === "s0-0");
+      check("progress: a step that could not run is shown as failed with the reason", step.length === 2 && step[0].state === "run" && step[1].state === "fail" && /clicked first/.test(step[1].text), JSON.stringify(step));
+    }
+    setPermission("plan");
+
+    // ---- instant commands and the "screen did not change" stop (control mode on) ----
+    {
+      const w = await standIn("true");
+      await closePageWindow();
+      const on = await setScreenMode(true);
+      check("control mode starts (fake portal)", on.on === true, JSON.stringify(on));
+      let asked = 0, shots = 0;
+      fakeHooks.onScreenshot = () => shots++;
+      const noModel = async () => { asked++; return { actions: [] }; };
+      const sentKinds = () => fakeSent.map((m) => JSON.stringify(m));
+      fakeSent.length = 0;
+      const r1 = await act("scroll down", { request: noModel, mascot: () => w });
+      check("instant: 'scroll down' scrolls without a screenshot or a model call", asked === 0 && shots === 0 && sentKinds().join() === JSON.stringify({ scroll: [500, 500, 5] }) && r1.done.length === 0, JSON.stringify({ asked, shots, sent: sentKinds(), r1 }));
+      check("instant: a plain scroll needs no card in Approve-the-plan mode", (await cardsOf(w)).length === 0, JSON.stringify(await cardsOf(w)));
+      fakeSent.length = 0;
+      await act("again", { request: noModel, mascot: () => w });
+      check("instant: 'again' repeats the last scroll", sentKinds().join() === JSON.stringify({ scroll: [500, 500, 5] }) && asked === 0, JSON.stringify(sentKinds()));
+      fakeSent.length = 0;
+      const r2 = await act("next tab", { request: noModel, mascot: () => w });
+      check("instant: 'next tab' is a shortcut and types no text", sentKinds().join() === JSON.stringify({ chord: ["ctrl", "Tab"] }) && asked === 0 && r2.done.length === 1 && r2.done[0].includes("ctrl+Tab"), JSON.stringify({ sent: sentKinds(), r2 }));
+      fakeSent.length = 0;
+      await act("scroll down 40", { request: noModel, mascot: () => w });
+      check("instant: a long scroll is split for the helper, still with no card", sentKinds().join() === [15, 15, 10].map((n) => JSON.stringify({ scroll: [500, 500, n] })).join() && (await cardsOf(w)).length === 0, JSON.stringify(sentKinds()));
+      fakeSent.length = 0;
+      await act("scroll down and click submit", { request: noModel, mascot: () => w });
+      check("a sentence is not instant: it goes to the model (and a screenshot)", asked === 1 && shots === 1 && fakeSent.length === 0, JSON.stringify({ asked, shots }));
+      // the orange pointer: shown at the click and scroll positions, never for keys, and off when turned off in Settings
+      {
+        const { fakePointer } = await import("../dist/companion-pointer.js");
+        const { setPointerEnabled } = await import("../dist/companion-pointer.js");
+        fakePointer.length = 0;
+        await act("scroll down", { request: noModel, mascot: () => w });
+        await act("next tab", { request: noModel, mascot: () => w });
+        check("pointer: a scroll shows the ring at the middle, a shortcut shows none", JSON.stringify(fakePointer) === JSON.stringify([{ kind: "scroll", x: 500, y: 500 }]), JSON.stringify(fakePointer));
+        fakePointer.length = 0;
+        await act("fill the form", { request: async () => planVia(JSON.stringify({ more: false, actions: [{ do: "click", x: 400, y: 300, what: "Email" }, { do: "type", text: "hi" }] })), mascot: () => w });
+        check("pointer: a click shows the ring where it clicks", JSON.stringify(fakePointer) === JSON.stringify([{ kind: "click", x: 400, y: 300 }]), JSON.stringify(fakePointer));
+        setPointerEnabled(false);
+        fakePointer.length = 0; fakeSent.length = 0;
+        await act("scroll down", { request: noModel, mascot: () => w });
+        check("pointer off: nothing is shown and the scroll still happens", fakePointer.length === 0 && fakeSent.length === 1, JSON.stringify({ fakePointer, n: fakeSent.length }));
+        setPointerEnabled(true);
+      }
+      // "Ask for each step" still shows a card for an instant command
+      setPermission("manual");
+      const wm = await standIn("true");
+      fakeSent.length = 0;
+      await act("zoom in", { request: noModel, mascot: () => wm });
+      const cm = await cardsOf(wm);
+      check("instant in manual mode: one card, then it runs", cm.length === 1 && cm[0].includes("Press") && fakeSent.length === 1, JSON.stringify({ cm, sent: sentKinds() }));
+      setPermission("plan");
+      // not in control mode: no instant path, the model decides as before
+      await setScreenMode(false);
+      fakeSent.length = 0; asked = 0; shots = 0;
+      await act("scroll down", { request: noModel, mascot: () => w });
+      check("without control mode there is no instant path", asked === 1 && fakeSent.length === 0, JSON.stringify({ asked, sent: sentKinds() }));
+      await setScreenMode(true);
+
+      // the screen did not change after the last step: stop, do not ask the model again
+      const png = (rgb) => { const b = Buffer.alloc(64 * 40 * 4); for (let i = 0; i < b.length; i += 4) { b[i] = rgb[2]; b[i + 1] = rgb[1]; b[i + 2] = rgb[0]; b[i + 3] = 255; } return nativeImage.createFromBitmap(b, { width: 64, height: 40 }).toPNG().toString("base64"); };
+      const same = png([200, 200, 200]), other = png([20, 30, 40]);
+      let looks = 0, modelCalls = 0;
+      const plan = { more: true, actions: [{ do: "scroll", x: 500, y: 500, amount: 3 }] };
+      fakeHooks.shot = () => ({ mime: "image/png", data: same });
+      const r3 = await act("read the whole page", { request: async () => (modelCalls++, planVia(JSON.stringify(plan))), mascot: () => w });
+      check("unchanged screen: the model is asked once, not again", modelCalls === 1 && r3.skipped.some((x) => x.includes("did not change")), JSON.stringify({ modelCalls, r3 }));
+      modelCalls = 0;
+      fakeHooks.shot = () => ({ mime: "image/png", data: ++looks % 2 ? same : other });
+      const r4 = await act("read the whole page", { request: async () => (modelCalls++, planVia(JSON.stringify(modelCalls < 2 ? plan : { more: false, actions: [] }))), mascot: () => w });
+      check("a changed screen carries on to the next look", modelCalls === 2 && !r4.skipped.some((x) => x.includes("did not change")), JSON.stringify({ modelCalls, r4 }));
+      fakeHooks.shot = undefined; fakeHooks.onScreenshot = undefined;
+      await setScreenMode(false);
+    }
+    setPermission("plan");
+  }
   server.close();
 }
 
@@ -741,6 +966,7 @@ app.whenReady().then(async () => {
   } catch (e) {
     check("ran without throwing", false, e.stack);
   }
+  check("the test never has more than 16 windows open at once (it was 52)", peak <= 16, String(peak));
   console.log(failures.length ? `${failures.length} FAILED` : "all ok");
   app.exit(failures.length ? 1 : 0);
 });

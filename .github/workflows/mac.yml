@@ -1,0 +1,154 @@
+# Runs Dom's checks on a real Mac runner, so the macOS paths are exercised and not only reasoned about.
+# Every step must pass (they all did on macos-latest when this was made strict).
+name: mac
+on:
+  push:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 */4 * * *" # asks again for a busy Apple-silicon Mac. GitHub runs schedules only from the DEFAULT branch: this does nothing until the file is on main
+jobs:
+  mac:
+    # Two kinds of Mac: Apple silicon and Intel. GitHub's Apple-silicon pool is often full ("job was not acquired"), the
+    # Intel one is a separate pool, so a run can still prove the Mac paths when one of them is unavailable.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: electron
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node node_modules/electron/install.js
+      - run: npm run build
+      - name: Python checks (providers, folder runs, platform branches)
+        run: |
+          export COMPANION_DATA_DIR=$(mktemp -d) PII_STORE=$(mktemp -d)/none.json
+          python3 -B ../pii/providers.py selftest
+          python3 -B ../pii/batch.py selftest
+          node scripts/platform-smoke.mjs
+          node scripts/batch-smoke.mjs
+      - name: CLI sandbox (sandbox-exec - a fake CLI writes inside its home, is refused outside, cannot read your home)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: python3 -B ../pii/macbox.py selftest
+      - name: Control screen helper (CoreGraphics loads, Accessibility check runs, events built and read back, protocol round trip, Retina scaling)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          python3 -I scripts/remote.py selftest
+          python3 -B scripts/remote_mac.py selftest
+      - name: Wake word pipeline (fake microphone through getUserMedia and the AudioWorklet, listener framing)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          python3 -B ../pii/listen.py selftest
+          npm run test:tap
+      - name: Wake word with the real speech model (macOS `say` speaks the name into the listener)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          sh scripts/install-listener.sh
+          python3 -B scripts/listen-e2e.py
+      - name: Control screen screenshot (a real image of the main display, or a plain Screen Recording refusal)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: npm run test:mac-shot
+      - name: Global shortcuts (Cmd+Option+C, V, S, X register with macOS)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: npm run test:shortcuts
+      - name: Voice cannot start anything (the wake name only stages words for Enter; actions, slash commands and addresses never run)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: npm run test:voice
+      - name: Sound check (real audio played with afplay must be noticed through pmset; seen working in run 50119231777)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        env:
+          MAC_SOUND_REQUIRED: "1"
+        run: node scripts/voice-sound-smoke.mjs
+      - name: Real clicks, typing, a shortcut and a scroll into a real window (hosted Macs grant Accessibility to the shell, found with mac-probe.yml)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          MAC_EVENTS_REQUIRED: "1"
+        run: npm run test:mac-events
+      - name: Window checks (Setup, chat panel, dashboard, home)
+        if: ${{ !cancelled() }}
+        run: |
+          npm run test:setup
+          npm run test:panel
+          npm run test:dash
+          npm run test:home
+      - name: The whole app, driven like a person would (real main process and windows, a throwaway home folder)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: npm run test:app
+      - name: Install script syntax
+        if: ${{ !cancelled() }}
+        run: sh -n ../install.sh
+      - name: Brain self-test
+        if: ${{ !cancelled() }}
+        run: |
+          export COMPANION_DATA_DIR=$(mktemp -d) PII_STORE=$(mktemp -d)/none.json
+          python3 -B ../pii/brain.py selftest
+      - name: Act suite
+        if: ${{ !cancelled() }}
+        run: |
+          export COMPANION_DATA_DIR=$(mktemp -d) PII_STORE=$(mktemp -d)/none.json
+          npm run test:act
+  install:
+    # The real thing on a real Mac: run install.sh from this commit like a user would, check the app it builds and that it starts,
+    # then --uninstall and --purge and check nothing is left.
+    strategy: # both kinds of Mac, like the job above: the Intel pool is usually free when the Apple-silicon one is not
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install from this commit
+        run: CLAWD_REPO="file://$GITHUB_WORKSPACE" CLAWD_REF="$GITHUB_REF_NAME" sh install.sh
+      - name: The app bundle is right
+        run: |
+          B="$HOME/Applications/Dom.app"; P="$B/Contents/Info.plist"
+          test -d "$B"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$P")" = com.clawd.companion
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$P")" = true
+          /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$P"
+          codesign --verify --deep "$B" && echo "signature ok"
+          test -f "$B/Contents/Resources/app/package.json"
+      - name: It starts and stays up
+        run: |
+          sleep 12
+          PIDS=$(pgrep -f "Dom.app/Contents/MacOS" || true)
+          echo "pids: $PIDS"
+          test -n "$PIDS"
+          ls "$HOME/Library/Application Support" | grep -i desktop-companion || ls "$HOME/Library/Application Support"
+          for p in $PIDS; do kill "$p" 2>/dev/null || true; done
+          sleep 3
+      - name: Update runs again over an existing install
+        run: CLAWD_REPO="file://$GITHUB_WORKSPACE" CLAWD_REF="$GITHUB_REF_NAME" sh install.sh && test -d "$HOME/Applications/Dom.app"
+      - name: Uninstall keeps data, purge removes it
+        run: |
+          for p in $(pgrep -f "Dom.app/Contents/MacOS" || true); do kill "$p" 2>/dev/null || true; done
+          sleep 3
+          mkdir -p "$HOME/.local/share/claude-companion/chats" "$HOME/.cache/claude-companion"
+          sh install.sh --uninstall
+          test ! -e "$HOME/Applications/Dom.app" && test ! -e "$HOME/.clawd/app"
+          test -d "$HOME/.local/share/claude-companion"
+          sh install.sh --purge
+          test ! -e "$HOME/.local/share/claude-companion" && test ! -e "$HOME/.cache/claude-companion"
+          test ! -e "$HOME/Library/Application Support/desktop-companion"
+          echo "clean"

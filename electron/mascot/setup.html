@@ -11,12 +11,28 @@
   <h1>Dom settings</h1>
   <p id="intro" class="muted">Choose what answers your questions and what it may use. You can change this any time from the tray icon (Settings…).</p>
 
+  <fieldset id="free-box">
+    <legend>No subscription needed</legend>
+    <p class="muted">Dom works with free accounts only. It uses them in this order and moves on when one runs out for the day; the model on your own computer is the last fallback and works offline.</p>
+    <ol>
+      <li><b>Gemini</b>: free key at <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a>. Google sets the free daily limit and changes it; your limit is shown in AI Studio. Free-tier requests may be used by Google to improve its products (see its terms).</li>
+      <li><b>OpenRouter</b>: free account and key at <a href="https://openrouter.ai/keys" target="_blank">openrouter.ai/keys</a>. Dom asks for the free models only (<code>openrouter/free</code>): about 50 requests a day without buying credit, 1,000 a day once you have bought at least $10 of credit.</li>
+      <li><b>Cohere</b>: trial key at <a href="https://dashboard.cohere.com/api-keys" target="_blank">dashboard.cohere.com/api-keys</a>: 20 requests a minute and 1,000 a month. Trial keys are for testing, not for commercial use.</li>
+      <li><b>Ollama</b> (this computer, no account, works offline): install from <a href="https://ollama.com/download" target="_blank">ollama.com/download</a>, then run <code>ollama pull llama3.2</code> in a terminal. It is slower and less clever than the cloud ones, so Dom only uses it when the others cannot answer.</li>
+    </ol>
+    <div class="row"><button id="free-setup" type="button" class="primary">Use the free setup</button></div>
+    <small class="muted">This turns on the four above in that order and leaves paid or subscription tools (Claude Code, Codex) off. You still paste each key below under Providers. Dom asks only for free models, but billing depends on the provider and the key: OpenRouter paid models and Cohere production keys (not trial keys) can charge. Use a Cohere trial key to stay free; OpenRouter has a spend cap you can set.</small>
+  </fieldset>
+
   <fieldset>
     <legend>Brain</legend>
-    <label class="choice linux-only"><input type="radio" name="backend" value="agy">
+    <label class="choice"><input type="radio" name="backend" value="multi">
+      <span><b>Several providers at once</b> <em id="st-multi"></em><br>
+      <small>Connect any of Gemini, OpenRouter, Cohere, Ollama, agy, Claude Code and Codex. Dom uses the first one in your list that can do the job and switches to the next when one is out of quota or down. Screenshots only go to providers that can read them.</small></span></label>
+    <label class="choice cli-only"><input type="radio" name="backend" value="agy">
       <span><b>Antigravity CLI (agy)</b> <em id="st-agy"></em><br>
       <small>Uses your Google sign-in in agy. About 3–7 s per answer. Runs in a sandbox that sees none of your files.</small></span></label>
-    <label class="choice linux-only"><input type="radio" name="backend" value="claude">
+    <label class="choice cli-only"><input type="radio" name="backend" value="claude">
       <span><b>Claude Code</b> <em id="st-claude"></em><br>
       <small>Uses your Claude subscription. In a terminal run <code>claude setup-token</code>, then paste the token below. Runs sandboxed with no tools, no hooks and no plugins.</small></span></label>
     <label class="choice"><input type="radio" name="backend" value="gemini-api">
@@ -25,9 +41,21 @@
       <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a>. Check Google's terms for how free-tier requests may be used.</small></span></label>
   </fieldset>
 
+  <fieldset id="providers-box" hidden>
+    <legend>Providers (top = tried first)</legend>
+    <div id="providers-list"></div>
+    <small class="muted">Keys are stored encrypted with your system keyring and are never shown again. Gemini uses the keys and model order below.</small>
+  </fieldset>
+
+  <fieldset id="usage-box" hidden>
+    <legend>Usage and billing</legend>
+    <small class="muted">Requests, tokens, errors, speed, credits and which provider answered: all in one window that only runs while it is open.</small>
+    <div class="row"><button id="open-dashboard" type="button" class="primary">Open dashboard</button></div>
+  </fieldset>
+
   <fieldset id="key-box">
     <legend id="key-label">Key</legend>
-    <input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste here">
+    <input id="key" aria-label="Claude Code token" type="password" autocomplete="off" spellcheck="false" placeholder="Paste here">
     <small id="key-state" class="muted"></small>
     <label id="model-row" class="row"><span>Model (optional)</span><input id="model" placeholder="default (Gemini: gemini-flash-lite-latest, Claude: haiku)"></label>
   </fieldset>
@@ -39,8 +67,8 @@
     <div class="key-add">
       <div class="group-label">Add a key</div>
       <div class="row">
-        <input id="new-key-name" type="text" autocomplete="off" placeholder="Key name">
-        <input id="new-key-value" type="password" autocomplete="off" spellcheck="false" placeholder="Paste API key">
+        <input id="new-key-name" aria-label="Name for the new Gemini key" type="text" autocomplete="off" placeholder="Key name">
+        <input id="new-key-value" aria-label="Gemini API key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste API key">
         <button id="add-key" type="button">Add</button>
       </div>
     </div>
@@ -73,6 +101,7 @@
   <fieldset>
     <legend>Mascot</legend>
     <label class="row"><input id="roam" type="checkbox"> <span><b>Walk, play and climb walls</b></span></label>
+    <label class="row"><input id="pointer" type="checkbox"> <span><b>Orange pointer</b> <small>(Control screen shows an orange ring where it is about to click or scroll; it never takes clicks)</small></span></label>
     <div class="group" role="radiogroup" aria-label="Liveliness">
       <span class="group-label">Liveliness</span>
       <label class="opt"><input type="radio" name="activity" value="calm"> <span>Calm <small>(about once a minute)</small></span></label>
@@ -86,8 +115,23 @@
   </fieldset>
 
   <fieldset>
+    <legend>Text size</legend>
+    <div class="group" role="radiogroup" aria-label="Text size in the chat panel">
+      <label class="opt"><input type="radio" name="textSize" value="normal"> <span>Normal</span></label>
+      <label class="opt"><input type="radio" name="textSize" value="large"> <span>Large</span></label>
+      <label class="opt"><input type="radio" name="textSize" value="larger"> <span>Larger</span></label>
+    </div>
+    <small class="muted">Makes the chat panel's text bigger; the panel grows with it and scrolls instead of cutting anything off.</small>
+  </fieldset>
+
+  <fieldset>
     <legend>Battery</legend>
     <label><input type="checkbox" id="batterySaver"> Be calmer on battery power (less play, slower eye-following, fewer frames)</label>
+  </fieldset>
+
+  <fieldset id="grants-box">
+    <legend>Remembered permissions</legend>
+    <div id="grants-list" class="muted">Nothing remembered. When you approve the same routine step a few times, the card offers “Always allow”. Sending, paying and submitting always ask.</div>
   </fieldset>
 
   <fieldset>
@@ -96,16 +140,18 @@
     <small class="muted">Shown on the panel, the tray and in answers. With the wake word on, this is also the word it listens for.</small>
   </fieldset>
 
-  <fieldset class="linux-only">
+  <fieldset class="wake-only">
     <legend>Hands-free</legend>
     <label><input type="checkbox" id="wake"> Listen for my name, then take a spoken request</label>
+    <label><input type="checkbox" id="wakeStrict"> Ignore the name while this computer is playing sound or I have been away <small>(a video, a call or another phone can say it too)</small></label>
+    <label><input type="checkbox" id="voiceAuto"> Answer a spoken <i>question</i> without waiting for Enter <small>(off: it waits. A spoken request to <i>do</i> something always waits for your Enter key, whatever this says)</small></label>
     <label class="row"><span>Also answer to</span><input id="wakeNames" maxlength="80" placeholder="other spellings, e.g. dum, dome" autocomplete="off" spellcheck="false"></label>
     <div class="btns"><button type="button" id="calibrate">Test the name: say it now</button></div>
     <small id="calibrate-state" class="muted" aria-live="polite"></small>
     <small id="wake-state" class="muted"></small>
     <small class="muted">The sound is checked on this computer by a small speech model: nothing is recorded or sent while it waits,
       and the microphone indicator stays on while this is on. After the name, wait for the ear, then speak; what you said is shown
-      for 3 seconds (Escape cancels) and then asked or done. The request itself is written down by Gemini (needs a key). Names
+      and waits for your <b>Enter</b> key: the name can be said by a video, a call or someone else, so a voice alone never starts an action or sends anything. The request itself is written down by Gemini (needs a key). Names
       must be words the model knows; very short names mishear more. It cannot hear over loud music.</small>
   </fieldset>
 
@@ -135,9 +181,9 @@
   <fieldset>
     <legend>System</legend>
     <label class="row"><input id="autostart" type="checkbox"> <span><b>Start at login</b></span></label>
-    <div class="btns linux-only"><button type="button" data-action="install-shortcuts">Install keyboard shortcuts in GNOME</button></div>
-    <p class="muted other-os" hidden>Keyboard shortcuts: <kbd>Ctrl/Cmd+Alt+C</kbd> open, <kbd>V</kbd> speak, <kbd>S</kbd> screenshot. On Windows and macOS, Control screen and the wake word are not available yet.</p>
-    <table class="keys linux-only">
+    <div class="btns gnome-only"><button type="button" data-action="install-shortcuts">Install keyboard shortcuts in GNOME</button></div>
+    <p class="muted other-os" hidden>Keyboard shortcuts: <b id="os-shortcuts"></b>. <span id="os-missing"></span></p>
+    <table class="keys gnome-only">
       <tr><td><kbd>Super+Shift+C</kbd></td><td>Open / close</td></tr>
       <tr><td><kbd>Super+Shift+V</kbd></td><td>Speak</td></tr>
       <tr><td><kbd>Super+Shift+S</kbd></td><td>Screenshot for the next question</td></tr>

@@ -1,27 +1,38 @@
 // Floating mascot + tray + setup. Talks only to pii/brain.py, which does the redaction and the sandboxing.
-import { OS, PY, features } from "./platform.js";
+import { OS, PY, accessPlan, features, shortcutsText } from "./platform.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, nativeTheme, powerMonitor, globalShortcut, screen, shell, systemPreferences, desktopCapturer, Tray, type NativeImage } from "electron";
 import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, join, sep } from "node:path";
+import { homedir, userInfo } from "node:os";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { watchClaude } from "./claude-watch.js";
-import { CACHE_DIR, CHATS_DIR, log as writeLog, newRid, recentEvents } from "./companion-log.js";
+import { CACHE_DIR, CHATS_DIR, FEEDBACK_DIR, LOGS_DIR, log as writeLog, newRid, recentEvents } from "./companion-log.js";
 import { cleanNames, listenHooks, listenInstalled, listenState, resumeListening, startListening, stopListening, usableNames, calibrate } from "./companion-listen.js";
 import { effectiveActivity, onBattery } from "./companion-power.js";
 import { shrinkImage } from "./companion-image.js";
+import { aggregate, advice, spendState, parseEvents, chatMarkdown, chatRow, walkSize, safeChatId } from "./companion-dashboard.js";
 import { describeLocal, parseLocal, runLocal } from "./companion-local.js";
-import { abortAct, act, askApproval, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
+import { listGrants, revoke } from "./companion-grants.js";
+import { allowedFolder, startBatch, BATCH_TASKS, type BatchTask } from "./companion-batch.js";
+import { doTidy, downloadsDir, findFiles, parseFind, parseTidy, planTidy, sayPlan, undoTidy } from "./companion-files.js";
+import { parsePs, parseWatch, watcher } from "./companion-watch.js";
+import { dayEngine } from "./companion-day-run.js";
+import { dayFile, parseDay, recentFiles, sayWhen } from "./companion-day.js";
+import { soundPlaying, wakeVerdict } from "./companion-voice-guard.js";
+import { setPointerEnabled } from "./companion-pointer.js";
+import { abortAct, act, askApproval, controlCard, registerAct, screenModeOn, setPermission, setScreenMode, urlIn } from "./companion-act.js";
 import {
   addKey, fetchModels, hasSecret, isFirstRun, listKeys, loadSettings, readKey, readSecret, removeKey, renameKey, saveSecret,
-  saveSettings, updateKey, type Backend, type Settings,
+  saveSettings, TEXT_SCALE, updateKey, type Backend, type Settings,
+  cleanProviders, hasProviderKey, readProviderKey, saveProviderKey,
 } from "./companion-settings.js";
 
 const assets = join(import.meta.dirname, "..", "mascot");
 const brain = join(import.meta.dirname, "..", "..", "pii", "brain.py");
 const screenshotScript = join(import.meta.dirname, "..", "scripts", "screenshot.py");
 const CLOSED = { width: 132, height: 124 }; // first paint only: the page then sizes the window to what it draws
-const BACKEND_NAMES: Record<Backend, string> = { agy: "agy", claude: "Claude Code", "gemini-api": "Gemini API" };
+const PROVIDER_LABELS: Record<string, string> = { agy: "agy (Gemini CLI)", claude: "Claude Code", codex: "Codex", gemini: "Gemini API", openrouter: "OpenRouter", cohere: "Cohere", ollama: "Ollama (this computer)" };
+const BACKEND_NAMES: Record<Backend, string> = { agy: "agy", claude: "Claude Code", "gemini-api": "Gemini API", multi: "Several providers" };
 
 app.setName("desktop-companion");
 // Measured idle: GPU process 84-105 wakeups/s and ~4% CPU; software compositing has none for this tiny
@@ -31,7 +42,10 @@ app.commandLine.appendSwitch("disable-gpu");
 
 let settings: Settings = loadSettings();
 setPermission(settings.permission);
+setPointerEnabled(settings.pointer !== false);
 let win: BrowserWindow | null = null;
+let batch: ReturnType<typeof startBatch> | null = null; // the folder run in progress, if any
+let batchStarting = false; // a /batch is choosing its folders (or running): see the handler
 let setupWin: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let on = true;
@@ -117,6 +131,20 @@ function createWindow() {
   asleep = false; // a new page starts awake
 }
 
+// The dashboard is its own window, created only when asked for and destroyed when closed: nothing of it runs otherwise.
+let dashWin: BrowserWindow | null = null;
+function openDashboard(tab = "usage") {
+  if (dashWin) { dashWin.focus(); dashWin.webContents.send("dash-tab", tab); return; }
+  dashWin = new BrowserWindow({
+    icon: join(assets, "dom-icon.png"), width: 1000, height: 780, title: "Dom dashboard", autoHideMenuBar: true,
+    webPreferences: { preload: join(assets, "dashboard-preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
+  });
+  dashWin.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith("https://")) shell.openExternal(url); return { action: "deny" }; });
+  dashWin.webContents.on("will-navigate", (event) => event.preventDefault());
+  dashWin.loadFile(join(assets, "dashboard.html"), { query: { tab } });
+  dashWin.on("closed", () => { dashWin = null; });
+}
+
 function openSetup() {
   if (setupWin) return setupWin.focus();
   setupWin = new BrowserWindow({
@@ -177,7 +205,7 @@ unplugged = onBatteryNow();
 
 function sendPrefs() {
   win?.webContents.send("prefs", { activity: effectiveActivity(settings.activity, saving()), battery: saving(), climb: settings.roam, screen: screenModeOn(), permission: settings.permission,
-    listening: listenState() === "listening", name: settings.name, screenControl: features().screenControl }); // the ear mark: only while the microphone is open for the name
+    textScale: TEXT_SCALE[settings.textSize] ?? 1, voiceAuto: settings.voiceAuto, focus: day.focus(), listening: listenState() === "listening", name: settings.name, screenControl: features().screenControl }); // the ear mark: only while the microphone is open for the name
 }
 
 function fit(width: number, height: number, open: boolean, form: boolean) {
@@ -263,7 +291,7 @@ function runWalk(start: { x: number; y: number }, legs: { dx: number; dy: number
 }
 
 function stroll() {
-  if (!win || walkTimer || !settings.roam) return null;
+  if (!win || walkTimer || !settings.roam || day.focus()) return null; // during a focus session it sits still
   const b = win.getBounds();
   if (panelOpen) return null; // the input or a card is open
   const wa = screen.getDisplayMatching(b).workArea;
@@ -295,11 +323,67 @@ function scheduleWater(ms = WATER_EVERY) {
   if (waterTimer) clearTimeout(waterTimer);
   waterTimer = settings.water && on
     ? setTimeout(() => {
-        win?.webContents.send("remind", "water");
+        if (!day.focus()) win?.webContents.send("remind", "water");
         scheduleWater(); // the next one comes an hour later even if this one is ignored
       }, ms)
     : null;
 }
+
+// ---------- My day (companion-day.ts, companion-day-run.ts): deadlines, focus sessions, flashcards; one local file ----------
+const sh = (cmd: string, args: string[]) => new Promise<string>((resolve, reject) => execFile(cmd, args, { timeout: 5000, maxBuffer: 8e6 }, (e, out) => (e ? reject(e) : resolve(String(out)))));
+const myDownloads = () => { let d = ""; try { d = app.getPath("downloads"); } catch {} return downloadsDir(d, homedir()); }; // without a desktop config the system names the HOME folder itself
+const day = dayEngine({
+  os: OS,
+  run: sh,
+  notify: (title, body) => { new Notification({ title, body }).show(); win?.webContents.send("command", "cheer"); },
+  changed: () => { sendPrefs(); buildMenu(); dashWin?.webContents.send("dash-day"); },
+  ask: (prompt) => request({ question: prompt, ephemeral: true, rid: (lastRid = newRid()) }) as Promise<{ answer?: string; error?: string }>,
+  extra: () => { // "where was I": the last chat's first words (kept with placeholders) and file names from GNOME's own recent list
+    let files: string[] = [], chat = "";
+    try { files = recentFiles(readFileSync(join(homedir(), ".local", "share", "recently-used.xbel"), "utf8")); } catch {}
+    try {
+      const newest = readdirSync(CHATS_DIR).filter((f) => f.endsWith(".json")).map((f) => ({ f, t: statSync(join(CHATS_DIR, f)).mtimeMs })).sort((a, b) => b.t - a.t)[0];
+      if (newest) chat = chatRow(newest.f.slice(0, -5), JSON.parse(readFileSync(join(CHATS_DIR, newest.f), "utf8")), newest.t)?.title?.slice(0, 80) ?? "";
+    } catch {}
+    return { files, chat };
+  },
+});
+
+// ---------- watching a program, a download or a page (companion-watch.ts): a timer runs only while something is watched ----------
+const watch = watcher({
+  procs: async () => {
+    if (OS === "win32") { // names only: Windows has no short command for the arguments and the running time
+      const out = await sh("tasklist", ["/fi", `USERNAME eq ${userInfo().username}`, "/fo", "csv", "/nh"]);
+      return [...out.matchAll(/^"([^"]+)","(\d+)"/gm)].map((m) => ({ pid: Number(m[2]), name: m[1]!, args: m[1]!, secs: 0 }));
+    }
+    return parsePs(await sh("ps", ["-ww", "-u", String(process.getuid?.() ?? 0), "-o", "pid=,etime=,comm=,args="])); // your own programs only
+  },
+  downloads: async () => readdirSync(myDownloads()),
+  page: async (url) => {
+    const signal = AbortSignal.timeout(20_000); // for the whole visit
+    let r: Response, at = url;
+    for (let hop = 0; ; hop++) { // each address is checked before it is asked, so nothing is ever sent without https
+      if (!at.startsWith("https:")) throw new Error("it leads to an address without https");
+      r = await fetch(at, { signal, redirect: "manual", headers: { Accept: "text/html,text/plain" } });
+      const to = r.status >= 300 && r.status < 400 ? r.headers.get("location") : null;
+      if (!to) break;
+      if (hop >= 5) throw new Error("it keeps redirecting");
+      at = new URL(to, at).href;
+    }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    if (!/text|html|json/.test(r.headers.get("content-type") ?? "text")) throw new Error("it is not a text page");
+    let text = "";
+    const dec = new TextDecoder();
+    for await (const c of r.body ?? []) { text += dec.decode(c as Uint8Array, { stream: true }); if (text.length > 3_000_000) break; } // never more than 3 MB
+    return text;
+  },
+  notify: (title, body, url) => {
+    const n = new Notification({ title, body });
+    if (url) n.on("click", () => void shell.openExternal(url));
+    n.show();
+    win?.webContents.send("command", "cheer");
+  },
+});
 
 // ---------- eyes follow the cursor: polled only while the mascot is visible and awake ----------
 
@@ -389,6 +473,13 @@ function geminiChain() {
   });
 }
 
+/** The secret a provider needs, read here and sent to the brain's stdin only (never to a page). */
+function providerKey(id: string) {
+  if (id === "claude") return readSecret("claude");
+  if (id === "gemini") return readSecret("gemini-api");
+  return readProviderKey(id);
+}
+
 function brainConfig() {
   return {
     backend: settings.backend,
@@ -396,6 +487,7 @@ function brainConfig() {
     vault: settings.vault,
     use_notes: settings.useNotes,
     key: settings.backend === "agy" ? "" : readSecret(settings.backend),
+    providers: settings.backend === "multi" ? settings.providers.map(({ capDay, capMonth, ...p }) => ({ ...p, key: providerKey(p.id), cap_day: capDay, cap_month: capMonth })) : [],
     gemini_key: hasSecret("gemini-api") ? readSecret("gemini-api") : "", // voice input, whatever the brain
     chain: geminiChain(), // the ordered models to try; empty = the brain's own default order
     chat_days: settings.chatDays,
@@ -486,7 +578,61 @@ function request(msg: object): Promise<unknown> {
 
 // the pending screenshot goes with this one question; `used` tells the page whether it was consumed
 // A short command Dom can do itself (volume, pause, timer...): done here, no model, no screenshot. null = not one.
-async function tryLocal(text: string): Promise<{ say: string; ai?: string; desc: string } | null> {
+/** Files found or named in an answer: chips to open or drag. */
+async function setFiles(paths: string[]) {
+  files = [];
+  for (const path of paths) try { files.push({ path, icon: await app.getFileIcon(path, { size: "normal" }) }); } catch {} // gone since: no chip
+  return files.map((f) => basename(f.path));
+}
+// find a file, tidy Downloads (companion-files.ts): names and dates only, nothing leaves the computer
+async function tryFiles(text: string): Promise<{ say: string; desc: string; files?: string[] } | null> {
+  const dir = (n: Parameters<typeof app.getPath>[0]) => { try { return app.getPath(n); } catch { return ""; } };
+  const find = parseFind(text), tidy = find ? null : parseTidy(text), home = homedir(), downloads = myDownloads();
+  if (find) {
+    const { hits, cut } = await findFiles(find, find.where ? [downloads] : [downloads, dir("documents"), dir("desktop"), dir("pictures"), dir("videos"), dir("music")].filter((d) => d && d !== home), find.where ? {} : { then: [home] });
+    writeLog("main", "find", { hits: hits.length, cut });
+    const names = await setFiles(hits.map((h) => h.path)), short = (p: string) => (p.startsWith(home + sep) ? "~" + p.slice(home.length) : p);
+    return { desc: "Find a file", files: names, say: hits.length
+      ? hits.map((h) => `- **${h.name.replace(/[*_`[\]]/g, " ")}**: ${short(dirname(h.path))}, ${sayWhen(h.at, false)}`).join("\n") + "\n\nClick a file below to open it, or drag it into another app."
+      : "I found no file like that by its name and date." + (cut ? " I stopped early because there are very many files." : "") + " Try one word from its name, or a different time." };
+  }
+  if (tidy === "undo") {
+    if (settings.permission === "manual" && (await askApproval(win, "Put the tidied files back where they were")) === "no") return { say: "Cancelled.", desc: "Undo tidy" };
+    const r = await undoTidy();
+    writeLog("main", "tidy", { undo: true, back: r?.back ?? 0 });
+    return { desc: "Undo tidy", say: !r ? "There is nothing to put back." : `Put ${r.back} file${r.back === 1 ? "" : "s"} back.` + (r.kept ? ` ${r.kept} stayed, because their old names are in use now or they were replaced.` : "") };
+  }
+  if (tidy) {
+    const plan = await planTidy(downloads, Date.now() + (process.env.COMPANION_DATA_DIR ? Number(process.env.COMPANION_TEST_SHIFT) || 0 : 0)).catch(() => null);
+    if (!plan?.moves.length) return { desc: "Tidy Downloads", say: "Your Downloads folder is already tidy (files from the last hour are left alone)." };
+    if ((await askApproval(win, sayPlan(plan))) === "no") return { desc: "Tidy Downloads", say: "Left as it is." }; // always asked, in every permission mode: these are your files
+    const r = await doTidy(plan);
+    writeLog("main", "tidy", r);
+    return { desc: "Tidy Downloads", say: `Moved ${r.moved} file${r.moved === 1 ? "" : "s"} into folders.` + (r.failed ? ` ${r.failed} could not be moved and stayed.` : "") + " Type *undo tidy* to put everything back." };
+  }
+  return null;
+}
+
+async function tryLocal(text: string): Promise<{ say: string; ai?: string; desc: string; files?: string[] } | null> {
+  const f = await tryFiles(text);
+  if (f) return f;
+  const w = parseWatch(text);
+  if (w) {
+    if (w.kind === "page" && settings.permission === "manual" && (await askApproval(win, `Look at ${w.url} every 15 minutes`)) === "no") return { say: "Cancelled.", desc: "Watch" };
+    const say = await watch.command(w);
+    writeLog("main", "watch", { kind: w.kind, ok: say !== null });
+    if (say !== null) return { say, desc: "Watch" };
+  }
+  const c = parseDay(text);
+  if (c) {
+    if (c.kind === "focus" && settings.permission === "manual" && (await askApproval(win, `Focus for ${c.mins} min (notifications are quiet meanwhile)`)) === "no") return { say: "Cancelled.", desc: "Focus session" };
+    const r = await day.command(c, lastAnswer);
+    writeLog("main", "day", { kind: c.kind, ok: Boolean(r) });
+    if (r) {
+      if (r.quiz) win?.webContents.send("command", "quiz");
+      return { say: r.say, desc: "My day" };
+    }
+  }
   const a = parseLocal(text, settings.name.split(" ")[0]);
   if (!a) return null;
   const desc = describeLocal(a), rid = newRid();
@@ -522,9 +668,10 @@ let screenshotting = false; // one picker at a time
 // macOS and Windows: the whole primary screen, taken by Electron itself (macOS asks for Screen Recording once).
 async function grabScreen(origin: BrowserWindow | null): Promise<{ ok?: true; error?: string }> {
   try {
-    if (OS === "darwin" && ["denied", "restricted"].includes(systemPreferences.getMediaAccessStatus("screen"))) { // not-determined: the capture below makes macOS ask
-      void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
-      return { error: "Allow Screen Recording for Dom in System Settings, then try again." };
+    const plan = accessPlan(OS, "screen", OS === "darwin" ? systemPreferences.getMediaAccessStatus("screen") : "granted");
+    if (plan.act === "settings") { // not-determined: the capture below makes macOS ask
+      void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?" + plan.pane);
+      return { error: plan.message! };
     }
     await new Promise((r) => setTimeout(r, 250)); // the mascot has finished hiding
     const size = screen.getPrimaryDisplay().size;
@@ -631,8 +778,12 @@ function syncListener() {
   else stopListening();
 }
 listenHooks(
-  () => { // the name was heard
+  async () => { // the name was heard
     if (!on || !win || busy) return resumeListening();
+    // a name is not proof of a person: a video, a call or another phone can say it. Not while sound is playing or nobody is here.
+    const v = wakeVerdict({ strict: settings.wakeStrict, playing: settings.wakeStrict ? await soundPlaying() : false, idleS: settings.wakeStrict ? powerMonitor.getSystemIdleTime() : 0 });
+    if (!v.ok) { writeLog("main", "wake-ignored", { why: v.why }); return resumeListening(); }
+    if (!on || !win || busy || !settings.wake) return resumeListening(); // things can change while the sound was checked (wake switched off, asleep)
     win.show(); // focused: Escape (the 3 s cancel) must reach the page, not the app you were in
     win.focus();
     win.webContents.send("command", "wake");
@@ -644,6 +795,7 @@ listenHooks(
 
 function applySettings(next: Settings) {
   setPermission(next.permission);
+  setPointerEnabled(next.pointer !== false);
   const waterWas = settings.water && Boolean(waterTimer);
   settings = next;
   if ((settings.water && on) !== waterWas) scheduleWater();
@@ -684,6 +836,8 @@ function setOn(next: boolean) {
   on = next;
   tray?.setImage(trayIcon(on));
   if (on) {
+    void day.start();
+    watch.start();
     if (!brainProc) startBrain();
     if (win) win.showInactive();
     else createWindow(); // shown on ready-to-show
@@ -691,7 +845,10 @@ function setOn(next: boolean) {
     // Sleep: only the tray stays. The mascot page is destroyed (frees its renderer process),
     // and the brain, model and keyring proxy end. A running plan stops, and control mode ends with it.
     lifeGen++; // queued mascot requests are dropped, not run on a restarted brain
+    void day.stop();
+    watch.stop();
     abortAct();
+    batch?.stop(); // a folder run saves its place and ends (Sleep or Quit)
     void setScreenMode(false);
     win?.destroy();
     if (speaker) speak("");
@@ -704,14 +861,25 @@ function setOn(next: boolean) {
   applySettings(settings); // starts or stops the Claude Code watcher
 }
 
-const SHORTCUTS = "Super+Shift+C open · V speak · S screenshot · X control screen";
 
 async function toggleScreenMode(want = !screenModeOn()) {
-  if (!features().screenControl) return void win?.webContents.send("notice", "Control screen works on Linux only for now. Form filling in Dom's own browser works everywhere.");
-  const r = await setScreenMode(want, () => { sendPrefs(); buildMenu(); }); // GNOME asks when it turns on
-  if (r.error) win?.webContents.send("notice", "Control screen was not allowed: " + r.error);
-  sendPrefs();
-  buildMenu();
+  if (!features().screenControl) return void win?.webContents.send("notice", "Control screen is not available on Windows yet. Form filling in Dom's own browser works everywhere.");
+  const tell = (text: string, kind = "status") => { win?.webContents.send("notice", text, kind); sendPrefs(); buildMenu(); };
+  if (want && !screenModeOn()) { // a person says yes every time, however it was asked for: a shortcut or a tray click alone is not enough
+    if (busy) return tell("Dom is still busy. Turn Control on when this is done.");
+    busy = true; // one card at a time
+    buildMenu();
+    let yes: string;
+    try {
+      yes = await askApproval(win, controlCard(settings.permission));
+    } finally {
+      busy = false;
+    }
+    if (yes === "no") return tell("Control stays off.");
+  }
+  const r = await setScreenMode(want, () => { sendPrefs(); buildMenu(); }); // on Linux GNOME asks too
+  if (r.error) tell("Control screen was not allowed: " + r.error, "error");
+  else tell(r.on ? "Control mode is on: tell me what to do on the screen." : "Control mode is off.");
 }
 
 // The tray picture is dark on transparent: macOS recolours a "template" image itself; a dark Windows taskbar needs it white.
@@ -737,7 +905,7 @@ const stateWord = () => (!on ? "asleep" : !brainProc ? "brain stopped" : busy ? 
 let homeWin: BrowserWindow | null = null;
 const homeState = () => ({
   on, name: settings.name, text: `${settings.name} · ${BACKEND_NAMES[settings.backend]} · ${stateWord()}`, autostart: autostartOn(),
-  shortcuts: features().gnomeShortcuts ? SHORTCUTS : "Ctrl/Cmd+Alt+C open · V speak · S screenshot",
+  shortcuts: shortcutsText(),
 });
 function openHome() {
   if (homeWin) { homeWin.show(); return homeWin.focus(); }
@@ -767,6 +935,7 @@ function buildMenu() {
       enabled: on && listenInstalled(), click: (i) => applySettings({ ...settings, wake: i.checked }) },
     { type: "separator" },
     { label: on ? "Sleep (keep only this icon)" : "Wake up", click: () => setOn(!on) },
+    { label: "Dashboard…", click: () => openDashboard() },
     { label: "Settings…", click: openSetup },
     { label: "Quit", click: () => app.quit() },
   ]));
@@ -821,11 +990,14 @@ function openInput() {
 const atLogin = () => process.argv.includes("--background") || (OS === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
 
 function startCompanion() {
+  void day.start();
+  watch.start();
   if (OS === "darwin") app.dock?.hide(); // menu-bar app: no Dock icon
   if (!tray) tray = new Tray(trayIcon(true));
   if (OS !== "linux") { // an AppIndicator on GNOME has no click event; the launcher opens the panel there
     tray.on("click", openHome);
-    const keys: [string, () => void][] = [["C", openInput], ["V", () => sendCommand("speak")], ["S", () => sendCommand("screenshot")]];
+    const keys: [string, () => void][] = [["C", openInput], ["V", () => sendCommand("speak")], ["S", () => sendCommand("screenshot")],
+      ...(features().screenControl ? [["X", () => void toggleScreenMode()] as [string, () => void]] : [])];
     for (const [k, fn] of keys) globalShortcut.register(`CommandOrControl+Alt+${k}`, () => (on ? fn() : void 0));
   }
   setOn(true);
@@ -922,17 +1094,57 @@ function registerIpc() {
     if (resetAfterAnswer) { resetAfterAnswer = false; win?.webContents.send("new-chat"); } // a Delete All that came meanwhile
   };
   handleMascot("companion:ask", async (_event, question: unknown) => {
-    if (typeof question !== "string" || !question.trim() || question.length > 4000) return { error: "Empty or too long." };
+    if (typeof question !== "string" || !question.trim() || question.length > 24000) return { error: "Empty or too long." }; // typed text is capped at 4000 by the box; pasted text is kept as a chip and joins here
     if (busy) return { error: "Still thinking about the last one.", shotUsed: false }; // the screenshot stays pending
     busy = true;
     buildMenu();
     try {
       const local = await tryLocal(question);
-      if (local && !local.ai) { lastAnswer = local.say; return { answer: local.say, filled: [], files: [], shotUsed: false }; }
+      if (local && !local.ai) { lastAnswer = local.say; return { answer: local.say, filled: [], files: local.files ?? [], shotUsed: false }; }
       return await askTracked(local?.ai ?? question); // "summarize my clipboard": the copied text goes to the model as the request
     } finally {
       release();
     }
+  });
+
+  // the microphone button asks here first: on a Mac the permission is the app's, and a refusal needs a clear message
+  handleMascot("companion:mic-access", async () => {
+    const plan = accessPlan(OS, "microphone", OS === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : "granted");
+    if (plan.act === "ask" && !(await systemPreferences.askForMediaAccess("microphone"))) return { error: accessPlan(OS, "microphone", "denied").message };
+    if (plan.act === "settings") { void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?" + plan.pane); return { error: plan.message }; }
+    return { ok: true };
+  });
+
+  // "Run on a folder" (/batch in the chat): pii/batch.py in its own process; progress goes to the chat's work log
+  handleMascot("companion:batch", async (_event, action: unknown) => {
+    if (action === "stop") { if (!batch) return { error: "No folder run is going." }; batch.stop(); return { ok: true }; }
+    if (batch || batchStarting) return { error: "A folder run is already going. Type /batch stop to stop it." };
+    const startGen = lifeGen, origin = win; // Sleep or Quit while the dialogs are open must not let the run start
+    batchStarting = true; // reserved before the first dialog: a second /batch cannot pass this check while the folders are being chosen
+    try {
+    const pick = async (title: string, make: boolean) => {
+      const r = await dialog.showOpenDialog(win!, { title, properties: ["openDirectory", ...(make ? ["createDirectory" as const] : [])] });
+      return r.canceled ? null : r.filePaths[0] ?? null;
+    };
+    const src = await pick("Folder with the files to go through", false);
+    if (!src || lifeGen !== startGen) return { error: "Cancelled." };
+    const out = await pick("Folder where Dom may put the results (your originals are never changed)", true);
+    if (!out || lifeGen !== startGen) return { error: "Cancelled." };
+    if (!allowedFolder(src) || !allowedFolder(out)) return { error: "A folder named Confidential is never used." };
+    const kinds = Object.keys(BATCH_TASKS) as BatchTask[];
+    const choice = await dialog.showMessageBox(win!, { type: "question", message: "What should Dom make for each file?", buttons: [...kinds.map((k) => BATCH_TASKS[k]), "Cancel"], cancelId: kinds.length, defaultId: 0,
+      detail: "Text, Markdown, Word and PDF files. It can be stopped at any time and picks up where it left off." });
+    if (choice.response >= kinds.length || lifeGen !== startGen) return { error: "Cancelled." };
+    const task = kinds[choice.response]!;
+    const run = startBatch({ python: PY, script: join(import.meta.dirname, "..", "..", "pii", "batch.py"), config: brainConfig(), src, out, task,
+      onProgress: (e) => { if (win === origin && lifeGen === startGen) win?.webContents.send("act-progress", e); } }); // not to a page woken up later
+    batch = run;
+    buildMenu();
+    const end = await run.done;
+    if (batch === run) batch = null; // only this run's own handle
+    buildMenu();
+    return { ...end, note: end.folder ? day.importFolder(end.folder, task) : "" }; // its cards and deadlines join My day
+    } finally { batchStarting = false; }
   });
 
   // "Do it": fill a form in Dom's browser or act on the screen, each step approved on a card (companion-act.ts)
@@ -944,12 +1156,20 @@ function registerIpc() {
     buildMenu();
     try {
       const local = await tryLocal(text);
-      if (local && !local.ai) return { say: local.say, done: [local.desc], skipped: [] };
+      if (local && !local.ai) return { say: local.say, done: [local.desc], skipped: [], files: local.files ?? [] };
       if (local?.ai) {
         const r = await askTracked(local.ai);
         return r.error ? { error: r.error } : { say: r.answer ?? "", done: [], skipped: [] };
       }
-      return await act(text, { request, mascot: () => win });
+      // the page decides from its own copy of the switch; this side decides for real: no Control, no look at the screen
+      if (!screenModeOn() && !urlIn(text)) return { error: "Control is off, so nothing was done. Turn it on and try again." };
+      const r = await act(text, { request, mascot: () => win, progress: (e) => win?.webContents.send("act-progress", e) });
+      if ("error" in r) return r;
+      // keep the exchange in the chat, so the history and the feedback form can see what was asked and done
+      const a = [r.answer || r.say, ...(r.done.length ? ["Done: " + r.done.join("; ")] : []), ...(r.skipped.length ? ["Skipped: " + r.skipped.join("; ")] : [])].filter(Boolean).join("\n");
+      const saved = (await request({ turn: { q: text, a, chat: chatId } })) as { chat?: string };
+      if (saved.chat) chatId = saved.chat;
+      return { ...r, chat: chatId };
     } catch (e) {
       return { error: (e as Error).message };
     } finally {
@@ -957,8 +1177,22 @@ function registerIpc() {
     }
   });
 
+  // My day in the panel: the strip over an empty chat, and the review cards
+  handleMascot("companion:day", () => day.strip());
+  handleMascot("companion:quiz", (_event, id: unknown, g: unknown) => (id === undefined ? day.quiz() : day.grade(id, g)));
+  handleMascot("companion:is-command", (_event, text: unknown) => typeof text === "string" && Boolean(parseDay(text) || parseFind(text) || parseTidy(text) || parseWatch(text) || parseLocal(text, settings.name.split(" ")[0])));
   handleMascot("companion:screenshot", async () => (busy ? { error: "Still thinking." } : takeScreenshot()));
   onMascot("companion:clear-shot", () => (shot = null));
+  // an image pasted into the box (Ctrl+V): it becomes the pending screenshot, the same as one from the picker
+  handleMascot("companion:paste-shot", (_event, bytes: unknown) => {
+    if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > 20_000_000) return { error: "That image is too large or not an image." };
+    const img = nativeImage.createFromBuffer(Buffer.from(bytes));
+    if (img.isEmpty()) return { error: "That is not an image Dom can read." };
+    const small = shrinkImage(img.toPNG());
+    shot = small.data;
+    shotMime = small.mime;
+    return { ok: true };
+  });
   handleMascot("companion:transcribe", async (_event, wav: unknown) => {
     if (!(wav instanceof Uint8Array) || wav.length < 1000 || wav.length > 10_000_000) return { error: "No usable recording." };
     if (busy) return { error: "Still thinking about the last one." };
@@ -1055,6 +1289,8 @@ function registerIpc() {
     sendPrefs();
   });
   handleMascot("companion:usage", () => readUsage());
+  onMascot("companion:open-dashboard", (_event, tab: unknown) => openDashboard(tab === "chats" || tab === "storage" || tab === "day" ? tab : "usage"));
+  onMascot("companion:open-settings", () => openSetup());
 
   // setup page: only these calls, and only from the setup window
   const fromSetup = (event: Electron.IpcMainInvokeEvent) => setupWin && event.sender === setupWin.webContents;
@@ -1064,13 +1300,118 @@ function registerIpc() {
       settings,
       saved: { claude: hasSecret("claude"), "gemini-api": hasSecret("gemini-api") }, // never the values
       keys: listKeys(), // names and the last four characters only
+      providerKeys: { openrouter: hasProviderKey("openrouter"), cohere: hasProviderKey("cohere"), claude: hasSecret("claude"), gemini: listKeys().length > 0 },
       listen: { installed: listenInstalled(), state: listenState() },
       status: await brainStatus(),
       firstRun: isFirstRun(),
       autostart: autostartOn(),
       features: features(),
+      shortcuts: shortcutsText(),
       paths: { chats: CHATS_DIR, logs: join(CACHE_DIR, "logs"), cache: CACHE_DIR },
     };
+  });
+  ipcMain.handle("setup:provider-key", (event, id: unknown, value: unknown) => (fromSetup(event) ? { error: id === "claude" && typeof value === "string" && value.trim() ? saveSecret("claude", value) : saveProviderKey(id, value) } : { error: "Bad request." }));
+  // the dashboard window (companion-dashboard.ts): the event log, the ledger's live state and OpenRouter's own spend figure
+  const fromDash = (event: Electron.IpcMainInvokeEvent) => dashWin && event.sender === dashWin.webContents;
+  const eventsFile = join(CACHE_DIR, "events.jsonl");
+  ipcMain.handle("dash:get", async (event, days: unknown) => {
+    if (!fromDash(event)) return null;
+    const range = [1, 7, 30, 0].includes(Number(days)) ? Number(days) : 7;
+    let text = "";
+    try { text = readFileSync(eventsFile, "utf8"); } catch {}
+    const agg = aggregate(parseEvents(text), range);
+    type Row = { cool_until?: number; last_error?: string };
+    let f: { prov?: Record<string, Row>; day?: string; spend?: Parameters<typeof spendState>[0]["spend"] } = {};
+    try { f = JSON.parse(readFileSync(join(CACHE_DIR, "usage.json"), "utf8")); } catch {}
+    const now = Date.now() / 1000;
+    const labels: Record<string, string> = Object.fromEntries(settings.providers.map((p) => [p.id, PROVIDER_LABELS[p.id] ?? p.id]));
+    const providers = settings.providers.map((p) => ({ id: p.id, label: labels[p.id], enabled: p.enabled, model: p.model, hasKey: hasProviderKey(p.id),
+      cooling: Math.max(0, Math.round((f.prov?.[p.id]?.cool_until ?? 0) - now)), lastError: f.prov?.[p.id]?.last_error ?? "",
+      spend: spendState(f, p), local: p.id === "ollama" }));
+    let openrouter: { usageUsd?: number | undefined; dailyUsd?: number | undefined; limitUsd?: number | null | undefined; remainingUsd?: number | null } | null = null;
+    const key = readProviderKey("openrouter");
+    if (key && settings.providers.some((p) => p.id === "openrouter")) {
+      try {
+        const r = await fetch("https://openrouter.ai/api/v1/key", { headers: { Authorization: "Bearer " + key }, signal: AbortSignal.timeout(8000) });
+        if (r.ok) { const d = ((await r.json()) as { data?: Record<string, number | null> }).data ?? {}; openrouter = { usageUsd: d.usage ?? undefined, dailyUsd: d.usage_daily ?? undefined, limitUsd: d.limit, remainingUsd: d.limit_remaining ?? null }; }
+      } catch {}
+    }
+    return { agg, providers, advice: advice(agg, labels), openrouter, gemini: readUsage(), backend: settings.backend, hasEvents: text.length > 0 };
+  });
+  // management from the dashboard: on/off and order of the providers (keys stay in Settings)
+  ipcMain.handle("dash:providers", (event, ids: unknown, off: unknown) => {
+    if (!fromDash(event) || !Array.isArray(ids) || !Array.isArray(off)) return { error: "Bad request." };
+    const by = new Map<string, (typeof settings.providers)[number]>(settings.providers.map((p) => [p.id, p]));
+    const next = ids.filter((i): i is string => typeof i === "string" && by.has(i)).map((i) => ({ ...by.get(i)!, enabled: !off.includes(i) }));
+    if (next.length !== by.size) return { error: "Bad request." };
+    if (!next.some((p) => p.enabled)) return { error: "Keep at least one provider on." };
+    applySettings({ ...settings, providers: next });
+    return { ok: true };
+  });
+  // past chats: read straight from the chat files, so private details stay as the placeholders they are saved with
+  ipcMain.handle("dash:chats", (event) => {
+    if (!fromDash(event)) return null;
+    const rows: NonNullable<ReturnType<typeof chatRow>>[] = [];
+    try {
+      for (const n of readdirSync(CHATS_DIR).filter((f) => f.endsWith(".json")).slice(-300)) {
+        try { const r = chatRow(n.slice(0, -5), JSON.parse(readFileSync(join(CHATS_DIR, n), "utf8")), statSync(join(CHATS_DIR, n)).mtimeMs); if (r) rows.push(r); } catch {}
+      }
+    } catch {}
+    return rows.sort((a, b) => b.updated - a.updated);
+  });
+  ipcMain.handle("dash:chat", async (event, op: unknown, id: unknown) => {
+    if (!fromDash(event) || !safeChatId(id)) return { error: "Bad request." };
+    if (op === "delete") {
+      const res = (await request({ delete_chat: id })) as { deleted?: boolean };
+      return res.deleted ? { ok: true } : { error: "Could not delete that chat." };
+    }
+    if (op === "export") {
+      let chat: Parameters<typeof chatMarkdown>[0];
+      try { chat = JSON.parse(readFileSync(join(CHATS_DIR, id + ".json"), "utf8")); } catch { return { error: "That chat is gone." }; }
+      const r = await dialog.showSaveDialog(dashWin!, { defaultPath: id + ".md", filters: [{ name: "Markdown", extensions: ["md"] }] });
+      if (r.canceled || !r.filePath) return { ok: true };
+      writeFileSync(r.filePath, chatMarkdown(chat, settings.name));
+      return { ok: true, message: "Saved." };
+    }
+    return { error: "Bad request." };
+  });
+  ipcMain.handle("dash:day", (event) => (fromDash(event) ? day.view() : null));
+  ipcMain.handle("dash:day-edit", (event, op: unknown, arg: unknown) => (fromDash(event) ? day.edit(op, arg) : { error: "Bad request." }));
+  // where the disk space goes (sizes only; nothing is read for content)
+  ipcMain.handle("dash:storage", async (event) => {
+    if (!fromDash(event)) return null;
+    const parts: [string, string, string, string][] = [ // [label, path, what it is, may be cleared here]
+      ["Chats", CHATS_DIR, "Your saved conversations.", "chats"],
+      ["My day", dayFile(), "Deadlines, focus sessions and flashcards. Edit them in the My day tab.", ""],
+      ["Feedback", FEEDBACK_DIR, "Feedback you sent from the chat.", ""],
+      ["Voice model", join(CHATS_DIR, "..", "listen"), "The local wake-word and speech model. Reinstall to restore it.", ""],
+      ["Notes copy", join(CACHE_DIR, "vault"), "A private copy of your notes, rebuilt when needed.", "cache"],
+      ["Logs", LOGS_DIR, "What the companion did (no questions or answers).", "cache"],
+      ["Request history", eventsFile, "The dashboard's numbers.", "history"],
+      ["Brain sign-ins", CACHE_DIR, "Sessions of agy, Claude Code and Codex. Clearing these signs you out, so they are not cleared here.", ""],
+    ];
+    const rows = [];
+    for (const [label, path, what, clear] of parts) rows.push({ label, path, what, clear, bytes: label === "Brain sign-ins" ? (await Promise.all(["agy-home", "claude-home", "codex-home", "codex-work"].map((d) => walkSize(join(CACHE_DIR, d))))).reduce((a, b) => a + b, 0) : await walkSize(path) });
+    return rows;
+  });
+  ipcMain.handle("dash:action", async (event, name: unknown, arg: unknown) => {
+    if (!fromDash(event)) return null;
+    if (name === "settings") { openSetup(); return { ok: true }; }
+    if (name === "open-folder") { const ok: Record<string, string> = { Chats: CHATS_DIR, Logs: LOGS_DIR, Feedback: FEEDBACK_DIR }; const d = typeof arg === "string" ? ok[arg] : undefined; if (d) { mkdirSync(d, { recursive: true, mode: 0o700 }); void shell.openPath(d); } return { ok: true }; }
+    if (name === "clear-cache") return clearData("cache");
+    if (name === "delete-chats") return clearData("chats");
+    if (name === "reset") { try { unlinkSync(eventsFile); } catch {} return { ok: true }; }
+    if (name === "export") {
+      const r = await dialog.showSaveDialog(dashWin!, { defaultPath: "dom-usage.csv", filters: [{ name: "CSV", extensions: ["csv"] }] });
+      if (r.canceled || !r.filePath) return { ok: true };
+      let text = "";
+      try { text = readFileSync(eventsFile, "utf8"); } catch {}
+      const csv = ["time,provider,model,ok,ms,tokens_in,tokens_out,task,backup,error_class,error"].concat(parseEvents(text).map((e) =>
+        [new Date(e.t * 1000).toISOString(), e.id, e.model ?? "", e.ok, e.ms ?? "", e.i ?? "", e.o ?? "", e.task ?? "", e.fb ?? "", e.cls ?? "", JSON.stringify(e.msg ?? "")].join(","))).join("\n");
+      writeFileSync(r.filePath, csv + "\n");
+      return { ok: true, message: "Saved." };
+    }
+    return null;
   });
   const fromHome = (event: Electron.IpcMainInvokeEvent) => homeWin && event.sender === homeWin.webContents;
   ipcMain.handle("home:get", (event) => (fromHome(event) ? homeState() : null));
@@ -1078,12 +1419,13 @@ function registerIpc() {
   ipcMain.handle("home:autostart", (event, want: unknown) => { if (fromHome(event) && typeof want === "boolean") { setAutostart(want); pushHome(); } });
   ipcMain.handle("home:go", (event, what: unknown) => {
     if (!fromHome(event)) return;
-    if (what === "chat") { if (!on) setOn(true); openInput(); } else if (what === "settings") openSetup(); else if (what === "quit") app.quit();
+    if (what === "chat") { if (!on) setOn(true); openInput(); } else if (what === "settings") openSetup(); else if (what === "dashboard") openDashboard(); else if (what === "quit") app.quit();
   });
   ipcMain.handle("setup:action", async (event, name: unknown) => {
     if (!fromSetup(event)) return null;
     switch (name) {
       case "install-shortcuts": return installShortcuts();
+      case "open-dashboard": openDashboard(); return { ok: true };
       case "open-chats": mkdirSync(CHATS_DIR, { recursive: true, mode: 0o700 }); return shell.openPath(CHATS_DIR).then((e) => (e ? { error: e } : { ok: true }));
       case "open-logs": mkdirSync(join(CACHE_DIR, "logs"), { recursive: true, mode: 0o700 }); return shell.openPath(join(CACHE_DIR, "logs")).then((e) => (e ? { error: e } : { ok: true }));
       case "delete-chats": return clearData("chats");
@@ -1097,6 +1439,11 @@ function registerIpc() {
         return { ok: true, message: "Dom is back in the bottom-right corner." };
       default: return { error: "Unknown action." };
     }
+  });
+  ipcMain.handle("setup:grants", (event, op: unknown, key: unknown) => {
+    if (!fromSetup(event)) return [];
+    if (op === "revoke" && typeof key === "string") revoke(key);
+    return listGrants();
   });
   // named Gemini keys: the page sends names and ids, a new key goes in once and is never read back
   ipcMain.handle("setup:keys", async (event, op: unknown, a: unknown, b: unknown) => {
@@ -1130,12 +1477,13 @@ function registerIpc() {
   ipcMain.handle("setup:save", async (event, raw: unknown, secret: unknown) => {
     if (!fromSetup(event) || typeof raw !== "object" || !raw) return { error: "Bad request." };
     const r = raw as Partial<Settings>;
-    const backend: Backend = r.backend === "claude" || r.backend === "gemini-api" ? r.backend : "agy";
+    const backend: Backend = r.backend === "claude" || r.backend === "gemini-api" || r.backend === "multi" ? r.backend : "agy";
     if (typeof secret === "string" && secret.trim()) {
       if (secret.length > 4096) return { error: "That key is too long." };
       const err = saveSecret(backend, secret);
       if (err) return { error: err };
     }
+    if (backend === "multi" && !cleanProviders(r.providers).some((p) => p.enabled)) return { error: "Turn on at least one provider." };
     if (backend !== "agy" && !hasSecret(backend)) {
       return { error: backend === "claude" ? "Paste the token from `claude setup-token` first." : "Paste your Gemini API key first." };
     }
@@ -1157,15 +1505,20 @@ function registerIpc() {
       reactClaude: r.reactClaude === true,
       roam: r.roam !== false,
       water: r.water !== false,
+      pointer: r.pointer !== false,
+      wakeStrict: r.wakeStrict !== false,
+      voiceAuto: r.voiceAuto === true,
       pos: settings.pos,
       activity: r.activity === "calm" || r.activity === "lively" ? r.activity : "normal",
       chatDays: [-1, 0, 7, 30, 90, 365].includes(Number(r.chatDays)) ? Number(r.chatDays) : 30,
       models: cleanModels(r.models),
+      providers: cleanProviders(r.providers),
       batterySaver: r.batterySaver !== false,
       wake: wakeOk,
       wakeNames: wakeNames,
       name: cleanName(r.name),
       permission: settings.permission,
+      textSize: r.textSize === "large" || r.textSize === "larger" ? r.textSize : "normal",
       dailyLimit: Math.max(0, Math.min(1_000_000, Math.floor(Number(r.dailyLimit)) || 0)),
     });
     const auto = (raw as { autostart?: unknown }).autostart;
@@ -1223,7 +1576,10 @@ if (!app.requestSingleInstanceLock()) {
     if (settings.chatDays === -1) send({ forget_at_exit: true });
     forgetChats();
     stopListening();
+    watch.stop();
+    void day.stop(); // ends a focus session: notifications come back
     abortAct();
+    batch?.stop(); // a folder run saves its place and ends (Sleep or Quit)
     void setScreenMode(false);
     stopWatch?.();
     if (speaker) speak("");
