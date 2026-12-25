@@ -83,7 +83,7 @@ if [ "$UNINSTALL" = 1 ]; then
   [ "$OS" = Darwin ] && osascript -e 'tell application "System Events" to delete login item "Dom"' >/dev/null 2>&1 || true
   rm -f "$DESKTOP" "$OLD_DESKTOP" "$AUTOSTART"
   rm -rf "$BUNDLE" "$OLD_BUNDLE" "$APP" "$BASE/icons" "$BASE/staging" "$BASE/runtime"
-  rm -f "$BASE/listener.log"
+  rm -f "$BASE/listener.log" "$BASE/installing.lock"
   rmdir "$BASE" 2>/dev/null || true   # only when nothing else lives there
   if [ "$PURGE" = 1 ]; then
     say "Deleting Dom's data:"
@@ -120,7 +120,12 @@ if [ "$OS" = Darwin ]; then
   fi
   RT=$BASE/runtime; NODE_D=node-$NODE_V-$NODE_A; PY_D=python-$PY_V-$PY_REL-$PY_A
   # everything is made in one staging folder inside ~/.clawd and moved into place whole
-  rm -rf "$BASE/staging/"; ST=$BASE/staging; mkdir -p "$RT" "$ST"
+  mkdir -p "$RT"
+  # one install at a time (shlock is part of macOS and ignores the lock of a process that is gone)
+  shlock -f "$BASE/installing.lock" -p $$ || die "another install of Dom is still running. Wait for it to finish, then run the line again."
+  trap 'rm -f "$BASE/installing.lock"' EXIT
+  if [ ! -d "$APP" ] && [ -d "$BASE/staging/old-app" ]; then mv "$BASE/staging/old-app" "$APP"; fi # the last install was cut off during the swap
+  rm -rf "$BASE/staging/"; ST=$BASE/staging; mkdir -p "$ST"
   get() { curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$2" "$1" || die "could not download $1. Check the internet connection and run the same line again."; }
   runtime() { # <folder name> <address> <sha256>
     [ -d "$RT/$1" ] && return 0

@@ -123,7 +123,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Make it like a new Mac (hide the developer tools and Homebrew on this throwaway machine)
         run: |
-          for d in /Applications/Xcode*.app /Library/Developer/CommandLineTools /opt/homebrew /usr/local/Homebrew; do
+          for d in /Applications/Xcode*.app /Library/Developer/CommandLineTools /opt/homebrew /usr/local/Homebrew /usr/local/Cellar /usr/local/bin; do
             if [ -e "$d" ] || [ -L "$d" ]; then sudo mv "$d" "$d.hidden"; fi
           done
           sudo xcode-select --reset || true
@@ -131,7 +131,9 @@ jobs:
           # runs a command line like a new user's Terminal: nothing of the runner's environment, only the system's own programs
           exec env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" TMPDIR="$TMPDIR" LANG=en_US.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh -c "$1"
           SH
-          if sh /tmp/fresh.sh 'git --version || python3 --version || node --version || brew --version' 2>/dev/null; then echo "this Mac is not bare"; exit 1; fi
+          for c in git python3 node brew; do
+            if sh /tmp/fresh.sh "$c --version" 2>/dev/null; then echo "this Mac is not bare: $(sh /tmp/fresh.sh "command -v $c; xcode-select -p; xcrun -f $c" 2>&1)"; exit 1; fi
+          done
           echo "bare: no git, python3, node or brew"
       - name: The one line installs it
         run: time sh /tmp/fresh.sh "curl -fsSL $RAW | CLAWD_REF=$SHA sh"
@@ -185,6 +187,10 @@ jobs:
           if sh /tmp/fresh.sh "curl -fsSL $RAW | CLAWD_REF=no-such-version sh"; then echo "it should have failed"; exit 1; fi
           test "$(cat "$HOME/.clawd/app/.version")" = "$(printf %.7s "$SHA")"
           pgrep -f "^$HOME/Applications/Dom.app/Contents/MacOS/"
+          test ! -e "$HOME/.clawd/installing.lock"
+          sleep 60 & echo $! > "$HOME/.clawd/installing.lock" # an install that is still going
+          if sh /tmp/fresh.sh "curl -fsSL $RAW | CLAWD_REF=$SHA sh" 2>&1 | tee /tmp/second.log | grep -q "still running"; then echo "a second install waits its turn"; else cat /tmp/second.log; exit 1; fi
+          rm "$HOME/.clawd/installing.lock"
       - name: Updating a running Dom starts the new one and keeps the signature (so macOS keeps the permissions) and the settings
         if: ${{ !cancelled() }}
         run: |

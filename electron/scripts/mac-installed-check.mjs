@@ -49,14 +49,14 @@ execFileSync("cp", ["-R", bundle, probe]);
 execFileSync("/usr/libexec/PlistBuddy", ["-c", "Set :CFBundleIdentifier com.clawd.probe", join(probe, "Contents", "Info.plist")]);
 writeFileSync(join(probe, "Contents", "Resources", "app", "main.cjs"), `const { app, systemPreferences } = require("electron");
 app.whenReady().then(() => { const r = require("node:child_process").spawnSync(${JSON.stringify(py)}, ["-c", ${JSON.stringify(code)}]);
-require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({ app: systemPreferences.isTrustedAccessibilityClient(false), helper: r.stdout.toString().trim() === "True", err: r.stderr.toString() })); app.exit(0); });`);
+require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({ app: systemPreferences.isTrustedAccessibilityClient(false), helper: { True: true, False: false }[r.status === 0 ? r.stdout.toString().trim() : ""], err: r.stderr.toString() })); app.exit(0); });`);
 writeFileSync(join(probe, "Contents", "Resources", "app", "package.json"), '{"name":"dom-probe","version":"1.0.0","main":"main.cjs"}');
 execFileSync("codesign", ["--force", "--deep", "--sign", "-", probe], { stdio: "ignore" });
 execFileSync("open", ["-n", probe]);
 let got = null;
 for (let i = 0; i < 80 && !got; i++) { await wait(250); try { got = JSON.parse(readFileSync(out, "utf8")); } catch {} }
 const shell = spawnSync(py, ["-c", code]).stdout.toString().trim() === "True";
-check("the click helper has exactly the Accessibility permission of the app that starts it", got && got.app === got.helper, JSON.stringify(got));
+check("the click helper has exactly the Accessibility permission of the app that starts it", got && typeof got.helper === "boolean" && got.app === got.helper, JSON.stringify(got));
 console.log(`       started by the shell: ${shell}; by the app: ${JSON.stringify(got)}` + (shell && got && !got.helper ? "  -> the app decides, not Python" : "  (not conclusive here: both the same)"));
 rmSync(probe, { recursive: true, force: true });
 console.log(bad ? `${bad} FAILED` : "all ok"); // Dom is left running: the update step needs that
