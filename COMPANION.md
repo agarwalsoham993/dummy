@@ -292,8 +292,8 @@ everything that can be checked on that Mac in one go and prints what to do by ha
 
 The same features as Linux are built for a Mac. The proof machine is GitHub's `macos-latest` runner (`.github/workflows/mac.yml`, jobs `mac` and `install`, on every push).
 **Run 51686959685 is green in full**: every step of both jobs on Apple silicon (macOS 26) and Intel (macOS 15), with My day, Files, Watch and the `/` menu in it. GitHub's Macs are often all busy, and a job is then cancelled with
-"job was not acquired" before it starts; `gh run rerun <id> --failed` asks again for just those jobs. **Run 51697869951** adds the whole app driven
-like a person would (`npm run test:app`, all 16 checks) on Intel; the Apple-silicon jobs of that run were still waiting for a machine. The last column lists what no hosted Mac can show.
+"job was not acquired" before it starts; `gh run rerun <id> --failed` asks again for just those jobs. **Run 51712482631** adds the whole app driven
+like a person would (`npm run test:app`, all 19 checks, with Control asking first every time) on both Apple silicon and Intel; its Apple-silicon `install` job was still waiting for a machine. The last column lists what no hosted Mac can show.
 
 | Feature | How it works on a Mac | Green on the Mac runner (run id) | Not proven |
 |---|---|---|---|
