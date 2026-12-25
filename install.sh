@@ -238,7 +238,9 @@ else
   if [ -f "$BASE/icons/clawd.icns" ]; then cp "$BASE/icons/clawd.icns" "$NB/Contents/Resources/clawd.icns"; pb CFBundleIconFile clawd.icns string; fi
   mkdir -p "$NB/Contents/Resources/app"
   # the bundle only points at the code in ~/.clawd/app, so it stays the same, signature included, until Electron itself changes
-  node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ name: "clawd", productName: "Dom", version: "1.0.0", main: process.argv[2] }) + "\n")' "$NB/Contents/Resources/app/package.json" "$EL/dist/companion.js"
+  # (through a starter file: Electron reads "main" as relative, even an absolute path; the name is the one companion.ts sets, for one settings folder)
+  printf '%s\n' '{ "name": "desktop-companion", "version": "1.0.0", "main": "main.mjs" }' >"$NB/Contents/Resources/app/package.json"
+  node -e 'require("fs").writeFileSync(process.argv[1], `import ${JSON.stringify(require("url").pathToFileURL(process.argv[2]).href)};\n`)' "$NB/Contents/Resources/app/main.mjs" "$EL/dist/companion.js"
   xattr -cr "$NB" 2>/dev/null || true
   { codesign --force --deep --sign - "$NB" && codesign --verify --deep "$NB"; } >"$ST/sign.log" 2>&1 || { cat "$ST/sign.log" >&2; die "macOS could not sign the app. Your installed Dom, if any, is unchanged."; }
 
