@@ -20,7 +20,7 @@ import { dayEngine } from "./companion-day-run.js";
 import { dayFile, parseDay, recentFiles, sayWhen } from "./companion-day.js";
 import { soundPlaying, wakeVerdict } from "./companion-voice-guard.js";
 import { setPointerEnabled } from "./companion-pointer.js";
-import { abortAct, act, askApproval, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
+import { abortAct, act, askApproval, controlCard, registerAct, screenModeOn, setPermission, setScreenMode } from "./companion-act.js";
 import {
   addKey, fetchModels, hasSecret, isFirstRun, listKeys, loadSettings, readKey, readSecret, removeKey, renameKey, saveSecret,
   saveSettings, TEXT_SCALE, updateKey, type Backend, type Settings,
@@ -864,10 +864,22 @@ function setOn(next: boolean) {
 
 async function toggleScreenMode(want = !screenModeOn()) {
   if (!features().screenControl) return void win?.webContents.send("notice", "Control screen is not available on Windows yet. Form filling in Dom's own browser works everywhere.");
-  const r = await setScreenMode(want, () => { sendPrefs(); buildMenu(); }); // GNOME asks when it turns on
-  if (r.error) win?.webContents.send("notice", "Control screen was not allowed: " + r.error);
-  sendPrefs();
-  buildMenu();
+  const tell = (text: string, kind = "status") => { win?.webContents.send("notice", text, kind); sendPrefs(); buildMenu(); };
+  if (want && !screenModeOn()) { // a person says yes every time, however it was asked for: a shortcut or a tray click alone is not enough
+    if (busy) return tell("Dom is still busy. Turn Control on when this is done.");
+    busy = true; // one card at a time
+    buildMenu();
+    let yes: string;
+    try {
+      yes = await askApproval(win, controlCard(settings.permission));
+    } finally {
+      busy = false;
+    }
+    if (yes === "no") return tell("Control stays off.");
+  }
+  const r = await setScreenMode(want, () => { sendPrefs(); buildMenu(); }); // on Linux GNOME asks too
+  if (r.error) tell("Control screen was not allowed: " + r.error, "error");
+  else tell(r.on ? "Control mode is on: tell me what to do on the screen." : "Control mode is off.");
 }
 
 // The tray picture is dark on transparent: macOS recolours a "template" image itself; a dark Windows taskbar needs it white.
@@ -1149,6 +1161,8 @@ function registerIpc() {
         const r = await askTracked(local.ai);
         return r.error ? { error: r.error } : { say: r.answer ?? "", done: [], skipped: [] };
       }
+      // the page decides from its own copy of the switch; this side decides for real: no Control, no look at the screen
+      if (!screenModeOn() && !/https?:\/\//.test(text)) return { error: "Control is off, so nothing was done. Turn it on and try again." };
       const r = await act(text, { request, mascot: () => win, progress: (e) => win?.webContents.send("act-progress", e) });
       if ("error" in r) return r;
       // keep the exchange in the chat, so the history and the feedback form can see what was asked and done

@@ -558,6 +558,10 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     ["Return after a non-search field asks", [{ do: "click", x: 500, y: 100, what: "Full name" }, { do: "type", text: "x" }, { do: "key", name: "Return" }], 1],
     ["a Next button does not ask", [{ do: "click", x: 500, y: 100, what: "Next" }], 0],
     ["a Submit button asks", [{ do: "click", x: 500, y: 100, what: "Submit" }], 1],
+    ["a Share button asks", [{ do: "click", x: 500, y: 100, what: "Share" }], 1],
+    ["an Allow button asks", [{ do: "click", x: 500, y: 100, what: "Allow remote access" }], 1],
+    ["a click the model only calls “the blue button” asks", [{ do: "click", x: 500, y: 100, what: "the blue button" }], 1],
+    ["an ordinary click does not ask", [{ do: "click", x: 500, y: 100, what: "Full name" }], 0],
   ]) {
     const { setPermission } = await import("../dist/companion-act.js");
     setPermission("auto");
@@ -568,6 +572,24 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const cards = await cardsOf(w3);
     setPermission("plan");
     check(`Auto: ${what}`, cards.length === wantCards, JSON.stringify(cards));
+  }
+
+  // what a click's label says decides whether it needs a card of its own, in every mode
+  {
+    const { clickRisk, controlCard } = await import("../dist/companion-act.js");
+    const { grantKey } = await import("../dist/companion-grants.js");
+    const code = (l, seen = false) => clickRisk(l, seen)?.code ?? null;
+    const got = (want, seen, ...ls) => ls.filter((l) => code(l, seen) !== want);
+    const bad = [...got("hand-over", false, "Share", "Upload file", "Allow", "Accept all", "Grant access", "Pair device", "Install", "Uninstall", "Remove account", "Enable remote access", "Join meeting", "Go live", "Authorise app"),
+      ...got("submit-label", false, "Send", "Pay now", "Delete"), ...got("vague-click", false, "", "button", "the blue button", "arrow icon", "OK", "отправить", "送信"),
+      ...got(null, false, "Full name", "File menu", "Search box", "Volume", "Bluetooth settings", "Marketshare chart"), ...got(null, true, "", "OK", "送信")];
+    check("clicks that share, allow, pair or install ask, and so does a label that says nothing; ordinary ones do not", bad.length === 0, JSON.stringify(bad));
+    check("neither can be remembered as always allowed", grantKey({ do: "click" }, "hand-over") === null && grantKey({ do: "launch", id: "a.desktop" }, "hand-over") === null && grantKey({ do: "launch", id: "a.desktop" }, "vague-click") === null);
+    const c = (m, os) => controlCard(m, os);
+    check("the Control card says what is sent, warns about Auto, and names GNOME's dialog only on Linux",
+      ["plan", "auto"].every((m) => c(m, "darwin").includes("whole screen")) && c("auto", "darwin").includes("Auto") && !c("plan", "darwin").includes("Auto") && c("plan", "linux").includes("GNOME") && !c("plan", "darwin").includes("GNOME"));
+    const t = Date.now(); clickRisk("a an the blue arrow icon ".repeat(2000) + "x", false);
+    check("a very long label is judged at once", Date.now() - t < 200, String(Date.now() - t));
   }
 
   // a form over two pages in Auto: the fills and "Next" ask nothing, the second page is planned from a new look, and
@@ -664,6 +686,18 @@ d = json.load(sys.stdin); print(json.dumps(brain.check_plan(d["raw"], d["store"]
     const r = await act("fill", { request: async () => planVia(raw), mascot: () => w });
     fakeHooks.onStart = undefined;
     check("sleep during the helper start sends nothing", fakeSent.length === 0 && r.skipped.some((x) => x.includes("went to sleep")), JSON.stringify({ n: fakeSent.length, r }));
+  }
+
+  // Control turned off while the AI is still planning, or between two steps: the plan ends and never starts a helper of its own
+  for (const at of ["while planning", "between steps"]) {
+    await setScreenMode(true);
+    fakeSent.length = 0;
+    const starts = fakeStats.starts, w = await standIn("true");
+    fakeHooks.onSend = () => at === "between steps" && fakeSent.length === 1 && void setScreenMode(false);
+    const raw = JSON.stringify({ say: "x", actions: [{ do: "click", x: 400, y: 300, what: "Email" }, { do: "type", text: "a" }, { do: "click", x: 400, y: 500, what: "City" }, { do: "type", text: "b" }] });
+    const r = await act("fill", { request: async () => { if (at === "while planning") await setScreenMode(false); return planVia(raw); }, mascot: () => w });
+    fakeHooks.onSend = undefined;
+    check(`Control turned off ${at} ends the plan, with no new helper`, !screenModeOn() && fakeStats.starts === starts && fakeSent.length === (at === "between steps" ? 2 : 0) && r.skipped.some((x) => x.includes("Control was turned off")), JSON.stringify({ n: fakeSent.length, starts: fakeStats.starts - starts, r }));
   }
 
   // Sleep while a browser fill is in flight: that field and the later ones stay empty

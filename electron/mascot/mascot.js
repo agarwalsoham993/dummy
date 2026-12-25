@@ -390,7 +390,7 @@ document.addEventListener("keydown", (e) => {
   rest();
   wakeEnd();
 });
-window.companion.onNotice((text) => say(text, "error"));
+window.companion.onNotice((text, kind) => say(text, kind ?? "error"));
 window.companion.onNewChat(() => {
   if (busy) return;
   draft = true;
@@ -413,17 +413,10 @@ window.companion.onPrefs((p) => {
 let controlBusy = false; // GNOME's dialog can take a while: a second click must not start a second request
 controlBtn.addEventListener("click", async () => {
   if (busy || controlBusy) return;
-  if (!prefs.screen && !localStorage.getItem("doWarned")) {
-    localStorage.setItem("doWarned", "1");
-    return say("Heads-up: in control mode every request sends a screenshot of your whole screen to the model, as it is " +
-      "(personal details on screen are not hidden). You still see the whole plan first. Click Control again to turn it on.");
-  }
   controlBusy = true;
   controlBtn.disabled = true;
-  say(prefs.screen ? "Turning control mode off…" : "GNOME will ask you to allow remote control: turn on “Allow remote interaction” and click Share.");
   try {
-    const onNow = await window.companion.screenMode(!prefs.screen);
-    say(onNow ? "Control mode is on: tell me what to do on the screen." : "Control mode is off.");
+    await window.companion.screenMode(!prefs.screen); // the main process asks on a card first, then says how it went
   } finally {
     controlBusy = false;
     controlBtn.disabled = false;

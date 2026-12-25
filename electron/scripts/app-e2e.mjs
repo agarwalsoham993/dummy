@@ -14,8 +14,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const conf = mac ? join(home, "Library", "Application Support", "desktop-companion") : join(home, ".config", "desktop-companion");
 mkdirSync(conf, { recursive: true });
 writeFileSync(join(conf, "companion.json"), JSON.stringify({ backend: "multi", providers: [], useNotes: false, vault: join(home, "none"), water: false, roam: false, reactClaude: false }));
+const env = { ...process.env, HOME: home, CFFIXED_USER_HOME: home, /* what macOS itself calls home */ XDG_CONFIG_HOME: "", XDG_DATA_HOME: "", XDG_CACHE_HOME: "", COMPANION_DATA_DIR: data, COMPANION_TEST_SHIFT: String(2 * 3600e3) };
 const app = spawn("sh", [join(here, "headless.sh"), join(here, "..", "node_modules", ".bin", "electron"), `--remote-debugging-port=${port}`, "--no-sandbox", join(here, "..", "dist", "companion.js")],
-  { env: { ...process.env, HOME: home, CFFIXED_USER_HOME: home, /* what macOS itself calls home */ XDG_CONFIG_HOME: "", XDG_DATA_HOME: "", XDG_CACHE_HOME: "", COMPANION_DATA_DIR: data, COMPANION_TEST_SHIFT: String(2 * 3600e3) }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
 let out = ""; for (const s of [app.stdout, app.stderr]) s.on("data", (c) => (out = (out + c).slice(-6000)));
 const attach = async (match) => {
   for (let i = 0; i < 80; i++) {
@@ -61,6 +62,16 @@ try {
   check("the review opens on the saved card", (await p.js(`document.getElementById('quiz-q').textContent`)) === "What is Kp?");
   await p.js(`document.getElementById('quiz-show').click()`); await wait(200); await p.shot("4-quiz");
   await p.js(`document.getElementById('quiz-good').click()`); await wait(400);
+  // Control: every way of asking for it stops at a card first; Deny leaves it off (nothing here ever approves it)
+  const card = async () => { for (let i = 0; i < 60; i++) { await wait(100); const t = await p.js(`document.getElementById('act').hidden ? "" : document.getElementById('act-text').innerText`); if (t) return t; } return ""; };
+  const deny = async () => { await p.js(`document.getElementById('act-no').click()`); await wait(500); return p.js(`JSON.stringify([bubble.innerText, document.getElementById('control').getAttribute('aria-pressed')])`); };
+  await p.js(`document.getElementById('control').click()`);
+  const c1 = await card(), d1 = await deny();
+  check("the Control button asks first, says the whole screen is sent, and Deny leaves it off", c1.includes("Take control of your screen") && c1.includes("whole screen") && d1 === '["Control stays off.","false"]', JSON.stringify([c1, d1]));
+  const again = spawn("sh", [join(here, "headless.sh"), join(here, "..", "node_modules", ".bin", "electron"), "--no-sandbox", join(here, "..", "dist", "companion.js"), "--control"], { env, stdio: "ignore" });
+  const c2 = await card(), d2 = await deny();
+  check("the shortcut's --control asks the same way", c2.includes("Take control of your screen") && d2 === '["Control stays off.","false"]', JSON.stringify([c2, d2]));
+  again.kill();
   // files: found by name in the throwaway home; tidy asks first, moves, and undoes
   for (const d of ["Documents", "Downloads"]) mkdirSync(join(home, d), { recursive: true }); // macOS makes them itself
   writeFileSync(join(home, "Documents", "Kalman filter notes.pdf"), "x"); writeFileSync(join(home, "Downloads", "fresh.pdf"), "x");

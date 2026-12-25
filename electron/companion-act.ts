@@ -71,6 +71,12 @@ function approve(mascot: BrowserWindow | null, text: string, overview = false, o
   });
 }
 
+/** What the card says before Control turns on, whichever way it was asked for (button, tray, shortcut, --control). */
+export const controlCard = (mode: Permission, os: Os = OS) => "Take control of your screen: click, type and scroll in your apps, until you turn Control off.\n" +
+  "⚠ Each request then sends a picture of your whole screen to your AI provider as it is: personal details in it are not hidden." +
+  (mode === "auto" ? "\n⚠ Permission mode is Auto: ordinary steps run without a card. Steps that may send, pay, share or give access still ask." : "") +
+  (os === "linux" ? "\nGNOME asks next: turn on “Allow remote interaction” and click Share." : "");
+
 /** One approval card, for actions that are not part of a plan (a local command in "Ask for each step" mode). */
 export const askApproval = (mascot: BrowserWindow | null, text: string) => approve(mascot, text);
 
@@ -165,6 +171,18 @@ export function secretField(info: { type: string; hint: string }) {
 }
 
 const SUBMITS = /submit|send|pay|buy|order|sign ?(up|in)|log ?in|register|confirm|place|apply|save|post|delete|continue|next|finish|checkout|subscribe|book|donate|add to (cart|bag)/i;
+// clicks that hand something over: share data, allow access, join two devices, install or remove. A card in every mode.
+const HANDS_OVER = /\b(share|sharing|publish|upload|transfer|allow|authori[sz]e|grant|accept|agree|consent|trust|pair|connect|link (a |this )?(device|account)|install|uninstall|remove|erase|reset|invite|call|join|enable|turn on|go live|start (recording|streaming))\b/i;
+// on the screen the label is the model's own words, so one that says nothing cannot show the click is harmless
+const VAGUE = /^\W*((the|a|an|this|that|small|big|round|blue|green|red|white|black|grey|gray|orange|yellow|purple|paper|plane|airplane|arrow|icon|button|image|symbol|link|ok|okay|yes)\W*)*$/i;
+/** Why a click with this label needs its own card, or null. `seen`: the label was read from the page, not written by the model. */
+export function clickRisk(label: string, seen: boolean): { code: string; text: string } | null {
+  const lab = label.trim(), short = lab.slice(0, 40);
+  if (SUBMITS.test(lab)) return { code: "submit-label", text: `The button “${short}” may submit or send.` };
+  if (HANDS_OVER.test(lab)) return { code: "hand-over", text: `“${short}” may share something, give access or change what is installed.` };
+  if (!seen && VAGUE.test(lab)) return { code: "vague-click", text: `“${short || "no name"}” does not say what this button does.` };
+  return null;
+}
 
 // runs in the page with `this` = the element: does clicking it submit a form, whatever its label says?
 // (a <button> inside a form submits by default; so do input[type=submit|image])
@@ -411,14 +429,17 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
   const t0 = Date.now();
   const rid = (currentRid = newRid());
   const gen = actGen; // taken before anything is awaited: a Sleep during the page open must stop the action too
-  const gone = () => gen !== actGen;
   const url = text.match(/https?:\/\/[^\s"'<>]+/)?.[0];
+  // started under Control: turning Control off (here or in GNOME's bar) ends the plan too, it never opens a helper of its own
+  const session = url ? null : screenSession;
+  const gone = () => gen !== actGen || (session !== null && screenSession !== session);
+  const stopped = () => (gen !== actGen ? "Stopped: Dom went to sleep." : "Stopped: Control was turned off.");
   if (url) {
     browserWindow().show();
     await browser.open(url); // opening a page writes nothing: no card (as in dummy)
     log("page-open", { secs: secs(t0) });
     fakeHooks.afterOpen?.();
-    if (gone()) return { say: "", done: [], skipped: ["Stopped: Dom went to sleep."] };
+    if (gone()) return { say: "", done: [], skipped: [stopped()] };
   }
   // control-screen mode acts on the screen unless the request names a web address
   const onPage = !(screenSession && !url) &&
@@ -457,7 +478,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
         const i = infoOf.get(step.ref!);
         return { code: i?.method === "post" ? "submit-post" : "submit", text: `This submits a form${i?.host ? " (" + (i.method ?? "post").toUpperCase() + " to " + i.host + ")" : ""}.` };
       }
-      return SUBMITS.test(lab) ? { code: "submit-label", text: `The button “${lab.slice(0, 40)}” may submit or send.` } : null;
+      return clickRisk(lab, onPage);
     }
     if (step.do === "key" && /^(Return|Enter)$/i.test(step.name ?? "")) {
       const i = all.indexOf(step);
@@ -499,6 +520,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
 
   try {
     for (let pass = 0; pass < MAX_PASSES; pass++) { // a page can take several looks too: a form that goes on after "Next"
+      if (gone()) { skipped.push(stopped()); break; } // before the look: no picture is even taken
       // ---- look and plan ----
       let plan: Plan;
       let t = Date.now();
@@ -512,7 +534,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
         fields = snap.nodes.slice(0, 200).map((n) => ({ ref: n.ref, role: n.role, name: n.name.slice(0, 120) }));
         log("snapshot", { secs: secs(t), nodes: snap.nodes.length, sent: fields.length });
         p(`look${pass}`, `Read the page (${fields.length} fields)`, "ok");
-        if (gone()) break; // Sleep while the page was read: nothing is sent to the brain
+        if (gone()) { skipped.push(stopped()); break; } // Sleep while the page was read: nothing is sent to the brain
         nodeOf = new Map(fields.map((f) => [f.ref, browser.refNode(f.ref)])); // the nodes the plan will be about
         t = Date.now();
         p(`plan${pass}`, "Asking the AI for a plan", "run");
@@ -552,7 +574,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
         }
         lookThumb = thumb;
         p(`look${pass}`, `Looked at your screen (${secs(t)} s)`, "ok");
-        if (gone()) break; // Sleep during the capture: the image is never handed to the brain
+        if (gone()) { skipped.push(stopped()); break; } // Sleep during the capture: the image is never handed to the brain
         t = Date.now();
         p(`plan${pass}`, "Asking the AI for a plan", "run");
         plan = (await ctx.request({ act: text, image, done: [...filled], rid })) as Plan;
@@ -565,7 +587,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
       }
       p(`plan${pass}`, plan.answer ? "The AI answered from what it saw" : (plan.actions?.length ? `Plan ready: ${plan.actions.length} step${plan.actions.length === 1 ? "" : "s"} (${secs(t)} s)` : "The AI planned no steps"), plan.actions?.length || plan.answer ? "ok" : "info");
       if (plan.answer) answers.push(plan.answer);
-      if (gone()) break;
+      if (gone()) { skipped.push(stopped()); break; }
       if (plan.say) says.push(plan.say);
       skipped.push(...(plan.skipped ?? []));
       const steps = plan.actions ?? [];
@@ -613,7 +635,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
         open = { id: `s${pass}-${steps.indexOf(step)}`, text: describe(step), sk: skipped.length };
         p(open.id, open.text, "run");
         if (gone()) {
-          skipped.push("Stopped: Dom went to sleep.");
+          skipped.push(stopped());
           stop = true;
           break;
         }
@@ -673,7 +695,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
           }
         }
         if (gone()) { // Sleep while a card was open or an earlier step ran
-          skipped.push("Stopped: Dom went to sleep.");
+          skipped.push(stopped());
           stop = true;
           break;
         }
@@ -691,7 +713,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             }
             await fakeHooks.beforePageEffect?.(step);
             if (gone()) { // Sleep while the page was being asked: no effect after that
-              skipped.push("Stopped: Dom went to sleep.");
+              skipped.push(stopped());
               stop = true;
               break;
             }
@@ -723,7 +745,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
                 }
                 if (gone()) { // Sleep while the click ran: no card for the old plan on a new mascot
                   if (held === "submit-blocked") await browser.resumeBlockedSubmit(false).catch(() => "discarded");
-                  skipped.push("Stopped: Dom went to sleep.");
+                  skipped.push(stopped());
                   stop = true;
                   break;
                 }
@@ -741,7 +763,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
                   await fakeHooks.beforeResume?.();
                   const res = await browser.resumeBlockedSubmit(true, abortCheck);
                   if (res !== "submitted") { // gone to sleep meanwhile, or the held button is no longer a valid submitter
-                    skipped.push(gone() ? "Stopped: Dom went to sleep."
+                    skipped.push(gone() ? stopped()
                       : res === "invalid" ? `${describe(step)}: the page changed while waiting, so the held submission was not sent`
                       : res === "refused" ? `${describe(step)}: the page's own checks stopped the submission (a required field may be empty); nothing was sent`
                       : `${describe(step)}: the held submission is no longer available (the page changed); ask again for a new plan`);
@@ -769,7 +791,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             } else {
               const r = await browser.callRef<string>(step.ref!, SET_VALUE, [step.value], abortCheck);
               if (r === "type" && gone()) { // Sleep between clearing the field and typing into it
-                skipped.push("Stopped: Dom went to sleep.");
+                skipped.push(stopped());
                 stop = true;
                 break;
               }
@@ -781,7 +803,7 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             }
           } catch (e) { // a page-side error is a skipped field, not a filled one
             if (gone()) { // the helper stopped because Sleep came during its own wait
-              skipped.push("Stopped: Dom went to sleep.");
+              skipped.push(stopped());
               stop = true;
               break;
             }
@@ -816,14 +838,14 @@ export async function act(text: string, ctx: ActContext): Promise<{ say: string;
             hidden = true;
           }
           if (gone()) { // Sleep while the helper started or the mascot was hiding: nothing is sent
-            skipped.push("Stopped: Dom went to sleep.");
+            skipped.push(stopped());
             stop = true;
             break;
           }
           if (step.do === "click" || step.do === "scroll") await showPointer(step.x!, step.y!, step.do); // the orange ring, a moment before it acts
           if (gone()) { // Sleep while the ring was shown: nothing is sent
             hidePointer(true);
-            skipped.push("Stopped: Dom went to sleep.");
+            skipped.push(stopped());
             stop = true;
             break;
           }

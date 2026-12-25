@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld("companion", {
   deleteChat: (id) => ipcRenderer.invoke("companion:delete-chat", id),
   onCommand: (handler) => ipcRenderer.on("command", (_event, cmd) => handler(cmd)),
   onPrefs: (handler) => ipcRenderer.on("prefs", (_event, prefs) => handler(prefs)),
-  onNotice: (handler) => ipcRenderer.on("notice", (_event, text) => handler(text)),
+  onNotice: (handler) => ipcRenderer.on("notice", (_event, text, kind) => handler(text, kind)),
   onNewChat: (handler) => ipcRenderer.on("new-chat", () => handler()),
   dragStart: () => ipcRenderer.send("companion:drag-start"),
   dragEnd: () => ipcRenderer.send("companion:drag-end"),

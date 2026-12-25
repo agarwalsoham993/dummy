@@ -439,8 +439,15 @@ Each card says why it appears, and the reason is logged too. A step needs its ow
   (search, find, play, open, go to…), the field is not a message box (message, reply, comment, email, post…), nothing
   personal was typed, and the request does not name a chat or mail app (Slack, Discord, WhatsApp, Gmail…) or a sending verb.
   A new line in typed text presses Return, so it asks too.
-- Opening an app asks except in Auto; "Next" and "Back" never ask in Auto. Page text and the model can only make a step
-  stricter, never skip a card.
+- **Handing something over** asks in every mode, on pages and on the screen: a click named share, publish, upload, transfer, allow,
+  accept, grant, pair, connect, install, remove, reset, join, "turn on" and the like (`clickRisk` in `companion-act.ts`).
+- **A click that does not say what it is** ("the blue button", an unnamed icon, "OK", or a label not in Latin letters) asks when it is on the
+  screen, in every mode: there the name is the AI's own description and nothing can check it.
+- Opening an app asks except in Auto; "Next" and "Back" never ask in Auto.
+- **The limit:** on a web page Dom checks with the page what a click does. On the screen it cannot, so if the AI gives a Send button an
+  innocent name, Auto and "Approve all" would not catch it. For anything that matters use *Approve the plan* step by step, or *Ask for each step*.
+- A card opens with the keyboard on **Deny**, so an Enter meant for the chat box approves nothing.
+- **Turning Control off ends the plan that is running**, at the next step, and nothing looks at the screen while Control is off.
 
 ## Logs and feedback
 
@@ -490,9 +497,10 @@ alone can never do anything that matters**:
    (off by default). Then it is asked after 3 seconds (Escape cancels) and nothing but text comes back.
 5. An ignored name is logged as a count only (`wake-ignored`, with the reason); no audio or words are kept.
 
-**Other things that need a person, by design:** turning Control on (a click, the tray or the shortcut, and GNOME's own "Allow remote
-interaction" dialog; macOS needs the Accessibility permission); every step that can send, submit, pay or press Return still gets
-its own card even after "Approve all"; passwords, card numbers and one-time codes are never typed; screenshots go to the AI only
+**Other things that need a person, by design:** turning Control on (**a card every time**, whether you used the
+button, the tray, the shortcut or `--control`: it says that your whole screen is sent to your AI provider, and no answer in two minutes means no;
+then GNOME's own "Allow remote interaction" dialog, or the Accessibility permission on macOS); every step that can send, submit, pay, share or give
+access gets its own card even after "Approve all" (see *Permissions* for the limit on the screen; a plain Return is the one kind you can choose to "Always allow", and Setup takes that back); passwords, card numbers and one-time codes are never typed; screenshots go to the AI only
 when you click the screenshot button or Control looks (never from voice alone); `/batch` is a typed command with a folder you
 choose; Dom opens no network port and never updates itself (an update is you running `install.sh`). **Not covered:** a program
 running as you on this computer can already do what you can, including pressing the shortcut: protect the account, not Dom.

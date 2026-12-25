@@ -92,6 +92,12 @@ app.whenReady().then(async () => {
   await wait(150);
   check("a focus session shows the minutes left on the mascot", (await js(`document.getElementById('focus-badge').textContent`)) === "25m" && !(await js(`document.getElementById('focus-badge').hidden`)));
   w.webContents.send("prefs", { focus: null });
+  // where the keyboard lands when a card opens: always Deny, so a stray Enter approves nothing
+  for (const [text, opts] of [["Press Return\n⚠ Return may send this message.", {}], ["1. Click “Next”", { overview: true }], ["Scroll down", { offer: "this" }]]) {
+    w.webContents.send("act-card", "c1", text, opts); await wait(750);
+    check(`a card (${opts.overview ? "a whole plan" : text.includes("⚠") ? "with a warning" : "a plain step"}) puts the keyboard on Deny`, (await js(`document.activeElement.id`)) === "act-no", await js(`document.activeElement.id`));
+    w.webContents.send("act-card", null, "");
+  }
   // the "/" menu: filters as you type, arrows and Enter, a gap is left for you to fill, Escape closes only the menu
   const type = async (t) => { await js(`input.focus(); input.value = ${JSON.stringify(t)}; input.dispatchEvent(new Event('input', { bubbles: true }))`); await wait(60); };
   const press = async (k) => { await js(`input.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true }))`); await wait(120); };
