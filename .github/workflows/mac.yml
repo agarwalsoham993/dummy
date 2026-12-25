@@ -11,6 +11,7 @@ concurrency: # a newer push replaces the waiting run: hosted Macs are scarce
   cancel-in-progress: true
 jobs:
   mac:
+    if: ${{ !contains(github.event.head_commit.message, '[install only]') }} # leaves the scarce Macs to the install job
     # Two kinds of Mac: Apple silicon and Intel. GitHub's Apple-silicon pool is often full ("job was not acquired"), the
     # Intel one is a separate pool, so a run can still prove the Mac paths when one of them is unavailable.
     strategy:
@@ -110,10 +111,10 @@ jobs:
   install:
     # A new MacBook: no Homebrew, no developer tools (so git and python3 are only stubs), and the one line from the README.
     # Then what a person does with it: open, reopen, update while it runs, a failed update, uninstall, purge.
-    strategy: # both kinds of Mac, like the job above: the Intel pool is usually free when the Apple-silicon one is not
+    strategy: # both kinds of Mac on both current systems: four pools, because one or two are often full
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel]
+        os: [macos-26, macos-15, macos-15-intel, macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
