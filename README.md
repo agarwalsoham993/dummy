@@ -8,13 +8,9 @@
 
 </div>
 
-> **This fork adds Clawd, a desktop companion for Linux (GNOME):** a pixel mascot that answers from your notes only
+> **This fork adds Dom, a desktop companion for macOS, Linux and Windows:** a pixel mascot that answers from your notes only
 > when a question is about you, remembers the chat, fills forms with your approval and plays on your screen.
-> See **[COMPANION.md](COMPANION.md)** for setup, the tray menu, keyboard shortcuts and where data is kept.
->
-> **Remove Dom:** `curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.sh | sh -s -- --uninstall` removes the app and keeps your chats, settings and keys;
-> add `--purge` instead to delete those too (Windows: set `$env:CLAWD_UNINSTALL=1` or `$env:CLAWD_PURGE=1` before the install line).
-> Your notes folder is never touched. Full list of what is removed and the few steps left to you: **[Removing Dom](COMPANION.md#removing-dom)**.
+> **On a MacBook? Start here: [Dom on a Mac](#dom-on-a-mac).** Everything else is in **[COMPANION.md](COMPANION.md)**.
 
 A local-first AI assistant for macOS, Linux & Windows — push-to-talk dictation, circle-capture screenshots, and a tool-using chat that drives a real browser (step-by-step, or a fully autonomous agent in its own window), all running on your own machine with your own API keys.
 
@@ -34,6 +30,94 @@ A local-first AI assistant for macOS, Linux & Windows — push-to-talk dictation
 ![License](https://img.shields.io/badge/license-ISC-2EA043)
 
 </div>
+
+---
+
+## Dom on a Mac
+
+Works on Apple silicon and Intel Macs with **macOS 13 (Ventura) or newer**. You need nothing first: no Homebrew, no Xcode tools, no Node, no Python.
+
+### Install
+
+Open **Terminal** (Cmd+Space, type `Terminal`, Enter), paste this line and press Enter:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/mac/install.sh | sh
+```
+
+It takes a few minutes, asks for no password, and needs about 3 GB of free space. When it is done, Dom opens by itself and its icon is in the
+**menu bar** at the top right of the screen (there is no Dock icon). You can close Terminal and never need it again.
+
+### First start
+
+1. The **Settings** window opens. Click **Use the free setup**.
+2. Get a free key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) (sign in with Google, **Create API key**, copy it).
+3. In Settings, under **Gemini API keys**, paste it and click **Add**, then click **Save**. No card and no subscription needed.
+4. Click the mascot and ask something. Type **`/`** to see everything Dom can do.
+
+### Permissions macOS asks for
+
+Each one is asked the first time you use that feature. Skip any you don't want: the rest of Dom keeps working.
+
+| When you first... | macOS asks for | What to do |
+|---|---|---|
+| save a key | **Keychain** (sometimes) | Allow. It locks your saved keys |
+| click the microphone, or switch on **Listen for my name** | **Microphone** | Allow |
+| take a screenshot | **Screen Recording** | Switch Dom on in System Settings, then **quit Dom and open it again** |
+| switch on **Control screen** | **Accessibility** | Switch Dom on in System Settings, then try again |
+
+They are all in **System Settings > Privacy & Security**. Dom still asks you before every click it makes on your screen.
+
+### Everyday use
+
+| You want to | Do this |
+|---|---|
+| Open the chat | click the mascot, or `Cmd+Option+C` |
+| Speak | `Cmd+Option+V` |
+| Ask about your screen | `Cmd+Option+S` |
+| Let Dom use the screen | `Cmd+Option+X` |
+| Show the panel (On/Off, **Start when I sign in**, Settings) | menu-bar icon > **Show the panel**, or open Dom again from Applications |
+| Call it by name | Settings > **Listen for my name** (the recogniser is already installed and stays on your Mac) |
+
+### Update or remove
+
+- **Update:** paste the install line again. Your settings, keys and chats stay. If the update fails, the version you have keeps working.
+- **Remove the app, keep your data:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/mac/install.sh | sh -s -- --uninstall
+```
+
+- **Remove the app and everything it saved:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/mac/install.sh | sh -s -- --purge
+```
+
+Your notes folder is never touched. Afterwards you can remove Dom from **System Settings > Privacy & Security > Accessibility** by hand.
+
+### If something does not work
+
+| Problem | Fix |
+|---|---|
+| I can't see the icon | A crowded menu bar hides icons behind the notch. Open **Dom** from `Applications` in your home folder: the panel shows |
+| A permission is on, but Dom says it isn't | Remove Dom from that list with the minus button, quit Dom, open it and allow it again. This can happen after an update that changes the app itself |
+| Screenshots fail right after allowing them | Quit Dom (menu-bar icon > **Quit**) and open it again |
+| "could not download ..." during install | Check the internet connection and paste the same line again |
+| "Listen for my name" is greyed out | The recogniser did not download. Paste the install line again |
+| Control screen clicks the wrong place with a second display | Dom works on the main display only: move the window there |
+
+To check everything on your own Mac in one go (about 10 minutes, it moves the mouse in its own test window), run this. It ends with a short list to tick by hand:
+
+```bash
+sh ~/.clawd/app/electron/scripts/mac-selftest.sh
+```
+
+What has been tested on real Macs, and what has not, is in **[COMPANION.md, macOS](COMPANION.md#macos)**.
+
+## Dom on Linux and Windows
+
+See the one-line installs in **[COMPANION.md](COMPANION.md#install-one-line-then-it-is-an-app)**. To remove it: **[Removing Dom](COMPANION.md#removing-dom)**.
 
 ---
 

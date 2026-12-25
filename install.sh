@@ -1,19 +1,22 @@
 #!/bin/sh
 # Installs Dom on macOS or Linux. One line, no terminal needed afterwards:
-#   curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/mac/install.sh | sh
 # Update: run the same line again. Remove the app:  curl -fsSL <same address> | sh -s -- --uninstall
 # Remove the app AND everything it saved (settings, keys, chats, caches):  ... | sh -s -- --purge
 #
 # What it does: gets the code into ~/.clawd, installs its packages there, builds it, and adds Dom to your apps
 # (Applications on a Mac, the app grid on Linux). Nothing is installed system-wide and nothing needs sudo, except one
-# optional Ubuntu step it asks about. It does not start with your computer until you switch "Start when I sign in" on
+# optional Ubuntu step it asks about. A Mac needs nothing first: no Homebrew, no Xcode tools, no git, Node or Python (Dom gets
+# its own Node and Python inside ~/.clawd, each checked against a fixed checksum). It does not start with your computer until you switch "Start when I sign in" on
 # in the app's own panel.
 #
 # Settings for testing and forks: CLAWD_REPO (git address), CLAWD_REF (branch or tag), CLAWD_HOME (install folder).
 set -eu
+main() { # the whole script is one function: a download cut off half-way runs nothing
 REPO=${CLAWD_REPO:-https://github.com/agarwalsoham993/dummy.git}
-REF=${CLAWD_REF:-companion-cross-platform}
+REF=${CLAWD_REF:-mac}
 BASE=${CLAWD_HOME:-$HOME/.clawd}
+case "$BASE" in *..* | */) echo "Dom install: CLAWD_HOME must be a plain full path" >&2; exit 1 ;; /*/*) ;; *) echo "Dom install: HOME or CLAWD_HOME is not a usable folder" >&2; exit 1 ;; esac
 APP=$BASE/app
 EL=$APP/electron
 OS=$(uname -s)
@@ -26,8 +29,17 @@ OLD_BUNDLE=$HOME/Applications/Clawd.app
 say() { printf '%s\n' "$*"; }
 die() { printf 'Dom install: %s\n' "$*" >&2; exit 1; }
 
-# a Mac's Terminal often lacks Homebrew on its PATH (Apple Silicon: /opt/homebrew, Intel: /usr/local)
-if [ "$OS" = Darwin ]; then for d in /usr/local/bin /opt/homebrew/bin; do [ -d "$d" ] && PATH="$d:$PATH"; done; export PATH; fi
+# Mac: end the running Dom (only the one in this bundle), so that its files can be replaced and "open" starts the new one
+mac_pids() { pgrep -f "^$BUNDLE/Contents/MacOS/" || true; }
+mac_stop() {
+  [ -n "$(mac_pids)" ] || return 0
+  say "Closing the running Dom…"
+  # shellcheck disable=SC2046
+  kill $(mac_pids) 2>/dev/null || true
+  n=0; while [ -n "$(mac_pids)" ] && [ $n -lt 20 ]; do sleep 0.5; n=$((n + 1)); done
+  # shellcheck disable=SC2046
+  [ -z "$(mac_pids)" ] || kill -9 $(mac_pids) 2>/dev/null || true
+}
 
 UNINSTALL=0; PURGE=0
 for arg in "$@"; do case "$arg" in --uninstall) UNINSTALL=1 ;; --purge) UNINSTALL=1; PURGE=1 ;; esac; done
@@ -66,10 +78,12 @@ if [ "$UNINSTALL" = 1 ]; then
       else say "To remove the sandbox rule the install added, run:  $CMD"; fi
     fi
   fi
+  if [ "$OS" = Darwin ]; then mac_stop; fi
   # Mac: drop the "Start when I sign in" login item first (best effort; it needs the app's name, so before the app is deleted)
   [ "$OS" = Darwin ] && osascript -e 'tell application "System Events" to delete login item "Dom"' >/dev/null 2>&1 || true
   rm -f "$DESKTOP" "$OLD_DESKTOP" "$AUTOSTART"
-  rm -rf "$BUNDLE" "$OLD_BUNDLE" "$APP" "$BASE/icons"
+  rm -rf "$BUNDLE" "$OLD_BUNDLE" "$APP" "$BASE/icons" "$BASE/staging" "$BASE/runtime"
+  rm -f "$BASE/listener.log"
   rmdir "$BASE" 2>/dev/null || true   # only when nothing else lives there
   if [ "$PURGE" = 1 ]; then
     say "Deleting Dom's data:"
@@ -90,45 +104,83 @@ if [ "$UNINSTALL" = 1 ]; then
 fi
 case "$OS" in Linux | Darwin) ;; *) die "this script is for macOS and Linux. On Windows use install.ps1." ;; esac
 
-# ---- what must already be there: git, Node 20+, Python 3.9+ (a Mac with Homebrew gets them added) ----
-have_node() { command -v node >/dev/null 2>&1 && node -e 'process.exit(process.versions.node.split(".")[0] < 20 ? 1 : 0)'; }
-# on a Mac without the Xcode command line tools, /usr/bin/python3 is a stub that opens an install dialog: do not run it
-real_py() { [ "$OS" != Darwin ] || [ "$(command -v python3)" != /usr/bin/python3 ] || xcode-select -p >/dev/null 2>&1; }
-have_py() { command -v python3 >/dev/null 2>&1 && real_py && python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'; }
-missing=""
-command -v git >/dev/null 2>&1 || missing="$missing git"
-have_node || missing="$missing node"
-have_py || missing="$missing python3"
-if [ -n "$missing" ] && [ "$OS" = Darwin ] && command -v brew >/dev/null 2>&1; then
-  say "Adding with Homebrew:$missing"
-  # shellcheck disable=SC2086
-  brew install $(printf '%s' "$missing" | sed 's/python3/python/') || true
-  missing=""; command -v git >/dev/null 2>&1 || missing="$missing git"; have_node || missing="$missing node"; have_py || missing="$missing python3"
-fi
-if [ -n "$missing" ]; then
-  say "Dom needs these first:$missing"
-  if [ "$OS" = Darwin ]; then say "Install Homebrew from https://brew.sh (or, for Python only, run: xcode-select --install), then run this line again."
-  else say "For example:  sudo apt install git nodejs npm python3   (Node must be version 20 or newer: https://nodejs.org)"; fi
-  exit 1
-fi
+if [ "$OS" = Darwin ]; then
+  # ---- Mac: Dom's own Node and Python, and the code as a plain download ----
+  # Never the Mac's own git, python3 or Homebrew: without Apple's developer tools git and python3 are stubs that open an install
+  # dialog, and a Homebrew upgrade of Python would break the speech recogniser's compiled part.
+  [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 13 ] || die "Dom needs macOS 13 (Ventura) or newer; this Mac has $(sw_vers -productVersion)."
+  NODE_V=v24.24.0; PY_V=3.13.18; PY_REL=20261215
+  # not uname: a Terminal running under Rosetta says x86_64 on an Apple-silicon Mac
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ]; then
+    NODE_A=arm64; NODE_SUM=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14
+    PY_A=aarch64; PY_SUM=d48c41b0e03bb060c3a87e18b00e4b1947671fb0286fa6c9066e1637f40c82c8
+  else
+    NODE_A=x64; NODE_SUM=584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272
+    PY_A=x86_64; PY_SUM=f42a1c210e73a27dcbecb5bafc0ef6733b5d9f2606c73fc714ecef3e3428cfc0
+  fi
+  RT=$BASE/runtime; NODE_D=node-$NODE_V-$NODE_A; PY_D=python-$PY_V-$PY_REL-$PY_A
+  # everything is made in one staging folder inside ~/.clawd and moved into place whole
+  rm -rf "$BASE/staging/"; ST=$BASE/staging; mkdir -p "$RT" "$ST"
+  get() { curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors -o "$2" "$1" || die "could not download $1. Check the internet connection and run the same line again."; }
+  runtime() { # <folder name> <address> <sha256>
+    [ -d "$RT/$1" ] && return 0
+    get "$2" "$ST/$1.tar.gz"
+    echo "$3  $ST/$1.tar.gz" | shasum -a 256 -c - >/dev/null 2>&1 || die "the download $2 is not the expected file (wrong checksum). It was not used."
+    mkdir "$ST/$1"; tar -xzf "$ST/$1.tar.gz" -C "$ST/$1" --strip-components 1
+    mv "$ST/$1" "$RT/$1"
+  }
+  say "Getting Dom's own Node and Python (about 75 MB, only the first time)…"
+  runtime "$NODE_D" "https://nodejs.org/dist/$NODE_V/node-$NODE_V-darwin-$NODE_A.tar.gz" "$NODE_SUM"
+  runtime "$PY_D" "https://github.com/astral-sh/python-build-standalone/releases/download/$PY_REL/cpython-$PY_V%2B$PY_REL-$PY_A-apple-darwin-install_only_stripped.tar.gz" "$PY_SUM"
+  PY=$RT/$PY_D/bin/python3
+  PATH=$RT/$NODE_D/bin:$RT/$PY_D/bin:/usr/bin:/bin:/usr/sbin:/sbin; export PATH
+  npm_config_cache=$RT/npm-cache; export npm_config_cache
+  # the only extra package: reading PDFs in /batch (without it, only PDFs are skipped)
+  "$PY" -c 'import pypdf' 2>/dev/null || "$PY" -m pip install --quiet --no-cache-dir --disable-pip-version-check pypdf==7.4.2 || say "(PDF reading could not be added; run this line again later)"
 
-# ---- code and packages ----
-mkdir -p "$BASE"
-if [ -d "$APP/.git" ]; then
-  say "Updating Dom…"
-  git -C "$APP" fetch --quiet --depth 1 origin "$REF" || die "could not fetch $REF"
-  git -C "$APP" checkout --quiet --force FETCH_HEAD
-else
+  # The new version is built beside the installed one and swapped in at the end: a failed update leaves the working Dom alone.
   say "Getting Dom…"
-  rm -rf "$APP"
-  git clone --quiet --depth 1 --branch "$REF" "$REPO" "$APP"
+  case "$REPO" in
+    https://github.com/*)
+      get "${REPO%.git}/archive/$REF.tar.gz" "$ST/dom.tar.gz"
+      mkdir "$ST/app"; tar -xzf "$ST/dom.tar.gz" -C "$ST/app" --strip-components 1
+      # GitHub writes the commit into the archive's header: it is what "version" in a feedback report shows
+      "$PY" -c 'import sys, tarfile; print(tarfile.open(sys.argv[1]).pax_headers.get("comment", "")[:7])' "$ST/dom.tar.gz" > "$ST/app/.version" ;;
+    *) git clone --quiet --depth 1 --branch "$REF" "$REPO" "$ST/app" ;; # a fork kept elsewhere: needs git
+  esac
+  printf '%s\n' "$PY" > "$ST/app/electron/.python"
+  SRC=$ST/app/electron
+else
+  # ---- Linux: git, Node 22.12+ (Electron's own installer needs it) and Python 3.9+ must already be there ----
+  have_node() { command -v node >/dev/null 2>&1 && node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 12) ? 0 : 1)'; }
+  have_py() { command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'; }
+  missing=""
+  command -v git >/dev/null 2>&1 || missing="$missing git"
+  have_node || missing="$missing node"
+  have_py || missing="$missing python3"
+  if [ -n "$missing" ]; then
+    say "Dom needs these first:$missing"
+    say "For example:  sudo apt install git nodejs npm python3   (Node must be version 22.12 or newer: https://nodejs.org)"
+    exit 1
+  fi
+  mkdir -p "$BASE"
+  if [ -d "$APP/.git" ]; then
+    say "Updating Dom…"
+    git -C "$APP" fetch --quiet --depth 1 origin "$REF" || die "could not fetch $REF"
+    git -C "$APP" checkout --quiet --force FETCH_HEAD
+  else
+    say "Getting Dom…"
+    rm -rf "$BASE/app/"
+    git clone --quiet --depth 1 --branch "$REF" "$REPO" "$APP"
+  fi
+  command -v python3 > "$EL/.python"
+  SRC=$EL
 fi
 say "Installing packages (a few minutes the first time)…"
-cd "$EL"
+cd "$SRC"
 npm ci --ignore-scripts --no-audit --no-fund --prefer-offline --loglevel=error  # scripts off: the terminal feature's native module is not needed here
 node node_modules/electron/install.js                                           # …but Electron itself needs its one download step
 npm run --silent build
-command -v python3 > "$EL/.python"
 
 # ---- Dom as an app ----
 rm -f "$OLD_DESKTOP"; rm -rf "$OLD_BUNDLE"
@@ -164,26 +216,51 @@ DESK
   say "Dom is installed. Open it from your app grid (search for Dom)."
 else
   mkdir -p "$HOME/Applications"
-  ELECTRON_APP=$EL/node_modules/electron/dist/Electron.app
+  ELECTRON_APP=$SRC/node_modules/electron/dist/Electron.app
   [ -d "$ELECTRON_APP" ] || die "Electron did not download. Run this line again."
-  "$EL/node_modules/.bin/electron" "$EL/scripts/make-icons.mjs" "$ICON" "$BASE/icons" >/dev/null 2>&1 || true
-  rm -rf "$BUNDLE"
-  cp -R "$ELECTRON_APP" "$BUNDLE"
-  P=$BUNDLE/Contents/Info.plist
+  "$SRC/node_modules/.bin/electron" "$SRC/scripts/make-icons.mjs" "$SRC/mascot/dom-icon.png" "$BASE/icons" >/dev/null 2>&1 || true
+  NB=$ST/Dom.app
+  cp -R "$ELECTRON_APP" "$NB"
+  P=$NB/Contents/Info.plist
   # set the key, or add it when this Electron version lacks it
   pb() { /usr/libexec/PlistBuddy -c "Set :$1 \"$2\"" "$P" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :$1 $3 \"$2\"" "$P"; }
   pb CFBundleName Dom string
   pb CFBundleDisplayName Dom string
-  pb CFBundleIdentifier com.clawd.companion string
+  pb CFBundleIdentifier "$BUNDLE_ID" string
   pb LSUIElement true bool   # menu-bar app: no Dock icon
   pb NSMicrophoneUsageDescription "Dom listens when you ask it to speak." string
   pb NSAppleEventsUsageDescription "Dom controls Spotify or Music and the dark mode switch when you ask." string
-  if [ -f "$BASE/icons/clawd.icns" ]; then cp "$BASE/icons/clawd.icns" "$BUNDLE/Contents/Resources/clawd.icns"; pb CFBundleIconFile clawd.icns string; fi
-  mkdir -p "$BUNDLE/Contents/Resources/app"
-  node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ name: "clawd", productName: "Dom", version: "1.0.0", main: process.argv[2] }) + "\n")' "$BUNDLE/Contents/Resources/app/package.json" "$EL/dist/companion.js"
-  xattr -cr "$BUNDLE" 2>/dev/null || true
-  codesign --force --deep --sign - "$BUNDLE" >/dev/null 2>&1 || say "(could not sign the app; if macOS refuses to open it, right-click it and choose Open)"
+  if [ -f "$BASE/icons/clawd.icns" ]; then cp "$BASE/icons/clawd.icns" "$NB/Contents/Resources/clawd.icns"; pb CFBundleIconFile clawd.icns string; fi
+  mkdir -p "$NB/Contents/Resources/app"
+  # the bundle only points at the code in ~/.clawd/app, so it stays the same, signature included, until Electron itself changes
+  node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({ name: "clawd", productName: "Dom", version: "1.0.0", main: process.argv[2] }) + "\n")' "$NB/Contents/Resources/app/package.json" "$EL/dist/companion.js"
+  xattr -cr "$NB" 2>/dev/null || true
+  { codesign --force --deep --sign - "$NB" && codesign --verify --deep "$NB"; } >"$ST/sign.log" 2>&1 || { cat "$ST/sign.log" >&2; die "macOS could not sign the app. Your installed Dom, if any, is unchanged."; }
+
+  # ---- everything worked: swap it in ----
+  mac_stop
+  if [ -d "$APP" ]; then mv "$APP" "$ST/old-app"; fi
+  mv "$ST/app" "$APP" || { mv "$ST/old-app" "$APP" 2>/dev/null || true; die "could not put the new version in place; the old one is back."; }
+  cd "$EL"
+  # macOS ties your permissions (Accessibility, Screen Recording, Microphone, Keychain) to the signature: keep the bundle when it is the same
+  hash_of() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+  RENEWED=0
+  if [ ! -d "$BUNDLE" ]; then mv "$NB" "$BUNDLE"
+  elif [ "$(hash_of "$BUNDLE")" != "$(hash_of "$NB")" ] || ! codesign --verify --deep "$BUNDLE" 2>/dev/null; then
+    RENEWED=1; mv "$BUNDLE" "$ST/old-Dom.app"; mv "$NB" "$BUNDLE"
+  fi
+  # an earlier version's Node and Python go too
+  for d in "$RT"/node-* "$RT"/python-*; do case "${d##*/}" in "$NODE_D" | "$PY_D") ;; *) mv "$d" "$ST/" ;; esac; done
+
+  say "Adding the speech recogniser for calling Dom by name (about 50 MB, stays on this Mac, off until you switch it on)…"
+  if DOM_PYTHON=$PY sh "$EL/scripts/install-listener.sh" >"$BASE/listener.log" 2>&1; then rm -f "$BASE/listener.log"
+  else say "(It could not be added now; everything else works. Run this line again later. Details: $BASE/listener.log)"; fi
+  rm -rf "$BASE/staging/"
   say ""
-  say "Dom is installed in ~/Applications. Opening it now; its icon is in the menu bar."
+  say "Dom is installed in ~/Applications. Opening it now; its icon is in the menu bar (top right of the screen)."
+  if [ "$RENEWED" = 1 ]; then say "This update changed the app itself, so macOS may ask for its permissions again. If one looks switched on but does not work, remove Dom from that list in System Settings > Privacy & Security and add it again."; fi
+  say "First time? Settings opens: click \"Use the free setup\" and paste a free Gemini key (https://aistudio.google.com/apikey)."
   open "$BUNDLE"
 fi
+}
+main "$@"

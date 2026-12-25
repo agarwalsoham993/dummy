@@ -4,10 +4,12 @@
 
 | System | Paste this |
 |---|---|
-| Linux, macOS (Terminal) | `curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.sh \| sh` |
+| macOS (Terminal) | `curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/mac/install.sh \| sh` ([step-by-step guide](README.md#dom-on-a-mac)) |
+| Linux | `curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/mac/install.sh \| sh` |
 | Windows (PowerShell) | `irm https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.ps1 \| iex` |
 
-It needs git, Node 20+ and Python 3.9+ (a Mac with Homebrew and a Windows with winget get them added; on Linux it tells you what to install).
+A Mac needs nothing first: the installer brings its own Node and Python into `~/.clawd/runtime`, checked against fixed checksums, and never uses Homebrew, git or
+Apple's developer tools. Linux needs git, Node 22.12+ and Python 3.9+ (the installer tells you what is missing); Windows needs git, Node 20+ and Python 3.9+ (winget adds them).
 It puts everything in `~/.clawd` (Windows: `%LOCALAPPDATA%\Dom`), builds the app there, and adds **Dom** to your apps: Applications on a Mac,
 the Start menu on Windows, the app grid on Linux. Nothing is installed system-wide and nothing needs sudo, except one optional step on Ubuntu 24.04+
 (the installer asks first). Run the same line again to update. To remove it, see **Removing Dom** below.
@@ -24,13 +26,13 @@ Two steps, so nothing is deleted by surprise. Use the same address as the instal
 
 Things the script cannot do alone:
 - **Ubuntu 24.04+ sandbox rule.** If you allowed it during install, the uninstall offers to remove `/etc/apparmor.d/desktop-companion-*` (it needs your password; with no terminal it prints the exact command).
-- **Linux keyring.** Delete the entry "desktop-companion Safe Storage" in *Passwords and Keys* if you want no trace. It no longer protects anything once the data is gone. (A Mac purge removes it from Keychain itself and resets Dom's Screen Recording, Microphone and Automation permissions.)
+- **Linux keyring.** Delete the entry "desktop-companion Safe Storage" in *Passwords and Keys* if you want no trace. It no longer protects anything once the data is gone. (A Mac purge removes it from Keychain itself and resets Dom's Screen Recording, Microphone and Automation permissions; remove Dom from the Accessibility list by hand.)
 - **Ollama and the free-tier accounts** are not Dom's: remove them with their own tools and delete any API key you created at the provider.
 - Dom keeps nothing outside the folders above. To check after a purge: `ls ~/.clawd ~/.config/desktop-companion ~/.local/share/claude-companion ~/.cache/claude-companion` should find none of them.
 
 **Using it like a background app.** Open Dom from your apps: a small panel shows with an On/Off switch (Off = only the tray or menu-bar icon runs, nothing else),
 **Start when I sign in**, Settings and Quit. Starting at sign-in is off until you switch it on, and then it starts quietly with no panel.
-Click the tray or menu-bar icon (Windows, macOS) or open Dom again (Linux) to bring the panel back. On a Mac there is no Dock icon.
+To bring the panel back: click the tray icon (Windows), choose **Show the panel** in the menu-bar menu (macOS), or open Dom again (all three). On a Mac there is no Dock icon.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
@@ -299,18 +301,19 @@ like a person would (`npm run test:app`, all 19 checks, with Control asking firs
 |---|---|---|---|
 | agy, Claude Code, Codex | `pii/macbox.py` runs them under `sandbox-exec` with a generated profile: writes only in their private home under `~/.cache/claude-companion` and temp, your home folder unreadable (file names still visible), network open, clean environment. Keys stay in Electron safeStorage (Keychain); Claude's token goes in on stdin, never a file | step "CLI sandbox": a fake CLI writes inside its home and temp, is refused outside it, cannot write to or read your home, cannot see the parent's environment, reaches the network and answers on stdin: **run 49540867196** (and the same checks printed ok in run 49566146321). The later change that starts the CLI inside its home is not yet green | the real CLIs' sign-in; that each CLI still works with your home unreadable (Claude Code installed by npm/nvm lives under your home, which the sandbox cannot read: use its own installer); that the Keychain service name `gemini` is right |
 | Control screen | `electron/scripts/remote_mac.py` (Python and ctypes, no packages) posts CGEvents with the same JSON-lines protocol as `remote.py` (one shared command loop). Positions use points, so Retina works. Screenshots come from Electron (main display). Needs **Accessibility** for Dom | **runs 50142554803 and 50120169410** (Apple silicon, macOS 26; the first also on Intel with the latest code) and **run 50115761068** (Intel, macOS 15): a real click landed where aimed, typing arrived as the typed text, Control+Tab arrived with Control held, a scroll "down" arrived with positive deltaY, the helper reports the display in points, and the screenshot is a real image | natural-scrolling users (a posted event is not the trackpad); that the Accessibility permission *you* give Dom covers the Python helper (the runner pre-grants its shell, so this is the one real gap) |
-| Wake word | no `arecord`: a hidden page (`mascot/tap.html`, getUserMedia and an AudioWorklet) sends 16 kHz mono audio to `pii/listen.py` on fd 3 only while listening; Vosk runs locally as on Linux. Install the recogniser once with `sh electron/scripts/install-listener.sh` | **runs 50115761068 and 50120169410**: the audio page and framing, and macOS `say` speaking the name into the real Vosk model, which heard it. That run also found that `vosk` 0.3.45 has no Intel-Mac build, so the installer now falls back to 0.3.44 | the Microphone prompt and hearing you across a room (a person is needed). The real input path was opened on a real Mac: macOS reported access granted and `getUserMedia` returned the real default input at 48 kHz (probe run 50126482879; the app resamples to 16 kHz in the audio worklet, tested with a fake microphone) |
+| Wake word | no `arecord`: a hidden page (`mascot/tap.html`, getUserMedia and an AudioWorklet) sends 16 kHz mono audio to `pii/listen.py` on fd 3 only while listening; Vosk runs locally as on Linux. The installer adds the recogniser | **runs 50115761068 and 50120169410**: the audio page and framing, and macOS `say` speaking the name into the real Vosk model, which heard it. That run also found that `vosk` 0.3.45 has no Intel-Mac build, so the installer now falls back to 0.3.44 | the Microphone prompt and hearing you across a room (a person is needed). The real input path was opened on a real Mac: macOS reported access granted and `getUserMedia` returned the real default input at 48 kHz (probe run 50126482879; the app resamples to 16 kHz in the audio worklet, tested with a fake microphone) |
 | Shortcuts | `Cmd+Option+C` open, `V` speak, `S` screenshot, `X` Control screen, registered by Electron while Dom is awake | **run 50115761068** (all four register with macOS) | pressing them (needs a person) |
 | Start at login, menu bar, no Dock icon | Electron login item, tray template icon, `LSUIElement` | job `install`: bundle id, `LSUIElement`, microphone text, signature, starts and stays up, update over an existing install, uninstall and purge: **run 51686959685** (Apple silicon and Intel, with My day, Files, Watch and the menu in it) | the login item firing at a real sign-in; the menu-bar click |
 | Setup, chat, dashboard, home, Act suite | the same windows as Linux, with the CLI backends, wake word and Control screen shown on a Mac and the GNOME shortcuts hidden | **run 50115761068**: Setup, chat panel, dashboard, home, the whole Act suite (instant commands, orange pointer, form filling) and the voice rules, all on a real Mac | |
 
 **Permissions you will see on a Mac:** *Screen Recording* (first screenshot), *Microphone* (first voice or wake word use), *Accessibility* (first Control screen; Dom opens
-the pane and says so if it was refused) and the *Keychain* prompt of a CLI's own sign-in. The ad-hoc signed app changes its signature on every update, so macOS may ask
-again after an update. Control screen needs one monitor, as on Linux.
+the pane and says so if it was refused) and the *Keychain* prompt of a CLI's own sign-in. macOS ties these to the app's signature. The app in `~/Applications` only points at
+the code in `~/.clawd/app`, so an ordinary update leaves the signature alone and the permissions stay; when Electron itself is updated the signature changes, the installer says so, and macOS may ask again. Control screen needs one monitor, as on Linux.
 
 `sandbox-exec` is marked deprecated by Apple but still ships and is what Chrome and Bazel use. It is weaker than `bwrap`: it hides file contents, not the process list or the Keychain service.
-`install.sh` finds Homebrew in `/opt/homebrew/bin` and `/usr/local/bin`, refuses the Xcode stub `/usr/bin/python3` until the command line tools exist
-(`xcode-select --install`), builds `~/Applications/Dom.app` (menu bar, no Dock icon), and `--uninstall` also removes the login item. Update: run the install line again.
+`install.sh` downloads the code as an archive (no git), builds the new version beside the installed one, signs `~/Applications/Dom.app` (menu bar, no Dock icon), closes a running Dom and
+swaps the new version in, so a failed update leaves the old one working. It also adds the speech recogniser and a PDF reader. `--uninstall` also removes the login item. Update: run the install line again.
+Programs from Homebrew and `~/.local/bin` (`claude`, `pdftotext`) are found when Dom is started from Finder too.
 
 ## Accessibility: names, keyboard, contrast, text size
 
@@ -520,7 +523,7 @@ Tests: `npm run test:voice` (a spoken question, action, slash command and addres
   speak a request (that recording goes to Gemini like the Speak button). The mascot shows an **ear mark** while the
   microphone is open for the name, and GNOME's microphone indicator stays on. It stops on Sleep, Quit or the switch.
 - **Install once** (about 48 MB: the vosk package from pypi.org and the small English model from alphacephei.com,
-  into `~/.local/share/claude-companion/listen`, nothing system-wide): `sh electron/scripts/install-listener.sh`.
+  into `~/.local/share/claude-companion/listen`, nothing system-wide): the Mac installer does it; on Linux run `sh ~/.clawd/app/electron/scripts/install-listener.sh`.
 - The name must be a word the model knows ("claude" is; "clawd" is not: Setup says so and offers other spellings;
   "claude, clawed" is a good pair). Short names mishear more. Needs a Gemini key for the spoken request itself.
 - Tests: `npm run test:voice` (the whole flow with a fake microphone: the words wait for Enter, actions never run from voice),

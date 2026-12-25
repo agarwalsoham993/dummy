@@ -335,14 +335,26 @@ function fullScreenshot(mascot: BrowserWindow | null, width?: number): Promise<{
     }));
 }
 
+let screenAsked = false; // macOS shows its own prompt once: only after that is Settings the right place to send the user
+/** macOS: may Dom see the screen? null = yes, else what to tell the user. macOS cannot be asked "was this ever asked?", and Dom is not even
+ *  listed in Settings until it has asked, so the first refusal asks (Electron's capture shows the prompt) and only a later one opens the pane. */
+export async function askScreen(): Promise<string | null> {
+  const plan = () => accessPlan(OS, "screen", OS === "darwin" ? systemPreferences.getMediaAccessStatus("screen") : "granted");
+  if (plan().act !== "settings") return null;
+  const first = !screenAsked;
+  screenAsked = true;
+  await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } }).catch(() => []);
+  const now = plan();
+  if (now.act !== "settings") return null;
+  if (!first) void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?" + now.pane);
+  return now.message!;
+}
+
 /** macOS: the main display (the one remote_mac.py clicks on), taken by Electron; asks for Screen Recording on first use. */
 export async function macScreenshot(mascot: BrowserWindow | null, width?: number): Promise<{ mime: string; data: string }> {
   try {
-    const plan = accessPlan(OS, "screen", systemPreferences.getMediaAccessStatus("screen"));
-    if (plan.act === "settings") {
-      void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?" + plan.pane);
-      throw new Error(plan.message!);
-    }
+    const refused = await askScreen();
+    if (refused) throw new Error(refused);
     await new Promise((r) => setTimeout(r, 250)); // the mascot has finished hiding
     const d = screen.getPrimaryDisplay();
     const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: d.size.width * d.scaleFactor, height: d.size.height * d.scaleFactor } });

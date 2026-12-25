@@ -2,6 +2,7 @@
 // screenshots, notes, voice and the local actions; the features built on GNOME pieces (the agy and Claude Code
 // backends, Control screen, the wake word and the GNOME shortcuts) are hidden there instead of failing.
 import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 
 // Python on Windows writes pipes in the local code page unless told otherwise; the brain talks JSON with any language in it
@@ -9,6 +10,11 @@ process.env.PYTHONUTF8 = "1";
 
 export type OS = "linux" | "darwin" | "win32";
 export const OS: OS = process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
+
+/** An app opened from Finder gets only /usr/bin:/bin:/usr/sbin:/sbin: programs from Homebrew or in ~/.local/bin (claude, pdftotext) would not be found. */
+export const macPath = (path: string, home: string) =>
+  [...new Set([...path.split(":").filter(Boolean), "/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin"])].join(":");
+if (OS === "darwin") process.env.PATH = macPath(process.env.PATH ?? "/usr/bin:/bin:/usr/sbin:/sbin", homedir());
 
 export const features = (os: OS = OS) => ({
   agyBackend: os === "linux" || os === "darwin", // bwrap (Linux) or sandbox-exec (macOS) around the CLIs; keyring or Keychain sign-in
@@ -24,6 +30,9 @@ export const shortcutsText = (os: OS = OS) =>
   : os === "darwin" ? "Cmd+Option+C open · V speak · S screenshot · X control screen"
   : "Ctrl+Alt+C open · V speak · S screenshot";
 
+/** How to add the wake-word recogniser when it is missing (the Mac installer adds it by itself). */
+export const listenerHow = (os: OS = OS) => (os === "darwin" ? "run Dom's install line again, it adds it." : "run  sh ~/.clawd/app/electron/scripts/install-listener.sh  once.");
+
 const root = join(import.meta.dirname, "..");
 /** The Python that runs pii/*.py: the installer writes the full path to `.python`; otherwise the usual name for the OS. */
 export function pythonCmd(os: OS = OS, file = join(root, ".python")): string {
@@ -33,6 +42,7 @@ export function pythonCmd(os: OS = OS, file = join(root, ".python")): string {
 export const PY = pythonCmd();
 
 /** What to do about a macOS privacy permission (Screen Recording, Microphone, Accessibility) before using it. Other systems: just go.
+ *  Electron never says "not-determined" for the screen: a first use looks refused, so askScreen (companion-act.ts) asks macOS first.
  *  "ask": macOS shows its own prompt on first use. "settings": it was refused, so open the pane and say so in plain words. */
 export type Access = "granted" | "denied" | "restricted" | "not-determined" | "unknown";
 export function accessPlan(os: OS, kind: "screen" | "microphone" | "accessibility", status: Access): { act: "go" | "ask" | "settings"; pane?: string; message?: string } {
@@ -42,7 +52,7 @@ export function accessPlan(os: OS, kind: "screen" | "microphone" | "accessibilit
   const name = { screen: "Screen Recording", microphone: "Microphone", accessibility: "Accessibility" }[kind];
   return {
     act: "settings", pane: { screen: "Privacy_ScreenCapture", microphone: "Privacy_Microphone", accessibility: "Privacy_Accessibility" }[kind],
-    message: `Allow ${name} for Dom in System Settings > Privacy & Security, then try again.` +
-      (status === "restricted" ? " (A profile on this Mac restricts it: ask whoever manages the Mac.)" : " After Dom is updated, macOS may ask again."),
+    message: `Allow ${name} for Dom in System Settings > Privacy & Security, then ${kind === "screen" ? "quit Dom and open it again" : "try again"}.` +
+      (status === "restricted" ? " (A profile on this Mac restricts it: ask whoever manages the Mac.)" : " Already on there? After Dom is updated it can be out of date: remove Dom from the list and add it again."),
   };
 }

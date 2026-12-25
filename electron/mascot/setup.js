@@ -379,7 +379,7 @@ async function load() {
   listenInstalled = Boolean(data.listen?.installed);
   $("wake").disabled = !listenInstalled;
   $("wake-state").textContent = !data.listen?.installed
-    ? "Needs the local listener (a small speech model, about 48 MB). Install it once with: sh electron/scripts/install-listener.sh"
+    ? "Needs the local listener (a small speech model, about 48 MB): " + (data.listen?.how ?? "")
     : ({ listening: "Listening for the name.", paused: "Listening (paused while you talk).", starting: "Starting…", error: "Could not start: check the microphone.", off: "Off.", missing: "Not installed." })[data.listen.state] ?? "";
   $("vault").value = settings.vault;
   $("useNotes").checked = settings.useNotes;

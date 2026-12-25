@@ -1,5 +1,5 @@
 // Floating mascot + tray + setup. Talks only to pii/brain.py, which does the redaction and the sandboxing.
-import { OS, PY, accessPlan, features, shortcutsText } from "./platform.js";
+import { OS, PY, accessPlan, features, listenerHow, shortcutsText } from "./platform.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, nativeTheme, powerMonitor, globalShortcut, screen, shell, systemPreferences, desktopCapturer, Tray, type NativeImage } from "electron";
 import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -20,7 +20,7 @@ import { dayEngine } from "./companion-day-run.js";
 import { dayFile, parseDay, recentFiles, sayWhen } from "./companion-day.js";
 import { soundPlaying, wakeVerdict } from "./companion-voice-guard.js";
 import { setPointerEnabled } from "./companion-pointer.js";
-import { abortAct, act, askApproval, controlCard, registerAct, screenModeOn, setPermission, setScreenMode, urlIn } from "./companion-act.js";
+import { abortAct, act, askApproval, askScreen, controlCard, registerAct, screenModeOn, setPermission, setScreenMode, urlIn } from "./companion-act.js";
 import {
   addKey, fetchModels, hasSecret, isFirstRun, listKeys, loadSettings, readKey, readSecret, removeKey, renameKey, saveSecret,
   saveSettings, TEXT_SCALE, updateKey, type Backend, type Settings,
@@ -117,7 +117,9 @@ function createWindow() {
   });
   win.on("move", onMoved);
   win.on("show", () => {
-    win?.setVisibleOnAllWorkspaces(true); // else it stays on its first workspace; GNOME ignores it before the window is shown
+    // else it stays on its first workspace; GNOME ignores it before the window is shown. macOS: over full-screen apps too, and without
+    // the skip this call would put Dom's icon back in the Dock
+    win?.setVisibleOnAllWorkspaces(true, OS === "darwin" ? { visibleOnFullScreen: true, skipTransformProcessType: true } : undefined);
     updatePolling();
   });
   win.on("hide", updatePolling);
@@ -651,8 +653,9 @@ async function tryLocal(text: string): Promise<{ say: string; ai?: string; desc:
   }
 }
 
-let appVersion = "";
-try { appVersion = execFileSync("git", ["-C", join(import.meta.dirname, ".."), "rev-parse", "--short", "HEAD"], { timeout: 3000 }).toString().trim(); } catch {}
+let appVersion = ""; // the Mac installer writes .version (no git there: on a Mac without Apple's developer tools, running git opens an install dialog)
+try { appVersion = readFileSync(join(import.meta.dirname, "..", "..", ".version"), "utf8").trim(); } catch {}
+if (!appVersion && OS !== "darwin") try { appVersion = execFileSync("git", ["-C", join(import.meta.dirname, ".."), "rev-parse", "--short", "HEAD"], { timeout: 3000 }).toString().trim(); } catch {}
 let lastRid = ""; // the newest request's id, for the feedback form
 function ask(question: string): Promise<unknown> {
   const image = shot ? { mime: shotMime, data: shot } : undefined;
@@ -668,11 +671,8 @@ let screenshotting = false; // one picker at a time
 // macOS and Windows: the whole primary screen, taken by Electron itself (macOS asks for Screen Recording once).
 async function grabScreen(origin: BrowserWindow | null): Promise<{ ok?: true; error?: string }> {
   try {
-    const plan = accessPlan(OS, "screen", OS === "darwin" ? systemPreferences.getMediaAccessStatus("screen") : "granted");
-    if (plan.act === "settings") { // not-determined: the capture below makes macOS ask
-      void shell.openExternal("x-apple.systempreferences:com.apple.preference.security?" + plan.pane);
-      return { error: plan.message! };
-    }
+    const refused = await askScreen();
+    if (refused) return { error: refused };
     await new Promise((r) => setTimeout(r, 250)); // the mascot has finished hiding
     const size = screen.getPrimaryDisplay().size;
     const [src] = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: size });
@@ -928,6 +928,7 @@ function buildMenu() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: `${settings.name} · ${BACKEND_NAMES[settings.backend]} · ${state}`, enabled: false },
     { label: `Open ${settings.name}`, enabled: on, click: openInput },
+    { label: "Show the panel", visible: OS === "darwin", click: openHome },
     { label: "New chat", enabled: on && !busy, click: () => { newChat(); win?.webContents.send("new-chat"); } },
     { label: "Speak", enabled: on, click: () => sendCommand("speak") },
     { label: "Control screen", visible: features().screenControl, type: "checkbox", checked: screenModeOn(), enabled: on, click: (i) => toggleScreenMode(i.checked) },
@@ -995,7 +996,7 @@ function startCompanion() {
   if (OS === "darwin") app.dock?.hide(); // menu-bar app: no Dock icon
   if (!tray) tray = new Tray(trayIcon(true));
   if (OS !== "linux") { // an AppIndicator on GNOME has no click event; the launcher opens the panel there
-    tray.on("click", openHome);
+    if (OS !== "darwin") tray.on("click", openHome); // on a Mac the same click already opens the menu, which has "Show the panel"
     const keys: [string, () => void][] = [["C", openInput], ["V", () => sendCommand("speak")], ["S", () => sendCommand("screenshot")],
       ...(features().screenControl ? [["X", () => void toggleScreenMode()] as [string, () => void]] : [])];
     for (const [k, fn] of keys) globalShortcut.register(`CommandOrControl+Alt+${k}`, () => (on ? fn() : void 0));
@@ -1301,7 +1302,7 @@ function registerIpc() {
       saved: { claude: hasSecret("claude"), "gemini-api": hasSecret("gemini-api") }, // never the values
       keys: listKeys(), // names and the last four characters only
       providerKeys: { openrouter: hasProviderKey("openrouter"), cohere: hasProviderKey("cohere"), claude: hasSecret("claude"), gemini: listKeys().length > 0 },
-      listen: { installed: listenInstalled(), state: listenState() },
+      listen: { installed: listenInstalled(), state: listenState(), how: listenerHow() },
       status: await brainStatus(),
       firstRun: isFirstRun(),
       autostart: autostartOn(),
@@ -1495,7 +1496,7 @@ function registerIpc() {
       wakeOk = true;
       wakeNames = usable.filter((n) => n !== cleanNames(cleanName(r.name))[0]).join(", ");
       if (usable.length < asked.length) note = `Not heard by the model, so left out: ${asked.filter((n) => !usable.includes(n)).join(", ")}.`;
-    } else if (r.wake === true) return { error: "The local listener is not installed yet: run electron/scripts/install-listener.sh first." };
+    } else if (r.wake === true) return { error: `The local listener is not installed yet: ${listenerHow()}` };
     else wakeNames = cleanNames(r.wakeNames).join(", ");
     applySettings({
       backend,
@@ -1568,6 +1569,13 @@ if (!app.requestSingleInstanceLock()) {
     if (on) return runFlags(argv);
     setOn(true); // starting it again while asleep wakes it
     win?.webContents.once("did-finish-load", () => runFlags(argv));
+  });
+  // macOS: opening Dom again (Applications, Spotlight, Launchpad) arrives here, not as a second instance
+  app.on("activate", () => {
+    if (!tray) return; // still starting
+    if (setupWin) return openSetup();
+    if (!on) setOn(true);
+    openHome();
   });
   app.on("window-all-closed", () => {}); // the tray keeps the app alive
   app.on("before-quit", () => (quitting = true));

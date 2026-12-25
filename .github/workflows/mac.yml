@@ -6,6 +6,9 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "23 */4 * * *" # asks again for a busy Apple-silicon Mac. GitHub runs schedules only from the DEFAULT branch: this does nothing until the file is on main
+concurrency: # a newer push replaces the waiting run: hosted Macs are scarce
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   mac:
     # Two kinds of Mac: Apple silicon and Intel. GitHub's Apple-silicon pool is often full ("job was not acquired"), the
@@ -105,21 +108,33 @@ jobs:
           export COMPANION_DATA_DIR=$(mktemp -d) PII_STORE=$(mktemp -d)/none.json
           npm run test:act
   install:
-    # The real thing on a real Mac: run install.sh from this commit like a user would, check the app it builds and that it starts,
-    # then --uninstall and --purge and check nothing is left.
+    # A new MacBook: no Homebrew, no developer tools (so git and python3 are only stubs), and the one line from the README.
+    # Then what a person does with it: open, reopen, update while it runs, a failed update, uninstall, purge.
     strategy: # both kinds of Mac, like the job above: the Intel pool is usually free when the Apple-silicon one is not
       fail-fast: false
       matrix:
         os: [macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      RAW: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.sh
+      SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Install from this commit
-        run: CLAWD_REPO="file://$GITHUB_WORKSPACE" CLAWD_REF="$GITHUB_REF_NAME" sh install.sh
+      - name: Make it like a new Mac (hide the developer tools and Homebrew on this throwaway machine)
+        run: |
+          for d in /Applications/Xcode*.app /Library/Developer/CommandLineTools /opt/homebrew /usr/local/Homebrew; do
+            if [ -e "$d" ] || [ -L "$d" ]; then sudo mv "$d" "$d.hidden"; fi
+          done
+          sudo xcode-select --reset || true
+          cat > /tmp/fresh.sh <<'SH'
+          # runs a command line like a new user's Terminal: nothing of the runner's environment, only the system's own programs
+          exec env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" TMPDIR="$TMPDIR" LANG=en_US.UTF-8 PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/sh -c "$1"
+          SH
+          if sh /tmp/fresh.sh 'git --version || python3 --version || node --version || brew --version' 2>/dev/null; then echo "this Mac is not bare"; exit 1; fi
+          echo "bare: no git, python3, node or brew"
+      - name: The one line installs it
+        run: time sh /tmp/fresh.sh "curl -fsSL $RAW | CLAWD_REF=$SHA sh"
       - name: The app bundle is right
         run: |
           B="$HOME/Applications/Dom.app"; P="$B/Contents/Info.plist"
@@ -127,26 +142,72 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$P")" = com.clawd.companion
           test "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$P")" = true
           /usr/libexec/PlistBuddy -c 'Print :NSMicrophoneUsageDescription' "$P"
+          test -f "$B/Contents/Resources/clawd.icns"
           codesign --verify --deep "$B" && echo "signature ok"
-          test -f "$B/Contents/Resources/app/package.json"
+          test "$(cat "$HOME/.clawd/app/.version")" = "$(printf %.7s "$SHA")" && echo "version ok"
+          test ! -e "$HOME/.clawd/staging" && test ! -e "$HOME/.clawd/listener.log"
       - name: It starts and stays up
         run: |
-          sleep 12
-          PIDS=$(pgrep -f "Dom.app/Contents/MacOS" || true)
-          echo "pids: $PIDS"
-          test -n "$PIDS"
-          ls "$HOME/Library/Application Support" | grep -i desktop-companion || ls "$HOME/Library/Application Support"
-          for p in $PIDS; do kill "$p" 2>/dev/null || true; done
-          sleep 3
-      - name: Update runs again over an existing install
-        run: CLAWD_REPO="file://$GITHUB_WORKSPACE" CLAWD_REF="$GITHUB_REF_NAME" sh install.sh && test -d "$HOME/Applications/Dom.app"
-      - name: Uninstall keeps data, purge removes it
+          sleep 10
+          pgrep -f "^$HOME/Applications/Dom.app/Contents/MacOS/"
+      - name: Dom's own Python has what it needs (secure connections, the speech recogniser and its model, PDFs)
+        if: ${{ !cancelled() }}
         run: |
-          for p in $(pgrep -f "Dom.app/Contents/MacOS" || true); do kill "$p" 2>/dev/null || true; done
-          sleep 3
+          PY="$(cat "$HOME/.clawd/app/electron/.python")"; "$PY" --version
+          "$PY" - <<'PY'
+          import glob, os, sys, tempfile, urllib.error, urllib.request
+          for url in ("https://generativelanguage.googleapis.com/", "https://openrouter.ai/api/v1/models"):
+              try: code = urllib.request.urlopen(url, timeout=30).status
+              except urllib.error.HTTPError as e: code = e.code  # an answer, so the secure connection worked
+              print(url, code)
+          d = os.path.expanduser("~/.local/share/claude-companion/listen")
+          sys.path.insert(0, d + "/libs"); import vosk
+          vosk.SetLogLevel(-1); vosk.Model(glob.glob(d + "/vosk-model-*")[0]); print("speech model loads")
+          sys.path.insert(0, os.path.expanduser("~/.clawd/app/pii")); import batch
+          text = b"BT /F1 12 Tf 20 100 Td (Hello from a PDF) Tj ET"
+          objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                  b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+                  b"<< /Length %d >>\nstream\n" % len(text) + text + b"\nendstream", b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+          out, at = b"%PDF-1.4\n", []
+          for i, o in enumerate(objs, 1): at.append(len(out)); out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+          x = len(out); out += b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % a for a in at) + b"trailer << /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % x
+          f = tempfile.mktemp(suffix=".pdf"); open(f, "wb").write(out)
+          assert "Hello from a PDF" in batch.read_text(f); print("PDF text read")
+          PY
+      - name: Used like a person would (first start, reopen, no Dock icon, whose Accessibility permission counts)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          for n in "$HOME"/.clawd/runtime/node-*/bin/node; do "$n" electron/scripts/mac-installed-check.mjs; done
+      - name: A failed update leaves the working Dom alone
+        if: ${{ !cancelled() }}
+        run: |
+          if sh /tmp/fresh.sh "curl -fsSL $RAW | CLAWD_REF=no-such-version sh"; then echo "it should have failed"; exit 1; fi
+          test "$(cat "$HOME/.clawd/app/.version")" = "$(printf %.7s "$SHA")"
+          pgrep -f "^$HOME/Applications/Dom.app/Contents/MacOS/"
+      - name: Updating a running Dom starts the new one and keeps the signature (so macOS keeps the permissions) and the settings
+        if: ${{ !cancelled() }}
+        run: |
+          sig() { codesign -dvvv "$HOME/Applications/Dom.app" 2>&1 | sed -n 's/^CDHash=//p'; }
+          A="$(pgrep -f "^$HOME/Applications/Dom.app/Contents/MacOS/")"; H="$(sig)"; test -n "$A" && test -n "$H"
+          time sh /tmp/fresh.sh "curl -fsSL $RAW | CLAWD_REF=$SHA sh"
+          sleep 8
+          B="$(pgrep -f "^$HOME/Applications/Dom.app/Contents/MacOS/")"
+          echo "process $A -> $B; signature $H -> $(sig)"
+          test -n "$B" && test "$A" != "$B" && test "$H" = "$(sig)"
+          test -f "$HOME/Library/Application Support/desktop-companion/companion.json"
+      - name: The exact line from the README
+        if: ${{ !cancelled() && github.ref_name == 'mac' }}
+        run: |
+          LINE="$(grep -m1 '^curl -fsSL .*/mac/install.sh | sh$' README.md)"; echo "$LINE"
+          sh /tmp/fresh.sh "$LINE"
+      - name: Uninstall keeps data, purge removes it (while Dom is running)
+        if: ${{ !cancelled() }}
+        run: |
           mkdir -p "$HOME/.local/share/claude-companion/chats" "$HOME/.cache/claude-companion"
           sh install.sh --uninstall
-          test ! -e "$HOME/Applications/Dom.app" && test ! -e "$HOME/.clawd/app"
+          test ! -e "$HOME/Applications/Dom.app" && test ! -e "$HOME/.clawd"
+          if pgrep -f "^$HOME/Applications/Dom.app/Contents/MacOS/"; then echo "still running"; exit 1; fi
           test -d "$HOME/.local/share/claude-companion"
           sh install.sh --purge
           test ! -e "$HOME/.local/share/claude-companion" && test ! -e "$HOME/.cache/claude-companion"
