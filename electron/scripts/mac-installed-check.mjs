@@ -6,6 +6,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 if (process.platform !== "darwin" || !process.env.CI) { console.log("skipped: only for a hosted Mac"); process.exit(0); }
 const bundle = join(homedir(), "Applications", "Dom.app"), conf = join(homedir(), "Library", "Application Support", "desktop-companion"), port = 9377;
+const py = readFileSync(join(homedir(), ".clawd", "app", "electron", ".python"), "utf8").trim();
 let bad = 0;
 const check = (n, ok, x = "") => { console.log(ok ? "  ok  " : "  FAIL", n, ok ? "" : x); if (!ok) bad++; };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -39,10 +40,39 @@ open();
 check("opening Dom again from Applications brings the panel back", await page("home.html", 30));
 check("...still without a Dock icon, as one app", /UIElement/.test(kind()) && pids().split("\n").length === 1, kind() + pids());
 
+// The shortcuts, pressed as real key events from outside Dom (the test's shell may post them), and the sign-in switch.
+const run = async (name, expression) => { // evaluates in one of Dom's own pages
+  const ws = new WebSocket((await page(name)).webSocketDebuggerUrl);
+  await new Promise((r, no) => { ws.onopen = r; ws.onerror = no; });
+  const d = await new Promise((r) => { ws.onmessage = (m) => r(JSON.parse(m.data)); ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } })); });
+  ws.close();
+  return d.result?.result?.value;
+};
+const press = async (code) => { // Cmd+Option+<key>: down and up, with the modifiers held
+  const p = spawnSync(py, ["-c", `import sys, time; sys.path.insert(0, sys.argv[1]); import remote_mac as m; a = m.load(); assert a["AXIsProcessTrusted"]()
+for down in (True, False):
+    e = a["CGEventCreateKeyboardEvent"](None, int(sys.argv[2]), down); a["CGEventSetFlags"](e, m.MOD_FLAGS["cmd"] | m.MOD_FLAGS["alt"]); a["CGEventPost"](0, e); time.sleep(0.05)`, join(homedir(), ".clawd", "app", "electron", "scripts"), String(code)]);
+  if (p.status) console.log("       " + p.stderr); await wait(1500);
+};
+const open0 = await run("index.html", "form.hidden");
+await press(8);
+check("Cmd+Option+C opens the chat", open0 === true && (await run("index.html", "form.hidden")) === false);
+// the microphone and the screenshot would ask for a permission nobody can answer here: note the click, then stop it
+await run("index.html", `window.hits = []; for (const [n, b] of [["speak", micBtn], ["screenshot", shotBtn]]) b.addEventListener("click", (e) => { hits.push(n); e.stopImmediatePropagation(); }, true); 0`);
+await press(9); await press(1);
+check("Cmd+Option+V and S reach the microphone and the screenshot", (await run("index.html", "hits.join()")) === "speak,screenshot", await run("index.html", "hits.join()"));
+await press(7);
+const card = await run("index.html", "!actBox.hidden && actText.textContent");
+await run("index.html", "actNo.click()"); await wait(1000);
+check("Cmd+Option+X only asks: Control is off until a person approves, and stays off after Deny", /^Take control of your screen/.test(card) && (await run("index.html", "Boolean(prefs.screen)")) === false, String(card));
+const btm = () => spawnSync("sudo", ["-n", "sfltool", "dumpbtm"]).stdout.toString();
+const flip = (on) => run("home.html", `window.home.autostart(${on}).then(() => new Promise((r) => setTimeout(() => r(document.getElementById("autostart").checked), 1500)))`);
+check("'Start when I sign in' stays on, and macOS lists Dom", (await flip(true)) === true && btm().includes("com.clawd.companion"), btm().slice(0, 1500));
+check("...and switches off again", (await flip(false)) === false);
+
 // Whose Accessibility permission counts for the click helper? A copy of the app (its own id, no permission given) starts the same
 // Python that the test's own shell can start. macOS must judge the helper by the app that started it. Nothing is granted or reset.
 const probe = join(homedir(), "Applications", "DomProbe.app"), out = join(tmpdir(), "dom-probe.json");
-const py = readFileSync(join(homedir(), ".clawd", "app", "electron", ".python"), "utf8").trim();
 const code = 'import ctypes; f = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices").AXIsProcessTrusted; f.restype = ctypes.c_bool; print(f())';
 rmSync(out, { force: true });
 execFileSync("cp", ["-R", bundle, probe]);
