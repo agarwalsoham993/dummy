@@ -81,9 +81,12 @@ try {
   check("...and its end is noticed", (await p.js(`bubble.innerText`)).includes("not watching anything"));
   child.kill();
   await p.js(`input.value = '/day'; form.requestSubmit()`);
-  const d = await attach("dashboard.html"); await wait(900);
-  const v = await d.js(`document.getElementById('p-day').innerText`);
-  check("the dashboard's My day tab shows them", v.includes("essay") && v.includes("typed"), v);
+  const d = await attach("dashboard.html");
+  let v = "";
+  const t0 = Date.now();
+  while (Date.now() - t0 < 15_000 && !(v.includes("essay") && v.includes("typed"))) { await wait(250); v = await d.js(`document.getElementById('p-day')?.innerText ?? ""`); }
+  check("the dashboard's My day tab shows them", v.includes("essay") && v.includes("typed"), JSON.stringify([v, await d.js(`[location.href, document.readyState, document.visibilityState, document.getElementById('p-day')?.hidden, document.getElementById('p-day')?.textContent.slice(0, 300), typeof window.dash]`)]));
+  console.log(`       (the dashboard was ready after ${Date.now() - t0} ms)`);
   await d.shot("5-dashboard");
   const file = JSON.parse(readFileSync(join(data, "day.json"), "utf8"));
   check("all of it is in the one local file", file.deadlines.length === 1 && file.cards[0].box === 1 && file.focus === null);
