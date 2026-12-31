@@ -6,13 +6,13 @@
 |---|---|
 | macOS (Terminal) | `curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/mac/install.sh \| sh` ([step-by-step guide](README.md#dom-on-a-mac)) |
 | Linux | `curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/mac/install.sh \| sh` |
-| Windows (PowerShell) | `irm https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.ps1 \| iex` |
+| Windows (PowerShell) | `irm https://raw.githubusercontent.com/agarwalsoham993/dummy/mac/install.ps1 \| iex` |
 
 A Mac needs nothing first: the installer brings its own Node and Python into `~/.clawd/runtime`, checked against fixed checksums, and never uses Homebrew, git or
 Apple's developer tools. Linux needs git, Node 22.12+ and Python 3.9+ (the installer tells you what is missing); Windows needs git, Node 20+ and Python 3.9+ (winget adds them).
 It puts everything in `~/.clawd` (Windows: `%LOCALAPPDATA%\Dom`), builds the app there, and adds **Dom** to your apps: Applications on a Mac,
 the Start menu on Windows, the app grid on Linux. Nothing is installed system-wide and nothing needs sudo, except one optional step on Ubuntu 24.04+
-(the installer asks first). Run the same line again to update: on Linux and a Mac the new version is built beside the one you have and swapped in at the end, so a failed update leaves the old one working.
+(the installer asks first). Run the same line again to update: the new version is built beside the one you have and swapped in at the end, so a failed update leaves the old one working.
 Only what Dom itself uses is kept afterwards (Electron and the animation library; `electron/scripts/slim.mjs`). To remove it, see **Removing Dom** below.
 Change the branch name in the address to `main` once this is merged.
 

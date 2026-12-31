@@ -599,8 +599,8 @@ async function checkSelf(): Promise<string> {
   add(await runs(PY, ["-c", "import json, sqlite3, ssl"]), "Python, which runs Dom's brain", "run Dom's install line again");
   const free = Number(statfsSync(homedir()).bavail) * statfsSync(homedir()).bsize;
   add(free > 1e9, "free disk space", `only ${(free / 1e9).toFixed(1)} GB is left`);
-  add(keyringOk(), "encrypted storage for your keys", OS === "linux" ? "unlock or install a keyring (GNOME Keyring), or Dom cannot save a key" : "unlock the Keychain, then open Dom again");
-  const ready = settings.backend === "multi" ? settings.providers.filter((p) => p.enabled && (["agy", "codex", "ollama"].includes(p.id) || Boolean(providerKey(p.id)))).map((p) => p.id) : settings.backend === "agy" || hasSecret(settings.backend) || listKeys().length ? [settings.backend] : [];
+  if (!mac) add(keyringOk(), "encrypted storage for your keys", "unlock or install a keyring (GNOME Keyring), or Dom cannot save a key"); // not on a Mac: asking the Keychain can open a dialog, and Dom stands still until it is answered
+  const ready = settings.backend === "multi" ? settings.providers.filter((p) => p.enabled && (["agy", "codex", "ollama"].includes(p.id) || Boolean(providerKey(p.id)))).map((p) => p.id) : settings.backend === "agy" || hasSecret(settings.backend) || (settings.backend === "gemini-api" && listKeys().length) ? [settings.backend] : [];
   add(ready.length > 0, ready.length ? `an AI provider is set up (${ready.join(", ")}; the Test button in Settings asks it something)` : "No AI provider is set up", "Settings > Use the free setup, then add a free Gemini key");
   add(Notification.isSupported(), "notifications", "reminders cannot be shown on this desktop");
   if (OS !== "linux") add(globalShortcut.isRegistered("CommandOrControl+Alt+C"), "keyboard shortcuts", "another app uses the same keys; the menu-bar or tray icon does the same things");

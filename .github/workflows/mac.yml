@@ -28,6 +28,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Have this throwaway Mac build its Spotlight index in the background (used by the last step)
+        run: sudo mdutil -i on /System/Volumes/Data; sudo mdutil -E /System/Volumes/Data
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node node_modules/electron/install.js
       - run: npm run build
@@ -38,12 +40,6 @@ jobs:
           python3 -B ../pii/batch.py selftest
           node scripts/platform-smoke.mjs
           node scripts/batch-smoke.mjs
-      - name: Search inside documents with this Mac's own Spotlight (says "skipped" when the machine keeps no index)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: |
-          mdutil -s / || true
-          REAL_INDEX=1 node scripts/inside-smoke.mjs
       - name: CLI sandbox (sandbox-exec - a fake CLI writes inside its home, is refused outside, cannot read your home)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
@@ -114,6 +110,11 @@ jobs:
         run: |
           export COMPANION_DATA_DIR=$(mktemp -d) PII_STORE=$(mktemp -d)/none.json
           npm run test:act
+      - name: Search inside documents with this Mac's own Spotlight (reads "found by its text" when proven; the machine's index may not be ready)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          REAL_INDEX=1 node scripts/inside-smoke.mjs
   install:
     # A new MacBook: no Homebrew, no developer tools (so git and python3 are only stubs), and the one line from the README.
     # Then what a person does with it: open, reopen, update while it runs, a failed update, uninstall, purge.

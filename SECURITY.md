@@ -12,7 +12,7 @@ Only the newest one. Dom never updates itself: run the install line again to get
 
 ## What to know
 
-- Dom itself loads two libraries, Electron and gsap. The installer removes every other package after building.
+- Of all the npm packages here Dom itself loads two, Electron and gsap; the installer removes the others after building. With Python it can load two more: Vosk (hearing its name) and pypdf (PDFs, on a Mac).
 - The older chat app in this repository (`npm run dev`) uses more. Its browser agent, `@browser_use/pi`, depends on packages with known security problems that have no fix yet (see them with `npm audit`). Dom never loads it and its installer does not leave it on your computer.
 - Dom's design for permissions, sandboxes and secrets, with its limits: [COMPANION.md](COMPANION.md#permissions-what-asks-and-why). What is sent where: [PRIVACY.md](PRIVACY.md).
 - The app is not signed by Apple or Microsoft (that needs a paid developer account). The installer builds it on your own computer and signs it there.

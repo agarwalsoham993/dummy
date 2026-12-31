@@ -1,5 +1,5 @@
 # Installs Dom on Windows. One line in PowerShell, no terminal needed afterwards:
-#   irm https://raw.githubusercontent.com/agarwalsoham993/dummy/companion-cross-platform/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/agarwalsoham993/dummy/mac/install.ps1 | iex
 # Remove the app:  $env:CLAWD_UNINSTALL = 1; irm <same address> | iex
 # Remove the app AND what it saved (settings, keys, chats, caches):  $env:CLAWD_PURGE = 1; irm <same address> | iex
 #
@@ -8,7 +8,7 @@
 # the app's own panel. Settings for testing and forks: CLAWD_REPO, CLAWD_REF, CLAWD_HOME.
 $ErrorActionPreference = 'Stop'
 $Repo = if ($env:CLAWD_REPO) { $env:CLAWD_REPO } else { 'https://github.com/agarwalsoham993/dummy.git' }
-$Ref = if ($env:CLAWD_REF) { $env:CLAWD_REF } else { 'companion-cross-platform' }
+$Ref = if ($env:CLAWD_REF) { $env:CLAWD_REF } else { 'mac' }
 $Base = if ($env:CLAWD_HOME) { $env:CLAWD_HOME } else { Join-Path $env:LOCALAPPDATA 'Dom' }
 $App = Join-Path $Base 'app'
 $El = Join-Path $App 'electron'
@@ -38,7 +38,7 @@ if ($env:CLAWD_UNINSTALL -or $env:CLAWD_PURGE) {
   # a running Dom keeps its files locked on Windows: stop the copies that run from this install (by path, never by name alone)
   Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($AppDir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 1
-  Remove-Item -Recurse -Force $App, (Join-Path $Base 'icons') -ErrorAction SilentlyContinue
+  Remove-Item -Recurse -Force $App, (Join-Path $Base 'icons'), (Join-Path $Base 'staging') -ErrorAction SilentlyContinue
   if (Test-Path $App) { Fail "could not remove ${App}: close Dom and anything using its folder, then run this line again." }
   if ((Test-Path $Base) -and -not (Get-ChildItem $Base -Force)) { Remove-Item -Force $Base }
   $data = @((Join-Path $env:USERPROFILE '.local\share\claude-companion'), (Join-Path $env:USERPROFILE '.cache\claude-companion'), (Join-Path $env:APPDATA 'desktop-companion'))
@@ -73,17 +73,19 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue) -or -not (Have-Node)) {
 
 # ---- code and packages ----
 New-Item -ItemType Directory -Force $Base | Out-Null
-if (Test-Path (Join-Path $App '.git')) {
-  Write-Host 'Updating Dom…'
-  git -C $App fetch --quiet --depth 1 origin $Ref; git -C $App checkout --quiet --force FETCH_HEAD
-} else {
-  Write-Host 'Getting Dom…'
-  if (Test-Path $App) { Remove-Item -Recurse -Force $App }
-  git clone --quiet --depth 1 --branch $Ref $Repo $App
-}
-if ($LASTEXITCODE -ne 0) { Fail 'could not get the code.' }
+# the new version is built beside the installed one and swapped in at the end: a failed update leaves the working Dom alone
+$Staging = Join-Path $Base 'staging'; $New = Join-Path $Staging 'app'; $Old = Join-Path $Staging 'old-app'; $NewEl = Join-Path $New 'electron'
+if (-not (Test-Path $App) -and (Test-Path $Old)) { Move-Item $Old $App }  # the last install was cut off during the swap
+if (Test-Path $Staging) { Remove-Item -Recurse -Force $Staging }
+New-Item -ItemType Directory -Force $New | Out-Null
+Write-Host 'Getting Dom…'
+git -C $New init --quiet
+git -C $New fetch --quiet --depth 1 $Repo $Ref
+if ($LASTEXITCODE -ne 0) { Fail "could not get $Ref from $Repo. Check the internet connection and run the same line again." }
+git -C $New checkout --quiet FETCH_HEAD
+if ($LASTEXITCODE -ne 0) { Fail 'could not unpack the code.' }
 Write-Host 'Installing packages (a few minutes the first time)…'
-Push-Location $El
+Push-Location $NewEl
 try {
   npm.cmd ci --ignore-scripts --no-audit --no-fund --prefer-offline --loglevel=error   # scripts off: the terminal feature's native module is not needed here
   if ($LASTEXITCODE -ne 0) { Fail 'npm could not install the packages.' }
@@ -91,9 +93,19 @@ try {
   if ($LASTEXITCODE -ne 0) { Fail 'Electron could not be downloaded. Check your connection and run the line again.' }
   npm.cmd run --silent build
   if ($LASTEXITCODE -ne 0) { Fail 'the build failed.' }
-  node scripts/slim.mjs $El                                                        # only what Dom itself uses stays
+  node scripts/slim.mjs $NewEl                                                     # only what Dom itself uses stays
+  if ($LASTEXITCODE -ne 0) { Fail 'the build is not complete.' }
 } finally { Pop-Location }
-[IO.File]::WriteAllText((Join-Path $El '.python'), $Python, (New-Object Text.UTF8Encoding $false))  # UTF-8 without a BOM: the app reads it as UTF-8
+[IO.File]::WriteAllText((Join-Path $NewEl '.python'), $Python, (New-Object Text.UTF8Encoding $false))  # UTF-8 without a BOM: the app reads it as UTF-8
+# everything worked: stop the Dom that is running from here (Windows keeps its files locked) and swap the new one in
+if (Test-Path $App) {
+  $Inside = $App.TrimEnd('\') + '\'
+  Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($Inside, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 1
+  try { Move-Item $App $Old } catch { Fail 'the old version is still in use. Quit Dom, close anything using its folder and run this line again.' }
+}
+try { Move-Item $New $App } catch { if (Test-Path $Old) { Move-Item $Old $App }; Fail 'could not put the new version in place; the old one is back.' }
+Remove-Item -Recurse -Force $Staging -ErrorAction SilentlyContinue
 
 # ---- Dom as an app: an icon and a Start menu entry ----
 $ElectronExe = Join-Path $El 'node_modules\electron\dist\electron.exe'

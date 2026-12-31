@@ -2,7 +2,7 @@
 // and tidy the Downloads folder with a preview and an undo (contents are only compared, to spot exact copies). Hidden folders, code dependencies and anything called
 // Confidential are never entered. Tidy only ever MOVES files, inside Downloads, never over another file, never deletes.
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, renameSync, writeFileSync, type Stats } from "node:fs";
 import { constants, copyFile, link, lstat, mkdir, readdir, realpath, rmdir, unlink, utimes } from "node:fs/promises";
 import { basename, dirname, extname, join, sep } from "node:path";
 import { CHATS_DIR } from "./companion-log.js";
@@ -115,9 +115,10 @@ export const parseTidy = (raw: string): "tidy" | "undo" | null => {
 };
 /** The Downloads folder, and never a wider one: some systems answer with the home folder when none is configured. */
 export const downloadsDir = (told: string, home: string) => (told.startsWith(home + sep) || (told && !home.startsWith(told)) ? told : join(home, "Downloads"));
-type Id = { size: number; mtime: number; ino: number }; // which file it was, so another one under the same name is never moved in its place
+type Id = { size: number; mtime: number; ino: number; born?: number }; // which file it was, so another one under the same name is never moved in its place
 type Move = { from: string; to: string; id: Id };
-const idOf = async (p: string): Promise<Id | null> => { const s = await lstat(p).catch(() => null); return s?.isFile() ? { size: s.size, mtime: s.mtimeMs, ino: s.ino } : null; };
+const idFrom = (s: Stats): Id => ({ size: s.size, mtime: s.mtimeMs, ino: s.ino, born: s.birthtimeMs });
+const idOf = async (p: string): Promise<Id | null> => { const s = await lstat(p).catch(() => null); return s?.isFile() ? idFrom(s) : null; };
 export type Plan = { dir: string; moves: Move[]; counts: Record<string, number>; dupBytes: number; left: number };
 
 const hash = (p: string) => new Promise<string>((resolve, reject) => { const h = createHash("sha256"); createReadStream(p).on("data", (c) => h.update(c)).on("error", reject).on("end", () => resolve(h.digest("hex"))); });
@@ -130,7 +131,7 @@ export async function planTidy(dir: string, now = Date.now()): Promise<Plan> {
     const st = await lstat(join(dir, e.name)).catch(() => null);
     if (!st) continue;
     if (/\.(crdownload|part|partial|download|tmp)$/i.test(e.name) || now - Math.max(st.mtimeMs, st.ctimeMs) < 3600_000) { left++; continue; }
-    files.push({ name: e.name, size: st.size, at: st.mtimeMs, id: { size: st.size, mtime: st.mtimeMs, ino: st.ino } });
+    files.push({ name: e.name, size: st.size, at: st.mtimeMs, id: idFrom(st) });
   }
   // exact copies: the same size first, then the same content; the one with the plainest name stays an original
   const dup = new Set<string>(), sizes = Map.groupBy(files.filter((f) => f.size > 0 && KIND_OF.has(ext(f.name))), (f) => f.size);
@@ -211,7 +212,8 @@ export async function undoTidy(file = tidyFile()): Promise<{ back: number; kept:
     const is = await idOf(m.to);
     if (!is) continue; // you moved or deleted it since: your choice stands
     // the same file: the same place on the disk (also when you edited it), or a faithful copy of it (a disk without links, or a crash half way)
-    const same = m.id && ((is.ino && is.ino === m.id.ino) || (is.size === m.id.size && Math.abs(is.mtime - m.id.mtime) < 2001));
+    const same = m.id && ((is.ino && is.ino === m.id.ino && (m.id.born === undefined || is.born === m.id.born)) || // a deleted file's number goes to the next new file, so the time it was made must fit too
+       (is.size === m.id.size && Math.abs(is.mtime - m.id.mtime) < 2001));
     if (!same) { stay.push(m); continue; } // another file under that name now: not ours to move
     if (!(await realInside(j.dir, dirname(m.to))) || !(await realInside(j.dir, dirname(m.from)))) { stay.push(m); continue; }
     try { await moveSafe(m.to, m.from); back++; } catch { stay.push(m); } // its old name is in use again

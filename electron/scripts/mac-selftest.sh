@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run this on a real Mac (yours or a friend's) to check everything about Dom that a computer can check, in one go.
 #   sh ~/.clawd/app/electron/scripts/mac-selftest.sh      (installed Dom; in a checkout: sh electron/scripts/mac-selftest.sh)
-# It changes nothing outside temp files. It posts a few real clicks and keys into a small test window it opens
+# It changes nothing outside temp files (in a checkout it also rebuilds dist/). It posts a few real clicks and keys into a small test window it opens
 # itself (needs the Accessibility permission for Terminal; macOS asks the first time). Then it prints what only a person can check.
 [ "$(uname -s)" = "Darwin" ] || { echo "This is for a Mac."; exit 1; }
 cd "$(dirname "$0")/.." || exit 1

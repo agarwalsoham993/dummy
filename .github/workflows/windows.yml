@@ -1,10 +1,13 @@
-# Windows checks that need a real Windows: the sound meter used by the wake-name guard (PowerShell and C#, Core Audio). A hosted
+# Windows checks that need a real Windows. Job install: the one line as a new user would run it, a failed update, an update and the
+# removal, and that Dom starts. Job guard: the parts of Dom without windows, and the sound meter used by the wake-name guard (PowerShell and C#, Core Audio). A hosted
 # Windows machine has no sound card, so this proves the code compiles and runs and answers "nodevice", not that it hears music.
 name: windows
 on:
   push:
-    paths: [".github/workflows/windows.yml", "electron/companion-voice-guard.ts", "electron/scripts/voice-sound-smoke.mjs"]
+    paths: [".github/workflows/windows.yml", "install.ps1", "electron/**"]
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   guard:
     runs-on: windows-latest
@@ -21,3 +24,57 @@ jobs:
       - run: npx tsc -b
       - run: node scripts/voice-guard-smoke.mjs
       - run: node scripts/voice-sound-smoke.mjs
+      - name: My day, files, search, menu, platform
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: for t in day files watch inside menu platform; do echo "== $t"; node scripts/$t-smoke.mjs; done
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: powershell # the Windows PowerShell every PC has, not the newer one
+    env:
+      RAW: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/install.ps1
+      SHA: ${{ github.sha }}
+    steps:
+      - name: The one line installs it
+        run: |
+          $env:CLAWD_REF = $env:SHA
+          irm $env:RAW | iex
+      - name: Only what Dom uses is kept, it is in the Start menu, and it starts
+        run: |
+          $app = "$env:LOCALAPPDATA\Dom\app"
+          $mods = (Get-ChildItem "$app\electron\node_modules" -Directory | Where-Object Name -ne '.bin' | ForEach-Object Name) -join ' '
+          if ($mods -ne 'electron gsap') { throw "kept: $mods" }
+          if (Test-Path "$env:LOCALAPPDATA\Dom\staging") { throw 'staging is left' }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Dom.lnk")) { throw 'no Start menu entry' }
+          Start-Sleep 5
+          $dom = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($app) })
+          if ($dom.Count -eq 0) { throw 'the installer did not leave Dom running' }
+          "the installer opened Dom: $($dom.Count) processes"
+          $dom | Stop-Process -Force; Start-Sleep 2
+          Start-Process "$app\electron\node_modules\electron\dist\electron.exe" -ArgumentList "`"$app\electron\dist\companion.js`"", '--remote-debugging-port=9377'
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Milliseconds 500
+            try { if ((irm http://127.0.0.1:9377/json | ConvertTo-Json) -match 'mascot/setup.html') { 'Settings opened'; exit 0 } } catch { }
+          }
+          throw 'Settings did not open'
+      - name: A failed update leaves the working Dom alone, a good one replaces it while Dom runs
+        run: |
+          $app = "$env:LOCALAPPDATA\Dom\app"
+          'mark' | Out-File "$app\mark"
+          $env:CLAWD_REF = 'no-such-branch'; $failed = $false
+          try { irm $env:RAW | iex } catch { $failed = $true }
+          if (-not $failed) { throw 'should have failed' }
+          if (-not (Test-Path "$app\mark") -or -not (Test-Path "$app\electron\dist\companion.js")) { throw 'the failed update touched the old version' }
+          $env:CLAWD_REF = $env:SHA
+          irm $env:RAW | iex
+          if (Test-Path "$app\mark") { throw 'the old version is still there' }
+          if (-not (Test-Path "$app\electron\dist\companion.js")) { throw 'the new version is not there' }
+          exit 0
+      - name: Purge removes everything
+        run: |
+          $env:CLAWD_PURGE = 1
+          irm $env:RAW | iex
+          foreach ($d in "$env:LOCALAPPDATA\Dom", "$env:APPDATA\desktop-companion", "$env:USERPROFILE\.local\share\claude-companion", "$env:USERPROFILE\.cache\claude-companion", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Dom.lnk") { if (Test-Path $d) { throw "left: $d" } }
