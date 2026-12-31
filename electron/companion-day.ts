@@ -327,8 +327,8 @@ export function parseIcs(text: string): { events: IcsEvent[]; weekly: number; gu
   const when = (f: { v: string; par: string }): { at: number; timed: boolean } | null => {
     const m = f.v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/);
     if (!m) return null;
-    const [y, mo, d, h, mi, sec] = [1, 2, 3, 4, 5, 6].map((i) => Number(m[i] ?? 0)) as [number, number, number, number, number, number];
-    if (mo < 1 || mo > 12 || d < 1 || d > new Date(y, mo, 0).getDate() || h > 23 || mi > 59 || sec > 60) return null;
+    const [y, mo, d, h, mi, s60] = [1, 2, 3, 4, 5, 6].map((i) => Number(m[i] ?? 0)) as [number, number, number, number, number, number], sec = Math.min(s60, 59); // a leap second is read as the one before it
+    if (mo < 1 || mo > 12 || d < 1 || d > new Date(y, mo, 0).getDate() || h > 23 || mi > 59 || s60 > 60) return null;
     if (!m[4]) return { at: new Date(y, mo - 1, d, 23, 59).getTime(), timed: false }; // a whole day: its end, like a typed date
     const utc = Date.UTC(y, mo - 1, d, h, mi, sec), id = f.par.match(/;TZID=(?:"([^"]+)"|([^;:]+))/i), tz = id?.[1] ?? id?.[2];
     if (m[7]) return { at: utc, timed: true };

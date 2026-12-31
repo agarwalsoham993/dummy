@@ -200,7 +200,7 @@ const say = async (o, text, last) => o.e.command(D.parseDay(text, o.clock), last
   put("moodle.ics", ev(["UID:1", "SUMMARY:Lab 1 is due", "DTSTART:20270114T182900Z"]), ev(["UID:9", "SUMMARY:Lab 1", "DTSTART:20270112T182900Z"]));
   assert.match((await say(o, "import my calendar")).say, /^1 deadline from/); assert.equal(new Set(o.e.view().deadlines.map((d) => d.id)).size, 3);
   // seconds count, and only what was on the card is added: "Gone" was deleted while the card was open
-  assert.equal(D.parseIcs(cal(ev(["UID:s", "SUMMARY:S", "DTSTART:20270101T120059Z"]))).events[0].at, Date.UTC(2027, 0, 1, 12, 0, 59));
+  assert.equal(D.parseIcs(cal(ev(["UID:s", "SUMMARY:S", "DTSTART:20270101T120059Z"]))).events[0].at, Date.UTC(2027, 0, 1, 12, 0, 59)); assert.equal(D.parseIcs(cal(ev(["UID:s", "SUMMARY:S", "DTSTART:20270630T235960Z"]))).events[0].at, Date.UTC(2027, 5, 30, 23, 59, 59));
   { let during = () => {}; const q = mk({ downloads: () => dir, approve: async () => { during(); return true; } }); await q.e.start();
     put("m.ics", ev(["UID:g", "SUMMARY:Gone", "DTSTART:20270115T100000Z"])); await say(q, "import m.ics"); const gone = q.e.view().deadlines[0].id;
     put("m.ics", ev(["UID:g", "SUMMARY:Gone", "DTSTART:20270115T100000Z"]), ev(["UID:n", "SUMMARY:New", "DTSTART:20270116T100000Z"]));
