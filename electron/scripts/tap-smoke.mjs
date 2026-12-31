@@ -9,14 +9,16 @@ const failures = [];
 const check = (name, ok, extra = "") => { console.log(ok ? "  ok  " : "  FAIL", name, ok ? "" : extra); if (!ok) failures.push(name); };
 app.whenReady().then(async () => {
   const { startTap, stopTap } = await import("../dist/companion-tap.js");
-  const chunks = [];
+  const chunks = [], times = [];
   const t0 = Date.now();
-  const r = await startTap((c) => chunks.push(c), "linux"); // "linux": no macOS permission step; the page is the same
+  const r = await startTap((c) => { chunks.push(c); times.push(Date.now()); }, "linux"); // "linux": no macOS permission step; the page is the same
   check("the microphone page starts", !r.error, JSON.stringify(r));
-  await new Promise((res) => setTimeout(res, 3500));
+  while (!times.length && Date.now() - t0 < 15000) await new Promise((res) => setTimeout(res, 50)); // a busy machine opens the microphone slowly; what counts is that nothing is lost after that
+  await new Promise((res) => setTimeout(res, 4000));
   stopTap();
-  const n = chunks.length;
-  check("about ten blocks a second arrive (3 s of audio)", n >= 20 && n <= 40, `${n} blocks in ${Date.now() - t0} ms`);
+  const n = chunks.length, late = times.filter((t) => t >= times[0] + 1000), rate = (late.length - 1) / ((late.at(-1) - late[0]) / 1000);
+  console.log(`       first block after ${times[0] - t0} ms, then ${rate.toFixed(2)} a second`);
+  check("ten blocks a second arrive: no audio is lost", rate > 9 && rate < 11, `${n} blocks`);
   check("every block is exactly 3200 bytes (100 ms of 16 kHz mono 16-bit)", n > 0 && chunks.every((c) => c.length === 3200));
   let peak = 0;
   for (const c of chunks) for (let i = 0; i + 1 < c.length; i += 2) peak = Math.max(peak, Math.abs(c.readInt16LE(i)));

@@ -34,8 +34,8 @@ try {
   check("the older Dom starts", await until(() => js("typeof input === 'object' && document.readyState === 'complete'"), 40_000)); await wait(1500);
   await js("if (form.hidden) mascot.click(); 0"); const first = pids().split("\n")[0];
   const send = (t) => js(`input.value = ${JSON.stringify(t)}; form.requestSubmit(); 0`);
-  await send("check for updates");
-  const news = await until(async () => { const t = await js("!busy && bubble.innerText"); return /newer Dom|newest Dom|could not/.test(t) && t; }, 60_000);
+  let news; // GitHub can be slow, or tired of a test machine's address: ask up to three times
+  for (let i = 0; i < 3 && !/newer Dom|newest Dom/.test(news); i++) { if (i) await wait(20_000); await send("check for updates"); await wait(500); news = await until(async () => { const t = await js("!busy && bubble.innerText"); return /newer Dom|newest Dom|could not/.test(t) && t; }, 60_000); }
   check("it says a newer one is there, and what changed", news?.includes("A newer Dom is ready") && news.includes(older) && news.includes("update yourself"), String(news)); console.log("       " + String(news).replace(/\n+/g, " | "));
   const card = () => until(() => js(`!document.getElementById("act").hidden && document.getElementById("act-text").innerText`), 60_000);
   await send("update yourself"); await card(); await wait(1000); await js(`document.getElementById("act-no").click()`); await wait(1000);
@@ -45,14 +45,14 @@ try {
   const t0 = Date.now(); await js(`document.getElementById("act-yes").click()`);
   const swapped = await until(async () => version() && version() !== older, 15 * 60_000);
   check("the new version is in place", swapped, version()); console.log(`       ${older} -> ${version()} in ${Math.round((Date.now() - t0) / 1000)} s (it was ${target} before the test)`);
-  check("Dom closed and opened again by itself", await until(async () => pids() && pids().split("\n")[0] !== first, 90_000), pids());
+  const back = await until(async () => pids() && pids().split("\n")[0] !== first, 90_000); check("Dom closed and opened again by itself", back, pids());
   if (!mac) {
     await until(() => js("typeof input === 'object' && document.readyState === 'complete'"), 40_000); await wait(1500);
     await js("if (form.hidden) mascot.click(); 0"); await send("check for updates");
     const now = await until(async () => { const t = await js("!busy && bubble.innerText"); return /newest Dom|could not ask/.test(t) && t; }, 30_000);
     check("and the running one says it is the newest", now?.includes(`You have the newest Dom (${version()})`), JSON.stringify([now, port(), await js("[document.readyState, form.hidden, busy, input.value, bubble.innerText].join(' / ')")]));
   }
-  else {
+  else if (back) {
     const p = pids().split("\n")[0], its = execFileSync("ps", ["-Eww", "-o", "command=", "-p", p]).toString(); // a Mac hands the installer's settings on to the Dom it opens
     check("it follows the branch, not the one version it was updated to", / HOME=/.test(its) && !/CLAWD_SHA=/.test(its) && its.includes("CLAWD_REF=" + process.env.CLAWD_REF), its.match(/ (?:CLAWD_\w+|HOME)=\S+/g)?.join());
   }

@@ -31,7 +31,7 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'Dom install: %s\n' "$*" >&2; exit 1; }
 
 # Mac: end the running Dom (only the one in this bundle), so that its files can be replaced and "open" starts the new one
-mac_pids() { pgrep -f "^$BUNDLE/Contents/MacOS/" || true; }
+mac_pids() { pgrep -a -f "^$BUNDLE/Contents/MacOS/" || true; } # -a: a Mac's pgrep leaves out the programs that started it, and with "update yourself" that is Dom
 mac_stop() {
   [ -n "$(mac_pids)" ] || return 0
   say "Closing the running Dom…"

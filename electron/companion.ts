@@ -646,9 +646,10 @@ async function update(kind: "check" | "update"): Promise<string> {
   const failed = (why: string) => { updating = false; writeLog("main", "update-failed", { why }); new Notification({ title: "The update did not finish", body: `Your Dom works as before. ${why}`.slice(0, 250) }).show(); };
   child.on("error", (e) => failed(e.message));
   child.on("exit", (code) => {
-    if (code === 0 && news.sha.startsWith(installedVersion() || "-")) { // Linux; on a Mac the installer has already closed this one and opened the new one
+    if (code === 0 && news.sha.startsWith(installedVersion() || "-")) { // on a Mac the installer has normally closed this one by now and opened the new one
       // not app.relaunch(): it starts from this program's own file, which the update has just replaced
-      spawn("/bin/sh", ["-c", 'p=$1; shift; while kill -0 "$p" 2>/dev/null; do sleep 0.2; done; exec "$@"', "sh", String(process.pid), join(root, "electron", "node_modules", "electron", "dist", "electron"), ...process.argv.slice(1)],
+      const again = OS === "darwin" ? ["open", join(homedir(), "Applications", "Dom.app")] : [join(root, "electron", "node_modules", "electron", "dist", "electron"), ...process.argv.slice(1)];
+      spawn("/bin/sh", ["-c", 'p=$1; shift; while kill -0 "$p" 2>/dev/null; do sleep 0.2; done; exec "$@"', "sh", String(process.pid), ...again],
         { cwd: homedir(), detached: true, stdio: "ignore" }).unref();
       app.quit();
     }
