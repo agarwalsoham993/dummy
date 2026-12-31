@@ -141,9 +141,13 @@ export function dayEngine(h: Hooks) {
         const show = [...plan.add.map((e) => `${e.what}: ${D.sayWhen(e.at, e.timed)}`), ...plan.move.map((x) => `${x.d.what}: now ${x.to.what === x.d.what ? "" : x.to.what + ", "}${D.sayWhen(x.to.at, x.to.timed)}`)];
         const ask = `${n ? `Add ${plural(n, "deadline")}` : ""}${n && m ? " and " : ""}${m ? `${n ? "c" : "C"}hange ${m}` : ""} from ${file}:\n${show.slice(0, 6).join("\n")}${show.length > 6 ? `\n…and ${show.length - 6} more` : ""}${left ? "\n\n" + left : ""}`;
         if (!h.approve || !(await h.approve(ask))) return { say: "Left as it is." };
-        const now2 = now(), ok = D.applyIcs(s, D.planIcs(s, got.events, now2), now2, "calendar: " + file); // planned again: the list may have changed while the card was open
+        // planned again, because the list may have changed while the card was open; and nothing that was not on the card
+        const now2 = now(), p2 = D.planIcs(s, got.events, now2);
+        p2.add = p2.add.filter((e) => plan.add.includes(e)); p2.move = p2.move.filter((x) => plan.move.some((y) => y.d.id === x.d.id && y.to === x.to));
+        const ok = D.applyIcs(s, p2, now2, "calendar: " + file), fit = p2.add.length + p2.move.length;
+        if (!fit) return { say: "Nothing left to do: what was on the card is past or in My day by now." };
         save();
-        return { say: `${plural(ok, "deadline")} from ${file} ${n ? "in My day" : "updated"}. I'll remind you before each. Type *what's due* to see them; importing a newer export later updates them instead of doubling them.` + (ok < n + m ? ` ${n + m - ok} did not fit: the list holds ${D.MAX_DEADLINES}.` : "") };
+        return { say: `${plural(ok, "deadline")} from ${file} ${n ? "in My day" : "updated"}. I'll remind you before each. Type *what's due* to see them; importing a newer export later updates them instead of doubling them.` + (ok < fit ? ` ${fit - ok} did not fit: the list holds ${D.MAX_DEADLINES}.` : "") + (fit < n + m ? ` ${n + m - fit} left out: past or already in My day by now.` : "") };
       }
       case "add": {
         const d = D.addDeadline(s, c.what, c.at, c.timed, t);

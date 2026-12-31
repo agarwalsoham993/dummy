@@ -13,7 +13,8 @@ const check = (n, ok, x = "") => { console.log(ok ? "  ok  " : "  FAIL", n, ok ?
 const version = () => { try { return readFileSync(join(app, ".version"), "utf8").trim(); } catch { return ""; } };
 const older = process.argv[2].slice(0, 7), conf = mac ? join(home, "Library", "Application Support", "desktop-companion") : join(home, ".config", "desktop-companion");
 mkdirSync(conf, { recursive: true });
-writeFileSync(join(conf, "companion.json"), JSON.stringify({ backend: "multi", providers: [], useNotes: false, vault: join(home, "none"), water: false, roam: false, reactClaude: false, name: "Dom" }));
+const saved = { backend: "multi", providers: [], useNotes: false, vault: join(home, "none"), water: false, roam: false, reactClaude: false, name: "Dom" };
+writeFileSync(join(conf, "companion.json"), JSON.stringify(saved));
 const target = version(); writeFileSync(join(app, ".version"), older + "\n");
 const port = () => { try { return readFileSync(join(conf, "DevToolsActivePort"), "utf8").split("\n")[0]; } catch { return "1"; } }; // a new one for each start: the old one stays taken for a while
 const args = ["--remote-debugging-port=0"], bundle = join(home, "Applications", "Dom.app");
@@ -51,8 +52,14 @@ try {
     const now = await until(async () => { const t = await js("!busy && bubble.innerText"); return /newest Dom|could not ask/.test(t) && t; }, 30_000);
     check("and the running one says it is the newest", now?.includes(`You have the newest Dom (${version()})`), JSON.stringify([now, port(), await js("[document.readyState, form.hidden, busy, input.value, bubble.innerText].join(' / ')")]));
   }
-  check("the settings are still there", readFileSync(join(conf, "companion.json"), "utf8").includes('"Dom"'));
+  else {
+    const p = pids().split("\n")[0], its = execFileSync("ps", ["-Eww", "-o", "command=", "-p", p]).toString(); // a Mac hands the installer's settings on to the Dom it opens
+    check("it follows the branch, not the one version it was updated to", / HOME=/.test(its) && !/CLAWD_SHA=/.test(its) && its.includes("CLAWD_REF=" + process.env.CLAWD_REF), its.match(/ (?:CLAWD_\w+|HOME)=\S+/g)?.join());
+  }
+  const after = JSON.parse(readFileSync(join(conf, "companion.json"), "utf8"));
+  check("every setting is as it was", Object.keys(saved).every((k) => JSON.stringify(after[k]) === JSON.stringify(saved[k])), JSON.stringify(after));
 } catch (e) { check("ran without throwing", false, e.stack); }
 if (!mac) { for (const p of pids().split("\n").filter(Boolean)) try { process.kill(Number(p)); } catch {} await wait(1500); try { process.kill(-stage.pid, "SIGTERM"); } catch {} } // on a Mac the later steps need it running
+if (bad) for (const f of ["update.log", "events.jsonl"]) try { console.log(`--- ${f}\n` + readFileSync(join(home, ".cache", "claude-companion", "logs", f), "utf8").trim().split("\n").slice(-25).join("\n")); } catch {}
 console.log(bad ? `${bad} FAILED` : "all ok");
 process.exit(bad ? 1 : 0);

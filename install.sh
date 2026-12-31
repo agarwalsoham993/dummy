@@ -14,7 +14,8 @@
 set -eu
 main() { # the whole script is one function: a download cut off half-way runs nothing
 REPO=${CLAWD_REPO:-https://github.com/agarwalsoham993/dummy.git}
-REF=${CLAWD_REF:-mac}
+REF=${CLAWD_SHA:-${CLAWD_REF:-mac}} # CLAWD_SHA: one exact version, from "update yourself"
+unset CLAWD_SHA # not for the Dom this script opens: it would take that version for the branch to follow
 BASE=${CLAWD_HOME:-$HOME/.clawd}
 case "$BASE" in *..* | */) echo "Dom install: CLAWD_HOME must be a plain full path" >&2; exit 1 ;; /*/*) ;; *) echo "Dom install: HOME or CLAWD_HOME is not a usable folder" >&2; exit 1 ;; esac
 APP=$BASE/app

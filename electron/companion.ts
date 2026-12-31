@@ -637,10 +637,10 @@ async function update(kind: "check" | "update"): Promise<string> {
   if (kind === "check" || news.state !== "behind" || !canSelf) return sayNews(news, appVersion, OS, canSelf);
   if ((await askApproval(win, `Update Dom from ${appVersion} to ${news.sha.slice(0, 7)}: download the install script from GitHub and run it. It takes a few minutes; then Dom closes and opens again. Chats, settings and keys stay.`)) === "no") return "Left as it is."; // always asked, in every permission mode
   if (updating) return "The update is on its way.";
-  updating = true;
   const c = updateCommand(news.sha, dirname(root)), logFile = join(LOGS_DIR, "update.log");
-  mkdirSync(LOGS_DIR, { recursive: true, mode: 0o700 });
-  const out = openSync(logFile, "w", 0o600);
+  let out: number;
+  try { mkdirSync(LOGS_DIR, { recursive: true, mode: 0o700 }); out = openSync(logFile, "w", 0o600); } catch (e) { return `I could not start the update: ${(e as Error).message}. Your Dom works as before.`; }
+  updating = true;
   const child = spawn(c.cmd, c.args, { env: { ...process.env, ...c.env }, cwd: homedir(), detached: true, stdio: ["ignore", out, out] }); // on its own: on a Mac the installer closes this Dom
   closeSync(out);
   const failed = (why: string) => { updating = false; writeLog("main", "update-failed", { why }); new Notification({ title: "The update did not finish", body: `Your Dom works as before. ${why}`.slice(0, 250) }).show(); };

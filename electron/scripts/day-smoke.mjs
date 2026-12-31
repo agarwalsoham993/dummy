@@ -185,7 +185,7 @@ const say = async (o, text, last) => o.e.command(D.parseDay(text, o.clock), last
   assert.deepEqual([got.weekly, got.guessed, got.events.length], [1, 1, 7]); assert.equal(D.parseIcs("<html>no</html>"), null);
   // the clocks change: 02:30 does not exist, 01:59 and 03:01 do
   const dst = D.parseIcs(cal(ev(["UID:a", "SUMMARY:A", "DTSTART;TZID=Europe/Berlin:20270328T015900"]), ev(["UID:b", "SUMMARY:B", "DTSTART;TZID=Europe/Berlin:20270328T030100"]))).events; assert.equal(dst[1].at - dst[0].at, 2 * 6e4);
-  for (const [t, name] of [["import my calendar", ""], ["import the moodle calendar", "moodle"], ["import deadlines from my calendar", ""], ["Import course.ics", "course.ics"]]) assert.deepEqual(D.parseDay(t, now), { kind: "import", name }, t);
+  for (const [t, name] of [["import my calendar", ""], ["import the moodle calendar", "moodle"], ["import deadlines from my calendar", ""], ["Import course.ics", "course.ics"], ["import deadlines from moodle", "moodle"]]) assert.deepEqual(D.parseDay(t, now), { kind: "import", name }, t);
   for (const t of ["import calendar in python", "how do I import my calendar", "import numpy"]) assert.equal(D.parseDay(t, now), null, t);
   // through the engine: a card first, nothing without it, and a newer export updates instead of doubling
   const dir = mkdtempSync(join(tmpdir(), "ics-in-")); let asked = [], yes = false; const o = mk({ downloads: () => dir, approve: async (t) => { asked.push(t); return yes; } }); await o.e.start();
@@ -196,10 +196,21 @@ const say = async (o, text, last) => o.e.command(D.parseDay(text, o.clock), last
   assert.match((await say(o, "import my calendar")).say, /^Nothing new in moodle.ics/); assert.equal(asked.length, 2);
   put("moodle.ics", ev(["UID:1", "SUMMARY:Lab 1 is due", "DTSTART:20270114T182900Z"]), ev(["UID:3", "SUMMARY:<b>Quiz</b>", "DTSTART;VALUE=DATE:20270120"]));
   assert.match((await say(o, "import my calendar")).say, /^1 deadline from moodle.ics updated/); assert.match(asked[2], /^Change 1 from/); assert.equal(o.e.view().deadlines.length, 2); assert.match(o.e.view().deadlines[0].when, /1[45] Jan/);
+  // Lab 1 has moved to the 14th: another entry of that name on the day it left is a new one, with an id of its own
+  put("moodle.ics", ev(["UID:1", "SUMMARY:Lab 1 is due", "DTSTART:20270114T182900Z"]), ev(["UID:9", "SUMMARY:Lab 1", "DTSTART:20270112T182900Z"]));
+  assert.match((await say(o, "import my calendar")).say, /^1 deadline from/); assert.equal(new Set(o.e.view().deadlines.map((d) => d.id)).size, 3);
+  // seconds count, and only what was on the card is added: "Gone" was deleted while the card was open
+  assert.equal(D.parseIcs(cal(ev(["UID:s", "SUMMARY:S", "DTSTART:20270101T120059Z"]))).events[0].at, Date.UTC(2027, 0, 1, 12, 0, 59));
+  { let during = () => {}; const q = mk({ downloads: () => dir, approve: async () => { during(); return true; } }); await q.e.start();
+    put("m.ics", ev(["UID:g", "SUMMARY:Gone", "DTSTART:20270115T100000Z"])); await say(q, "import m.ics"); const gone = q.e.view().deadlines[0].id;
+    put("m.ics", ev(["UID:g", "SUMMARY:Gone", "DTSTART:20270115T100000Z"]), ev(["UID:n", "SUMMARY:New", "DTSTART:20270116T100000Z"]));
+    during = () => q.e.edit("delete", gone); assert.match((await say(q, "import m.ics")).say, /^1 deadline from m.ics in My day/); assert.deepEqual(q.e.view().deadlines.map((d) => d.what), ["New"]);
+    put("m.ics", ev(["UID:x", "SUMMARY:Typed", "DTSTART:20270117T100000Z"])); during = () => q.e.edit("add", "Typed due 17 jan 2027"); await say(q, "import m.ics"); assert.equal(q.e.view().deadlines.filter((d) => d.what === "Typed").length, 1);
+    await q.e.stop(); }
   const mine = (await say(o, "export my deadlines")).file; assert.match((await say(o, "import dom-deadlines.ics")).say, /^Nothing new/); assert.ok(mine);
   writeFileSync(join(dir, "zz.ics"), "not a calendar"); assert.match((await say(o, "import zz.ics")).say, /not a calendar file/);
   symlinkSync("/etc/passwd", join(dir, "link.ics")); assert.match((await say(o, "import link.ics")).say, /no calendar file/);
-  put("big.ics", ...Array.from({ length: 700 }, (_, i) => ev([`UID:b${i}`, `SUMMARY:Item ${i}`, "DTSTART:20270201T080000Z"]))); assert.match((await say(o, "import big.ics")).say, /^498 deadlines .* 202 did not fit/s);
+  put("big.ics", ...Array.from({ length: 700 }, (_, i) => ev([`UID:b${i}`, `SUMMARY:Item ${i}`, "DTSTART:20270201T080000Z"]))); assert.match((await say(o, "import big.ics")).say, /^497 deadlines .* 203 did not fit/s);
   await o.e.stop();
 }
 console.log("day ok");

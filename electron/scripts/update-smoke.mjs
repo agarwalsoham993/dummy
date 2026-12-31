@@ -24,7 +24,7 @@ await assert.rejects(U.lookForUpdate(old, old, github(ahead, 403)), /pause/); aw
 if (process.platform !== "win32") {
   const c = U.updateCommand(head, "/tmp/some where/.clawd"), bin = mkdtempSync(join(tmpdir(), "upd-")), env = { ...process.env, ...c.env, PATH: bin + ":" + process.env.PATH };
   const curl = (body) => { writeFileSync(join(bin, "curl"), "#!/bin/sh\n" + body); chmodSync(join(bin, "curl"), 0o755); };
-  curl(`echo "$@" > ${bin}/args; echo 'echo "ref $CLAWD_REF home $CLAWD_HOME"'`);
+  curl(`echo "$@" > ${bin}/args; echo 'echo "ref $CLAWD_SHA home $CLAWD_HOME"'`);
   assert.equal(execFileSync(c.cmd, c.args, { env }).toString().trim(), `ref ${head} home /tmp/some where/.clawd`);
   assert.ok(readFileSync(join(bin, "args"), "utf8").includes(`/${head}/install.sh`));
   curl("echo 'echo must-not-run'; exit 22"); assert.throws(() => execFileSync(c.cmd, c.args, { env, stdio: "pipe" }));

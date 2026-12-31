@@ -41,8 +41,8 @@ export function sayNews(n: News, running: string, os: OS, canSelf: boolean): str
     (canSelf ? "\n\nType *update yourself* and I do it: your chats, settings and keys stay." : "\n\nTo update, paste this into " + (os === "win32" ? "PowerShell" : "a terminal") + " (your chats, settings and keys stay):" + line);
 }
 
-/** The program that runs the install script at exactly `sha`, for the copy in `base`/app. curl must succeed before anything runs: a pipe would hide its failure. */
+/** The program that runs the install script at exactly `sha` (CLAWD_SHA, which the script forgets before it opens Dom: a Mac hands the script's settings on to it), for the copy in `base`/app. curl must succeed before anything runs: a pipe would hide its failure. */
 export const updateCommand = (sha: string, base: string) => ({
   cmd: "/bin/sh", args: ["-c", 's=$(curl -fsSL --retry 3 "$1") && printf "%s\\n" "$s" | sh', "sh", `${RAW}/${sha}/install.sh`],
-  env: { CLAWD_REF: sha, CLAWD_HOME: base, CLAWD_REPO: `https://github.com/${REPO}.git` },
+  env: { CLAWD_SHA: sha, CLAWD_HOME: base, CLAWD_REPO: `https://github.com/${REPO}.git` },
 });

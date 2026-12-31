@@ -107,7 +107,7 @@ export function parseDay(raw: string, now = Date.now()): DayCommand | null {
   if (/^(?:deadlines|my deadlines|what'?s due|what is due|show (?:me )?(?:my )?deadlines)$/.test(t)) return { kind: "due" };
   if (/^(?:week|my week|week in review|weekly review|how was my week|what did i do this week)$/.test(t)) return { kind: "week" };
   if (/^(?:(?:export|save) (?:my )?deadlines(?: (?:to|as) (?:a |my )?calendar(?: file)?)?|(?:add|put|send) (?:my )?deadlines (?:in|on|to|into) my calendar|calendar file)$/.test(t)) return { kind: "calendar" };
-  if ((m = t.match(/^(?:import|load|read in) (?:(.{1,80}\.ics)|(?:(?:my |the )?deadlines from )?(?:my |the |a )?(?:(.{2,40}?) )?(?:calendar(?: file)?|\.?ics file))$/))) return { kind: "import", name: m[1] ?? m[2] ?? "" };
+  if ((m = t.match(/^(?:import|load|read in) (?:(.{1,80}\.ics)|(?:(?:my |the )?deadlines from )?(?:my |the |a )?(?:(.{2,40}?) )?(?:calendar(?: file)?|\.?ics file)|(?:my |the )?deadlines from (?:my |the )?(.{2,40}))$/))) return { kind: "import", name: m[1] ?? m[2] ?? m[3] ?? "" };
   if (/^(?:quiz me|quiz|\/quiz|review(?: my)? (?:flash)?cards|study(?: my)? (?:flash)?cards)$/.test(t)) return { kind: "quiz" };
   if (/^(?:make|create) (?:flash)?cards(?: from (?:that|this|it|the (?:last )?answer|your answer))?$/.test(t)) return { kind: "learn" };
   if ((m = text.match(/^(?:new |add )?(?:flash)?card: ?(.{2,200}?) ?= ?(.{1,300})$/i))) return { kind: "card", q: clean(m[1]!, 200), a: clean(m[2]!, 300) };
@@ -153,11 +153,13 @@ export function saveDay(s: Store, file = dayFile()) {
 const nine = (t: number, n = 0) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 9).getTime(); }; // 9:00 on the clock, also when the clocks change
 const nudgeTimes = (d: Deadline) => (d.timed ? [d.at - DAY, d.at - 2 * HOUR] : [nine(d.at, -1), nine(d.at)]);
 const passed = (d: Deadline, now: number) => nudgeTimes(d).filter((t) => t <= now).length;
+const keyOf = (what: string, at: number) => id(what.toLowerCase() + dayKey(at));
 export function addDeadline(s: Store, what: string, at: number, timed: boolean, now: number, src?: string): Deadline | null {
-  const key = id(what.toLowerCase() + dayKey(at));
-  const old = s.deadlines.find((d) => d.id === key);
+  const base = keyOf(what, at), old = s.deadlines.find((d) => keyOf(d.what, d.at) === base); // by what it says now: a calendar file can have moved it since it got its id
   if (old) { if (!src) { old.at = at; old.timed = timed; delete old.done; old.nudged = passed(old, now); return old; } return null; } // said again: updated; imported again: left alone
   if (s.deadlines.length >= MAX_DEADLINES) return null;
+  let key = base;
+  for (let i = 2; s.deadlines.some((d) => d.id === key); i++) key = `${base}-${i}`;
   const d: Deadline = { id: key, what, at, timed, nudged: 0, ...(src ? { src } : {}) };
   d.nudged = passed(d, now); // what is already past does not nag at once
   s.deadlines.push(d);
@@ -315,7 +317,7 @@ export function toIcs(list: Deadline[], now: number): string {
 export type IcsEvent = { uid: string; what: string; at: number; timed: boolean };
 const offsetAt = (zone: string, t: number) => { // minutes the zone is ahead of UTC at the instant t
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }).formatToParts(t).map((x) => [x.type, Number(x.value)]));
-  return Math.round((Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!) - t) / MIN);
+  return Math.round((Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!) - Math.floor(t / MIN) * MIN) / MIN);
 };
 /** The entries that are one thing at one time. `weekly`: repeating ones, left out (a timetable is not a list of deadlines); `guessed`: times in a zone nobody knows, read as this computer's. */
 export function parseIcs(text: string): { events: IcsEvent[]; weekly: number; guessed: number } | null {
@@ -325,10 +327,10 @@ export function parseIcs(text: string): { events: IcsEvent[]; weekly: number; gu
   const when = (f: { v: string; par: string }): { at: number; timed: boolean } | null => {
     const m = f.v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/);
     if (!m) return null;
-    const [y, mo, d, h, mi] = [1, 2, 3, 4, 5].map((i) => Number(m[i] ?? 0)) as [number, number, number, number, number];
-    if (mo < 1 || mo > 12 || d < 1 || d > new Date(y, mo, 0).getDate() || h > 23 || mi > 59) return null;
+    const [y, mo, d, h, mi, sec] = [1, 2, 3, 4, 5, 6].map((i) => Number(m[i] ?? 0)) as [number, number, number, number, number, number];
+    if (mo < 1 || mo > 12 || d < 1 || d > new Date(y, mo, 0).getDate() || h > 23 || mi > 59 || sec > 60) return null;
     if (!m[4]) return { at: new Date(y, mo - 1, d, 23, 59).getTime(), timed: false }; // a whole day: its end, like a typed date
-    const utc = Date.UTC(y, mo - 1, d, h, mi), id = f.par.match(/;TZID=(?:"([^"]+)"|([^;:]+))/i), tz = id?.[1] ?? id?.[2];
+    const utc = Date.UTC(y, mo - 1, d, h, mi, sec), id = f.par.match(/;TZID=(?:"([^"]+)"|([^;:]+))/i), tz = id?.[1] ?? id?.[2];
     if (m[7]) return { at: utc, timed: true };
     if (tz) {
       try { const first = utc - offsetAt(tz, utc) * MIN; return { at: utc - offsetAt(tz, first) * MIN, timed: true }; } catch {} // twice: the first try can be on the other side of a clock change
@@ -336,7 +338,7 @@ export function parseIcs(text: string): { events: IcsEvent[]; weekly: number; gu
       if (only?.size === 1) return { at: utc - [...only][0]! * MIN, timed: true };
       guessed++;
     }
-    return { at: new Date(y, mo - 1, d, h, mi).getTime(), timed: true };
+    return { at: new Date(y, mo - 1, d, h, mi, sec).getTime(), timed: true };
   };
   for (const l of lines) {
     const m = l.match(/^([A-Za-z-]+)((?:;[^:;"=]+=(?:"[^"]*"|[^:;"]*))*):(.*)$/);
@@ -362,12 +364,12 @@ export function parseIcs(text: string): { events: IcsEvent[]; weekly: number; gu
 }
 /** What an import would do: new ones, and ones from an earlier import whose day, time or name changed. Past, known and own exported entries are left alone. */
 export function planIcs(s: Store, events: IcsEvent[], now: number): { add: IcsEvent[]; move: { d: Deadline; to: IcsEvent }[] } {
-  const add: IcsEvent[] = [], move: { d: Deadline; to: IcsEvent }[] = [], seen = new Set(s.deadlines.map((d) => d.id)), byUid = new Map(s.deadlines.filter((d) => d.uid).map((d) => [d.uid!, d]));
+  const add: IcsEvent[] = [], move: { d: Deadline; to: IcsEvent }[] = [], seen = new Set(s.deadlines.map((d) => keyOf(d.what, d.at))), ids = new Set(s.deadlines.map((d) => d.id)), byUid = new Map(s.deadlines.filter((d) => d.uid).map((d) => [d.uid!, d]));
   for (const e of [...events].sort((a, b) => a.at - b.at)) {
     const old = e.uid ? byUid.get(e.uid) : undefined;
     if (old) { if (!old.done && e.at > now && (old.at !== e.at || old.what !== e.what || old.timed !== e.timed) && !move.some((x) => x.d === old)) move.push({ d: old, to: e }); continue; }
-    const key = id(e.what.toLowerCase() + dayKey(e.at));
-    if (e.at <= now || seen.has(key) || seen.has(e.uid.replace(/@dom-companion$/, ""))) continue;
+    const key = keyOf(e.what, e.at);
+    if (e.at <= now || seen.has(key) || (e.uid.endsWith("@dom-companion") && ids.has(e.uid.slice(0, -14)))) continue;
     seen.add(key);
     add.push(e);
   }
