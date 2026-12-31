@@ -74,7 +74,8 @@ jobs:
           test "$(cat "$A/.version")" = "$(printf %.7s "$SHA")"
           test ! -e "$HOME/.clawd/staging"
           grep -q "$A/electron/scripts/companion.sh" "$HOME/.local/share/applications/dom.desktop"
-          sh "$A/electron/scripts/headless.sh" sh "$A/electron/scripts/companion.sh" --remote-debugging-port=9377 # the launcher the app grid uses > /tmp/dom.log 2>&1 &
+          # through companion.sh, the launcher the app grid uses
+          sh "$A/electron/scripts/headless.sh" sh "$A/electron/scripts/companion.sh" --remote-debugging-port=9377 > /tmp/dom.log 2>&1 &
           for i in $(seq 1 60); do curl -s http://127.0.0.1:9377/json | grep -q 'mascot/setup.html' && echo "Settings opened" && exit 0; sleep 0.5; done
           cat /tmp/dom.log; exit 1
       - name: A failed update leaves the working Dom alone, a good one replaces it

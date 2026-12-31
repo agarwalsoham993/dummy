@@ -8,8 +8,8 @@ Short version: Dom has no account, no server of its own and no tracking. What yo
 |---|---|---|
 | ask a question | the question and the last turns of the chat, with the personal details from your details file replaced by placeholders | the provider that answers |
 | have a long chat and a Gemini key | the older turns, to be shortened into a summary, details replaced | Google (Gemini) |
-| ask about yourself, with **Use my notes** on | the matching paragraphs of your notes, details replaced | the same |
-| click the screenshot button, or approve Control screen | a picture of your screen, **as it is** | the same |
+| ask about yourself, with **Use my notes** on | the matching paragraphs of your notes, details replaced | the provider that answers |
+| click the screenshot button, or approve Control screen | a picture of your screen, **as it is** | the provider that answers |
 | ask Dom to fill in a web page | the page's title and the names of its fields and buttons, details replaced | the provider that answers |
 | approve what it fills in | **your real details**, typed into that page | that website |
 | send **Feedback** in words, or a thumbs-down | your note, the last turns, recent event lines and the settings without keys; details replaced | Gemini if you have a key, else the provider that answers |

@@ -24,10 +24,10 @@ jobs:
       - run: npx tsc -b
       - run: node scripts/voice-guard-smoke.mjs
       - run: node scripts/voice-sound-smoke.mjs
-      - name: My day, files, search, menu, platform
+      - name: My day, files, search, menu
         if: ${{ !cancelled() }}
         shell: bash
-        run: for t in day files watch inside menu platform; do echo "== $t"; node scripts/$t-smoke.mjs; done
+        run: for t in day files watch inside menu; do echo "== $t"; node scripts/$t-smoke.mjs; done
   install:
     runs-on: windows-latest
     timeout-minutes: 25

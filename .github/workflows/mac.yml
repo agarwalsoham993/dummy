@@ -28,8 +28,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Have this throwaway Mac build its Spotlight index in the background (used by the last step)
-        run: sudo mdutil -i on /System/Volumes/Data; sudo mdutil -E /System/Volumes/Data
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node node_modules/electron/install.js
       - run: npm run build
@@ -114,6 +112,7 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: |
+          sudo mdutil -i on /System/Volumes/Data; sudo mdutil -E /System/Volumes/Data # this throwaway Mac has not built its index yet
           REAL_INDEX=1 node scripts/inside-smoke.mjs
   install:
     # A new MacBook: no Homebrew, no developer tools (so git and python3 are only stubs), and the one line from the README.

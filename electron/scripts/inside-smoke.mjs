@@ -51,10 +51,10 @@ if (process.env.REAL_INDEX) { // the system's own index, on a throwaway machine 
   else {
     const docs = join(homedir(), "Documents", "dom-index-test"), word = "zygomorph" + process.pid; mkdirSync(join(docs, "Confidential"), { recursive: true });
     const open = join(docs, "open (1) ü.txt"); writeFileSync(open, `a line about ${word} here`); writeFileSync(join(docs, "Confidential", "closed.txt"), `a line about ${word} here`);
-    if (process.platform === "darwin") await sh("mdimport", [docs]).catch(() => {});
     const q = I.parseInside(`find documents that mention ${word}`); let hits = [];
     try {
-      for (let i = 0; i < 90 && !hits?.length; i++) { hits = await I.findInside(q, process.platform, homedir(), sh); if (!hits?.length) await new Promise((r) => setTimeout(r, 2000)); }
+      for (let i = 0; i < 90 && !hits?.length; i++) {
+        if (process.platform === "darwin" && i % 10 === 0) await sh("mdimport", [docs]).catch(() => {}); hits = await I.findInside(q, process.platform, homedir(), sh); if (!hits?.length) await new Promise((r) => setTimeout(r, 2000)); }
       if (process.platform === "darwin") console.log("spotlight itself answers:", JSON.stringify((await sh("mdfind", ["-onlyin", homedir(), I.spotlight(q.words)])).trim().split("\n").map((l) => l.slice(homedir().length))));
       // an index that has not even learned the file's name yet is a machine still busy indexing: it proves nothing either way
       const known = process.platform !== "darwin" || (await sh("mdfind", ["-onlyin", homedir(), 'kMDItemFSName == "open (1)*"'])).includes("dom-index-test");
