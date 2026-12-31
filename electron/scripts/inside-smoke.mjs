@@ -18,7 +18,7 @@ assert.equal(parseFind("find the pdf about thermodynamics from last week", now).
 for (const s of ['find the pdf that mentions x" } ; DROP ALL ; { "y', "find the pdf that mentions kalman\\\" || kMDItemFSName == \"*", "search my documents for a* OR b^ (c)"]) {
   const f = I.parseInside(s, now); if (!f) continue;
   assert.ok(f.words.every((w) => /^[\p{L}\p{N}]+$/u.test(w)), JSON.stringify(f.words));
-  assert.equal(I.sparql(f.words).split('"').length, 5); assert.equal(I.spotlight(f.words).split('"').length, 1 + 2 * f.words.length);
+  assert.equal(I.sparql({ ...f, exts: [], from: 0, to: Infinity }).split('"').length, 5); assert.equal(I.spotlight(f.words).split('"').length, 1 + 2 * f.words.length);
 }
 
 const home = realpathSync(mkdtempSync(join(tmpdir(), "inside-"))), put = (rel, days = 0) => { const p = join(home, rel); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, "kalman"); utimesSync(p, (now - days * 864e5) / 1e3, (now - days * 864e5) / 1e3); return p; };
@@ -44,4 +44,20 @@ for (const s of ["check yourself", "/check", "Is everything working?", "are you 
 for (const s of ["check yourself for errors in this essay", "is everything working in my code", "check"]) assert.ok(!isCheck(s), s);
 const said = sayCheck([{ ok: true, what: "Python" }, { ok: false, what: "keys", fix: "unlock it" }, { ok: null, what: "notes", fix: "not set" }]);
 assert.ok(said.startsWith("### 1 thing needs attention\n- **keys**: unlock it") && said.includes("- notes: not set") && said.endsWith("**Working:** Python.")); assert.ok(sayCheck([{ ok: true, what: "x" }]).startsWith("### Everything"));
+if (process.env.REAL_INDEX) { // the system's own index, on a throwaway machine only: it writes into the real Documents folder
+  const { execFile } = await import("node:child_process"), { homedir } = await import("node:os");
+  const sh = (c, a) => new Promise((r, no) => execFile(c, a, { timeout: 8000, maxBuffer: 8e6 }, (e, o) => (e ? no(e) : r(String(o)))));
+  if (!(await I.hasIndex(process.platform, sh))) console.log("REAL INDEX: skipped, this machine keeps none");
+  else {
+    const docs = join(homedir(), "Documents", "dom-index-test"), word = "zygomorph" + process.pid; mkdirSync(join(docs, "Confidential"), { recursive: true });
+    const open = join(docs, "open (1) ü.txt"); writeFileSync(open, `a line about ${word} here`); writeFileSync(join(docs, "Confidential", "closed.txt"), `a line about ${word} here`);
+    if (process.platform === "darwin") await sh("mdimport", [docs]).catch(() => {});
+    const q = I.parseInside(`find documents that mention ${word}`); let hits = [];
+    try {
+      for (let i = 0; i < 45 && !hits?.length; i++) { hits = await I.findInside(q, process.platform, homedir(), sh); if (!hits?.length) await new Promise((r) => setTimeout(r, 2000)); }
+      if (process.platform === "darwin") console.log("spotlight itself answers:", JSON.stringify((await sh("mdfind", ["-onlyin", homedir(), I.spotlight(q.words)])).trim().split("\n").map((l) => l.slice(homedir().length))));
+      assert.deepEqual(names(hits).map((x) => x.normalize("NFC")), [realpathSync(open).normalize("NFC")]); console.log("REAL INDEX: found by its text, the Confidential one left out");
+    } finally { rmSync(docs, { recursive: true, force: true }); }
+  }
+}
 console.log("inside ok");

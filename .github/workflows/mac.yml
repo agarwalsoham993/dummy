@@ -38,6 +38,12 @@ jobs:
           python3 -B ../pii/batch.py selftest
           node scripts/platform-smoke.mjs
           node scripts/batch-smoke.mjs
+      - name: Search inside documents with this Mac's own Spotlight (says "skipped" when the machine keeps no index)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          mdutil -s / || true
+          REAL_INDEX=1 node scripts/inside-smoke.mjs
       - name: CLI sandbox (sandbox-exec - a fake CLI writes inside its home, is refused outside, cannot read your home)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
@@ -148,7 +154,8 @@ jobs:
           test -f "$B/Contents/Resources/clawd.icns"
           codesign --verify --deep "$B" && echo "signature ok"
           test "$(cat "$HOME/.clawd/app/.version")" = "$(printf %.7s "$SHA")" && echo "version ok"
-          test ! -e "$HOME/.clawd/staging" && test ! -e "$HOME/.clawd/listener.log"
+          test ! -e "$HOME/.clawd/staging"
+          test ! -e "$HOME/.clawd/listener.log"
       - name: It starts and stays up
         run: |
           sleep 10
@@ -196,12 +203,16 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           sig() { codesign -dvvv "$HOME/Applications/Dom.app" 2>&1 | sed -n 's/^CDHash=//p'; }
-          A="$(pgrep -f "^$HOME/Applications/Dom.app/Contents/MacOS/")"; H="$(sig)"; test -n "$A" && test -n "$H"
+          A="$(pgrep -f "^$HOME/Applications/Dom.app/Contents/MacOS/")"; H="$(sig)"
+          test -n "$A"
+          test -n "$H"
           time sh /tmp/fresh.sh "curl -fsSL $RAW | CLAWD_REF=$SHA sh"
           sleep 8
           B="$(pgrep -f "^$HOME/Applications/Dom.app/Contents/MacOS/")"
           echo "process $A -> $B; signature $H -> $(sig)"
-          test -n "$B" && test "$A" != "$B" && test "$H" = "$(sig)"
+          test -n "$B"
+          test "$A" != "$B"
+          test "$H" = "$(sig)"
           test -f "$HOME/Library/Application Support/desktop-companion/companion.json"
       - name: The exact line from the README
         if: ${{ !cancelled() && github.ref_name == 'mac' }}
@@ -213,10 +224,12 @@ jobs:
         run: |
           mkdir -p "$HOME/.local/share/claude-companion/chats" "$HOME/.cache/claude-companion"
           sh install.sh --uninstall
-          test ! -e "$HOME/Applications/Dom.app" && test ! -e "$HOME/.clawd"
+          test ! -e "$HOME/Applications/Dom.app"
+          test ! -e "$HOME/.clawd"
           if pgrep -f "^$HOME/Applications/Dom.app/Contents/MacOS/"; then echo "still running"; exit 1; fi
           test -d "$HOME/.local/share/claude-companion"
           sh install.sh --purge
-          test ! -e "$HOME/.local/share/claude-companion" && test ! -e "$HOME/.cache/claude-companion"
+          test ! -e "$HOME/.local/share/claude-companion"
+          test ! -e "$HOME/.cache/claude-companion"
           test ! -e "$HOME/Library/Application Support/desktop-companion"
           echo "clean"

@@ -111,12 +111,13 @@ export function dayEngine(h: Hooks) {
         const list = D.open(s).filter((d) => d.at > t), dir = h.downloads?.();
         if (!list.length) return { say: "There are no upcoming deadlines to export. Add one like this: *essay due friday 5pm*." };
         if (!dir) return null;
-        mkdirSync(dir, { recursive: true });
+        const no = { say: "I could not write into your Downloads folder." };
+        try { mkdirSync(dir, { recursive: true }); } catch { return no; }
         for (let i = 0; i < 100; i++) try {
           const path = join(dir, `dom-deadlines${i ? ` (${i})` : ""}.ics`);
           writeFileSync(path, D.toIcs(list, t), { flag: "wx" }); // a new file, never over another one
           return { file: path, say: `${plural(list.length, "deadline")} saved as a calendar file in your Downloads folder. Click it below to add ${list.length === 1 ? "it" : "them"} to your calendar, or send it to your phone and open it there.\n\nExport again after changes: most calendars then update the same entries instead of doubling them.` };
-        } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") return { say: "I could not write into your Downloads folder." }; }
+        } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") return no; }
         return { say: "There are already a hundred of these files in Downloads. Delete the old ones first." };
       }
       case "add": {

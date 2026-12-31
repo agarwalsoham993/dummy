@@ -15,6 +15,10 @@ const conf = mac ? join(home, "Library", "Application Support", "desktop-compani
 mkdirSync(conf, { recursive: true });
 writeFileSync(join(conf, "companion.json"), JSON.stringify({ backend: "multi", providers: [], useNotes: false, vault: join(home, "none"), water: false, roam: false, reactClaude: false }));
 const env = { ...process.env, HOME: home, CFFIXED_USER_HOME: home, /* what macOS itself calls home */ XDG_CONFIG_HOME: "", XDG_DATA_HOME: "", XDG_CACHE_HOME: "", COMPANION_DATA_DIR: data, COMPANION_TEST_SHIFT: String(2 * 3600e3) };
+if (!mac) { // a stand-in for GNOME's index: the real one belongs to the person at this computer, and a throwaway home does not hide it
+  const bin = join(home, "bin"); mkdirSync(bin); env.PATH = bin + ":" + env.PATH;
+  writeFileSync(join(bin, "tinysparql"), `#!/bin/sh\necho Results:\necho "  file://${home}/Documents/Kalman%20filter%20notes.pdf"\necho "  file://${home}/Documents/Confidential/private.pdf"\n`, { mode: 0o755 });
+}
 const app = spawn("sh", [join(here, "headless.sh"), join(here, "..", "node_modules", ".bin", "electron"), `--remote-debugging-port=${port}`, "--no-sandbox", join(here, "..", "dist", "companion.js")],
   { env, stdio: ["ignore", "pipe", "pipe"], detached: true });
 let out = ""; for (const s of [app.stdout, app.stderr]) s.on("data", (c) => (out = (out + c).slice(-6000)));
@@ -47,7 +51,7 @@ try {
   check("the real panel opens with the day strip", (await p.js(`document.getElementById('day-strip').textContent`)).includes("Focus 25"));
   await p.js(`input.focus(); input.value = "/"; input.dispatchEvent(new Event("input", { bubbles: true }))`); await wait(400); await p.shot("8-menu");
   check("typing / opens the command menu", (await p.js(`document.querySelectorAll('.menu-item').length`)) === 7);
-  const say = async (text) => { await p.js(`input.value = ${JSON.stringify(text)}; form.requestSubmit()`); for (let i = 0; i < 40; i++) { await wait(100); if (!(await p.js("busy"))) break; } await wait(700); return p.js(`bubble.innerText`); };
+  const say = async (text) => { await p.js(`input.value = ${JSON.stringify(text)}; form.requestSubmit()`); for (let i = 0; i < 200; i++) { await wait(100); if (!(await p.js("busy"))) break; } await wait(700); return p.js(`bubble.innerText`); };
   const a = await say("essay due in 3 days");
   check("a deadline is noted by the real main process", /Noted: essay, due \w+ \d+ \w+ \d{4}/.test(a), a);
   check("a card is saved", (await say("card: What is Kp? = The proportional gain")).includes("Card saved"));
@@ -85,6 +89,18 @@ try {
   check("tidy shows what it would do first; No moves nothing", no[0].includes("Documents: 1") && no[1].includes("Left as it is") && existsSync(join(home, "Downloads", "fresh.pdf")), JSON.stringify(no));
   const yes = await tidy("act-yes");
   check("Yes moves it, and undo tidy puts it back", yes[1].includes("Moved 1 file") && existsSync(join(home, "Downloads", "Documents", "fresh.pdf")) && (await say("undo tidy")).includes("Put 1 file back") && existsSync(join(home, "Downloads", "fresh.pdf")), JSON.stringify(yes));
+  // inside documents, the calendar file, the week, the self-check: through the real main process
+  if (!mac) {
+    mkdirSync(join(home, "Documents", "Confidential")); writeFileSync(join(home, "Documents", "Confidential", "private.pdf"), "x");
+    const ins = await say("find the pdf that mentions Riccati"), chips = await p.js(`document.getElementById('files').innerText`);
+    check("a document is found by its text, a Confidential one is not shown", ins.includes("Kalman filter notes.pdf") && chips.includes("Kalman") && !(ins + chips).includes("private"), ins + chips);
+  }
+  const ics = await say("export my deadlines"), icsFile = join(home, "Downloads", "dom-deadlines.ics");
+  check("deadlines are saved as a calendar file and offered as a chip", ics.startsWith("1 deadline saved") && existsSync(icsFile) && readFileSync(icsFile, "utf8").includes("SUMMARY:Due: essay") && (await p.js(`document.getElementById('files').innerText`)).includes("dom-deadlines.ics"), ics);
+  const week = await say("how was my week?");
+  check("the week in review counts the card and names what is due", week.includes("1 review") && week.includes("essay"), week);
+  const self = await say("check yourself"); await p.shot("9-check");
+  check("the self-check runs, names the missing provider and gives the version", self.includes("No AI provider is set up") && /Python, which runs Dom.s brain/.test(self) && self.includes("Electron "), self);
   // watch: a real program of this user, found through the real ps, and noticed when it ends
   const job = join(home, "dom-e2e-job.sh"); writeFileSync(job, "#!/bin/sh\nsleep 6\n", { mode: 0o755 });
   const child = spawn(job, [], { stdio: "ignore" }); await wait(300);

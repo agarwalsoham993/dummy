@@ -132,6 +132,7 @@ const say = async (o, text, last) => o.e.command(D.parseDay(text, o.clock), last
   assert.ok(whole.includes("SUMMARY:Due: essay\\, part 2\\; draft") && whole.includes("DTSTART:" + new Date(at(2026, 11, 25, 17)).toISOString().replace(/[-:]|\.000/g, "")));
   assert.ok(whole.includes("DTSTART;VALUE=DATE:20270112") && whole.includes("DTEND;VALUE=DATE:20270113") && whole.includes("Prüfung über Regelungstechnik und Zustandsraumdarstellung mit Beobachter"));
   const uid = (t) => [...t.matchAll(/UID:(\S+)/g)].map((m) => m[1]); assert.equal(new Set(uid(text)).size, 2); o.clock += 6e4; assert.deepEqual(uid(readFileSync((await say(o, "calendar file")).file, "utf8")), uid(text));
+  const inTheWay = join(dir, "a-file"); writeFileSync(inTheWay, "x"); o.hooks.downloads = () => inTheWay; assert.match((await say(o, "calendar file")).say, /could not write/);
   await o.e.stop();
 }
 { // the week: the last 7 days next to the 7 before

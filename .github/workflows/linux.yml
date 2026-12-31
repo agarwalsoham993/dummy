@@ -81,10 +81,12 @@ jobs:
         run: |
           A="$HOME/.clawd/app"; echo mark > "$A/mark"
           if curl -fsSL "$RAW" | CLAWD_REF=no-such-branch sh; then echo "should have failed"; exit 1; fi
-          test -f "$A/mark" && test -f "$A/electron/dist/companion.js"
+          test -f "$A/mark"
+          test -f "$A/electron/dist/companion.js"
           curl -fsSL "$RAW" | CLAWD_REF=$SHA sh | tee /tmp/up.log
           grep -q "still running the old version" /tmp/up.log
-          test ! -e "$A/mark" && test -f "$A/electron/dist/companion.js"
+          test ! -e "$A/mark"
+          test -f "$A/electron/dist/companion.js"
       - name: Purge removes everything
         run: |
           pkill -f "$HOME/.clawd/app/electron/dist/companion.js" || true; sleep 2

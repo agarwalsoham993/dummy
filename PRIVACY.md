@@ -14,11 +14,11 @@ Short version: Dom has no account, no server of its own and no tracking. What yo
 | type `watch https://...` | an ordinary visit to that page every 15 minutes, without your sign-in | that site |
 | install or update | downloads | GitHub, npm, and on a Mac nodejs.org; pypi.org and alphacephei.com for the speech recogniser |
 
-Free AI tiers may use what you send to improve their products. Read your provider's terms. With only **Ollama** switched on, questions never leave the computer.
+Free AI tiers may use what you send to improve their products. Read your provider's terms. With only **Ollama** switched on, typed questions never leave the computer; spoken ones still go to Google to be turned into text.
 
 ## What never leaves
 
-Your details file, your saved keys (each goes only to its own provider), your chats, deadlines, flashcards and usage counts, the listening for Dom's name, and every search for your files, by name or by content. Files under a folder called `Confidential` are never opened, listed or offered.
+Your details file, your saved keys (each goes only to its own provider), the chat history as a whole (a question takes only the last turns with it, see above), your deadlines, flashcards and usage counts, the listening for Dom's name, and every search for your files, by name or by content. Files under a folder called `Confidential` are never opened, listed or offered.
 
 ## Where it is kept, and how to delete it
 

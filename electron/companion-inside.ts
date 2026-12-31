@@ -27,14 +27,18 @@ export function parseInside(raw: string, now = Date.now()): Inside | null {
 }
 
 /** The question in SPARQL. The words are letters and digits only (parseInside), so they cannot leave the quotes. */
-export const sparql = (words: string[]) => `SELECT ?url WHERE { GRAPH tracker:Documents { ?doc fts:match "${words.join(" ")}" ; nie:isStoredAs ?url } . GRAPH tracker:FileSystem { ?url nfo:fileLastModified ?at } FILTER(!CONTAINS(LCASE(STR(?url)), "/confidential/")) } ORDER BY DESC(?at) LIMIT 2000`;
+export const sparql = ({ words, exts, from, to }: Inside) => {
+  const day = (op: string, at: number) => (at > 0 && Number.isFinite(at) ? ` FILTER(?at ${op} "${new Date(at).toISOString()}"^^xsd:dateTime)` : "");
+  const kind = exts.length ? ` FILTER(REGEX(LCASE(STR(?url)), "[.](${exts.join("|")})$"))` : ""; // here and not only afterwards, so the limit counts files that fit
+  return `SELECT ?url WHERE { GRAPH tracker:Documents { ?doc fts:match "${words.join(" ")}" ; nie:isStoredAs ?url } . GRAPH tracker:FileSystem { ?url nfo:fileLastModified ?at } FILTER(!CONTAINS(LCASE(STR(?url)), "/confidential/"))${kind}${day(">=", from)}${day("<", to)} } ORDER BY DESC(?at) LIMIT 2000`;
+};
 export const spotlight = (words: string[]) => words.map((w) => `kMDItemTextContent == "${w}*"cdw`).join(" && ");
 
 async function ask(f: Inside, os: OS, home: string, run: Run): Promise<string[] | null> {
   if (os === "darwin") return (await run("mdfind", ["-0", "-onlyin", home, spotlight(f.words)])).split("\0").filter(Boolean);
   if (os !== "linux") return null;
   for (const [cmd, service] of [["tinysparql", "org.freedesktop.LocalSearch3"], ["tracker3", "org.freedesktop.Tracker3.Miner.Files"]] as const) try {
-    const out = await run(cmd, [cmd === "tracker3" ? "sparql" : "query", "--dbus-service=" + service, "--query=" + sparql(f.words)]);
+    const out = await run(cmd, [cmd === "tracker3" ? "sparql" : "query", "--dbus-service=" + service, "--query=" + sparql(f)]);
     return [...out.matchAll(/file:\/\/\/\S+/g)].map((m) => { try { return fileURLToPath(m[0]); } catch { return ""; } }).filter(Boolean);
   } catch {} // not this desktop's index: try the older name
   return null;
