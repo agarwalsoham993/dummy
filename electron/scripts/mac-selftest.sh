@@ -39,7 +39,7 @@ cat <<'LIST'
  [ ] First screenshot asks for Screen Recording; first Speak asks for Microphone; Screen Recording works after quitting and reopening Dom, Microphone at once
  [ ] Say the name with music playing: it is ignored. Say it quietly: Dom listens, and the words wait for Enter
  [ ] Start at login: restart the Mac, Dom is in the menu bar and not in the Dock
- [ ] VoiceOver (Cmd+F5): Tab through Setup, the chat panel and the dashboard; every control is spoken with a name
+ [ ] VoiceOver (Cmd+F5): Tab through Setup, the chat panel and the dashboard; it makes sense by ear (that every control has a name is tested on GitHub's Macs)
  [ ] Cmd+Option+C / V / S / X do their jobs
 LIST
 [ "$fail" = 0 ]

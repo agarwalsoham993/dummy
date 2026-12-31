@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel]
+        os: [macos-15, macos-15-intel] # not macos-latest: that name never got a machine on 31 December 2026 while the exact ones did
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -78,7 +78,7 @@ jobs:
         env:
           MAC_SOUND_REQUIRED: "1"
         run: node scripts/voice-sound-smoke.mjs
-      - name: Real clicks, typing, a shortcut and a scroll into a real window (hosted Macs grant Accessibility to the shell, found with mac-probe.yml)
+      - name: Real clicks, typing, a shortcut and a scroll into a real window (hosted Macs grant Accessibility to the shell)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
         env:
@@ -114,6 +114,17 @@ jobs:
         run: |
           sudo mdutil -i on /System/Volumes/Data; sudo mdutil -E /System/Volumes/Data # this throwaway Mac has not built its index yet
           REAL_INDEX=1 node scripts/inside-smoke.mjs
+      - name: The real microphone path with real sound (a virtual audio cable is the speaker and the microphone; a "video" saying the name is ignored, the same name from nobody else's program is heard)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          brew install --cask blackhole-2ch
+          brew install switchaudio-osx
+          sudo killall coreaudiod || true
+          sleep 5
+          for t in input output; do SwitchAudioSource -t $t -s "BlackHole 2ch"; done
+          osascript -e 'set volume output volume 100' -e 'set volume input volume 100' || true
+          node scripts/mac-mic-e2e.mjs
   install:
     # A new MacBook: no Homebrew, no developer tools (so git and python3 are only stubs), and the one line from the README.
     # Then what a person does with it: open, reopen, update while it runs, a failed update, uninstall, purge.
@@ -128,8 +139,10 @@ jobs:
       SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 2 } # the commit before, for "update yourself"
       - name: Make it like a new Mac (hide the developer tools and Homebrew on this throwaway machine)
         run: |
+          git rev-parse HEAD^ > /tmp/older
           for d in /Applications/Xcode*.app /Library/Developer/CommandLineTools /opt/homebrew /usr/local/Homebrew /usr/local/Cellar /usr/local/bin; do
             if [ -e "$d" ] || [ -L "$d" ]; then sudo mv "$d" "$d.hidden"; fi
           done
@@ -189,6 +202,21 @@ jobs:
         timeout-minutes: 5
         run: |
           for n in "$HOME"/.clawd/runtime/node-*/bin/node; do "$n" electron/scripts/mac-installed-check.mjs; done
+      - name: What VoiceOver reads, and the real microphone prompt answered "Don't Allow" (nothing is granted)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: |
+          mkdir -p shots
+          for n in "$HOME"/.clawd/runtime/node-*/bin/node; do SHOTS="$PWD/shots" "$n" electron/scripts/mac-person-check.mjs; done
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with: { name: "shots-${{ matrix.os }}", path: shots, if-no-files-found: ignore }
+      - name: Dom updates itself ("update yourself", from one commit back to this branch)
+        if: ${{ !cancelled() && github.ref_type == 'branch' }}
+        timeout-minutes: 10
+        run: |
+          pkill -f "^$HOME/Applications/Dom.app/Contents/MacOS/" || true; sleep 3
+          for n in "$HOME"/.clawd/runtime/node-*/bin/node; do CLAWD_REF="$GITHUB_REF_NAME" "$n" electron/scripts/update-e2e.mjs "$(cat /tmp/older)"; done
       - name: A failed update leaves the working Dom alone
         if: ${{ !cancelled() }}
         run: |

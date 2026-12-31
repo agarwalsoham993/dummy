@@ -21,7 +21,8 @@ ipcMain.handle("companion:ask", (_e, q) => new Promise((resolve) => { // the ans
   log.push(["ask", Date.now(), q]);
   finishAnswer = () => resolve({ answer: "Noon.", filled: [], files: [] });
 }));
-ipcMain.handle("companion:mic-access", () => ({ ok: true })); // the microphone permission step (macOS asks; here it is granted)
+let micAnswer = () => ({ ok: true });
+ipcMain.handle("companion:mic-access", () => micAnswer()); // the microphone permission step (macOS asks; here it is granted)
 for (const c of ["companion:act", "companion:batch"]) ipcMain.handle(c, (_e, q) => (log.push(["act", Date.now(), q]), { say: "", done: [], skipped: [] }));
 for (const c of ["companion:history", "companion:chats", "companion:usage"]) ipcMain.handle(c, () => ({ turns: [], chats: [] }));
 const wait = async (what, ms) => { const end = Date.now() + ms; while (Date.now() < end && !log.some((l) => l[0] === what)) await new Promise((r) => setTimeout(r, 200)); };
@@ -42,6 +43,19 @@ async function scenario(name, text, prefs, run) {
 }
 
 app.whenReady().then(async () => {
+  // 0. macOS asks and nobody has answered yet: Dom says so, and goes on once it is allowed
+  {
+    let allow; micAnswer = () => new Promise((r) => (allow = () => r({ ok: true })));
+    const w = new BrowserWindow({ show: false, webPreferences: { preload: join(here, "..", "mascot", "preload.cjs"), sandbox: true } });
+    await w.loadFile(join(here, "..", "mascot", "index.html"));
+    const js = (code) => w.webContents.executeJavaScript(code, true);
+    await js(`document.getElementById("mic").click()`); await new Promise((r) => setTimeout(r, 2200));
+    check("while macOS waits for an answer, Dom says what to do", /choose Allow/.test(await js("bubble.innerText")));
+    check("...and records nothing", !(await js(`document.getElementById("mic").classList.contains("live")`)));
+    allow(); await new Promise((r) => setTimeout(r, 1500));
+    check("after Allow it listens, and says so", (await js(`document.getElementById("mic").classList.contains("live")`)) && /^Listening/.test(await js("bubble.innerText")));
+    w.destroy(); micAnswer = () => ({ ok: true });
+  }
   // 1. default: a spoken question only waits in the box
   await scenario("default", "what time is it", {}, async (w) => {
     await new Promise((r) => setTimeout(r, 4500)); // longer than the old 3 s auto-ask

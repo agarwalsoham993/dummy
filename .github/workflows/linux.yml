@@ -88,6 +88,14 @@ jobs:
           grep -q "still running the old version" /tmp/up.log
           test ! -e "$A/mark"
           test -f "$A/electron/dist/companion.js"
+      - uses: actions/checkout@v4
+        if: ${{ github.event_name != 'pull_request' }}
+        with: { fetch-depth: 2, path: src }
+      - name: Dom updates itself ("update yourself", from one commit back to this branch) and opens again
+        if: ${{ github.event_name != 'pull_request' }}
+        run: |
+          pkill -f "$HOME/.clawd/app/electron/dist/companion.js" || true; sleep 2
+          CLAWD_REF="$GITHUB_REF_NAME" node src/electron/scripts/update-e2e.mjs "$(git -C src rev-parse HEAD^)"
       - name: Purge removes everything
         run: |
           pkill -f "$HOME/.clawd/app/electron/dist/companion.js" || true; sleep 2

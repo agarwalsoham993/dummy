@@ -16,6 +16,7 @@ Short version: Dom has no account, no server of its own and no tracking. What yo
 | speak a request | the recording, **as it is** | Google (Gemini) |
 | run `/batch` on a folder you pick | up to 24,000 characters of each file, details replaced | the provider that answers |
 | type `watch https://...` | an ordinary visit to that page every 15 minutes, without your sign-in | that site |
+| type `check for updates` or `update yourself` | the version you have, to ask what is newer; nothing about you | GitHub |
 | install or update | downloads | GitHub, npm, and on a Mac nodejs.org; pypi.org and alphacephei.com for the speech recogniser |
 
 Free AI tiers may use what you send to improve their products. Read your provider's terms. With only **Ollama** switched on, typed questions never leave the computer; spoken ones still go to Google to be turned into text.

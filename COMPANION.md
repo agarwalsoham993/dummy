@@ -230,6 +230,13 @@ Type `/` in the chat box for a menu of everything Dom does itself; keep typing t
 `help` or `what can you do` lists it all. **`check yourself`** (or `/check`) goes through what Dom needs on this computer (Python, encrypted key storage, a provider, notifications, shortcuts,
 the Mac permissions, the name recogniser, the document index) and says how to fix what is missing. It sends nothing and asks for no permission. Code: `electron/companion-check.ts`. A test (`scripts/menu-smoke.mjs`) checks that every command in that list is really understood.
 
+## Updating Dom from the chat
+
+- **`check for updates`** asks GitHub which version is newest and lists what changed. Dom never asks by itself.
+- **`update yourself`** shows a card with both versions and what will run. After you approve, it runs the installer of exactly that version, closes, and opens again by itself; settings, keys and chats stay. If the
+  installer fails, the version you have keeps running (log: `update.log` in the logs folder). Not on Windows, where you paste the install line again.
+- Code: `electron/companion-update.ts`; tests: `node scripts/update-smoke.mjs`, and `scripts/update-e2e.mjs`, which really updates an installed Dom on the test machines.
+
 ## My day: deadlines, focus, flashcards
 
 Three things that help you get through a day, all kept in one local file (`day.json`, mode 600, next to your chats). No AI and no network, except where noted.
@@ -247,6 +254,8 @@ Type them as they are; anything longer goes to the AI as before.
 - **`my week`**: focus time next to the week before, cards, what you finished, what slipped and what is due in the next 7 days.
 - **`export my deadlines`** saves `dom-deadlines.ics` in Downloads. Click the chip to add them to your calendar, or send the file to your phone. Each deadline keeps its own
   number, so calendars that follow the standard update it when you import a newer file. The reminders are in it too.
+- **`import my calendar`** reads the newest `.ics` file in your Downloads (`import deadlines from moodle` picks one by name): export it from Moodle, Canvas, Google or Outlook first. A card lists what would be added
+  before anything is. Importing a newer file updates what is already there. Entries that repeat are counted and left out. Nothing is sent anywhere.
 - **`today`** (or `where was I`): what is due this week, cards waiting, focus minutes, your last chat and recent file names (from GNOME's own recent list; nothing under a `Confidential` folder).
 - **It feeds itself.** A `/batch` run with **Flashcards** puts its cards in your deck, one with **Deadlines** adds the dates that are still ahead: point it at a course folder once and Dom has the term.
 
@@ -292,13 +301,14 @@ so the chat stays usable; tests: `python3 pii/batch.py selftest` (resume, failur
 
 ## macOS
 
-**How the Mac side is tested without a Mac** (all in `.github/workflows/mac.yml` and `mac-probe.yml`, on GitHub's real Macs): every push runs
+**How the Mac side is tested without a Mac** (all in `.github/workflows/mac.yml`, on GitHub's real Macs): every push runs
 the build, window checks, the helper's real CoreGraphics calls, the sandbox, the install/update/uninstall/purge cycle and the voice
 rules on **both an Apple-silicon and an Intel Mac** (GitHub's Apple-silicon pool is often full; the Intel pool is separate, so a run can
 still prove things when one is unavailable). `test:mac-events` posts a real click, typing, a shortcut and a scroll into a real window and
-checks what arrived (Retina point mapping, scroll direction included); it needs the Accessibility permission, which a hosted Mac may not
-grant: `mac-probe.yml` records what each runner allows (screen, permissions, audio). A **person on a real Mac** is still needed for:
-the permission prompts, the real microphone, a real sign-in and VoiceOver; `sh electron/scripts/mac-selftest.sh` runs
+checks what arrived (Retina point mapping, scroll direction included). Three more things that used to need a person are tested by machine too:
+**the real microphone** (`mac-mic-e2e.mjs`: a virtual audio cable is speaker and microphone, so sound that is played arrives at Dom's real microphone; the name is heard, and ignored when another program plays it),
+**what VoiceOver reads** and **the microphone prompt** (`mac-person-check.mjs`: every control has a name; macOS shows its prompt with Dom's name and reason, the test presses *Don't Allow*, and Dom explains how to allow it; on macOS 15, because GitHub's macOS 26 machines show that prompt to no app at all).
+What no hosted Mac can show: a person pressing *Allow*, a real sign-in of agy, Claude Code or Codex, hearing across a real room, and how VoiceOver sounds. `sh electron/scripts/mac-selftest.sh` runs
 everything that can be checked on that Mac in one go and prints what to do by hand.
 
 The same features as Linux are built for a Mac. The proof machine is GitHub's `macos-latest` runner (`.github/workflows/mac.yml`, jobs `mac` and `install`, on every push).
@@ -509,7 +519,7 @@ alone can never do anything that matters**:
 1. **The name is ignored while this computer is playing sound** (Linux: PulseAudio/PipeWire is playing; checked with
    `pactl`) **or when nobody has touched the keyboard or mouse for 5 minutes**, so a video that says the name, or a call
    that carries on while you are away, is not heard. Switch: Settings → Hands-free → *Ignore the name while…* (on by
-   default). On macOS the audio system's sleep assertion is read with `pmset` (a real Mac played audio with `afplay` and it was noticed, then quiet again: runs 50119231777 and 50120169410; the microphone alone does not count as playing); on Windows only the "away" check applies (nothing cheap tells it whether sound is playing).
+   default). On macOS the audio system's sleep assertion is read with `pmset` (a real Mac played audio with `afplay` and it was noticed, then quiet again: runs 50119231777 and 50120169410; Dom's own listening does not count as playing, also on a headset that is microphone and speaker in one); on Windows only the "away" check applies (nothing cheap tells it whether sound is playing).
    If it never fires, pause the music or use the shortcut instead.
 2. **What was heard only waits in the box.** Press **Enter** to run it, or clear it. A real key press or click is the human step
    that a recording cannot make. This applies to the name *and* to the Speak button.
@@ -524,7 +534,7 @@ button, the tray, the shortcut or `--control`: it says that your whole screen is
 then GNOME's own "Allow remote interaction" dialog, or the Accessibility permission on macOS); every step that can send, submit, pay, share or give
 access gets its own card even after "Approve all", and every click on your screen is shown to you as a cut-out first (see *Permissions*; a plain Return is the one kind you can choose to "Always allow", and Setup takes that back); passwords, card numbers and one-time codes are never typed; screenshots go to the AI only
 when you click the screenshot button or Control looks (never from voice alone); `/batch` is a typed command with a folder you
-choose; Dom opens no network port and never updates itself (an update is you running `install.sh`). **Not covered:** a program
+choose; Dom opens no network port and never updates itself (an update is you running `install.sh`, or approving the card of `update yourself`). **Not covered:** a program
 running as you on this computer can already do what you can, including pressing the shortcut: protect the account, not Dom.
 Tests: `npm run test:voice` (a spoken question, action, slash command and address with the setting on and off) and
 `scripts/voice-guard-smoke.mjs` and `voice-sound-smoke.mjs` (the sound and away checks, against a stand-in `pactl` on Linux and real afplay audio on a Mac; in `npm run test:act`).
@@ -626,9 +636,7 @@ Measured idle on one laptop:
 ## Ideas for later, best first
 
 1. **Answers checked for you**: type your answer in a review and let the model on this computer (Ollama) say what was missing. Needs a local model to stay free and private.
-2. **Bring a calendar in**: read a course calendar (`.ics` from Moodle or the university) into My day.
-3. **Is there a newer Dom?**: `check for updates` asks GitHub, only when you type it.
-4. **Watch a program's result**: start it through Dom (`run train.py and tell me`), so success or failure is known, not only that it ended.
+2. **Watch a program's result**: start it through Dom (`run train.py and tell me`), so success or failure is known, not only that it ended.
 
 ## Limits
 

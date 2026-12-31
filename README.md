@@ -81,7 +81,7 @@ They are all in **System Settings > Privacy & Security**. Dom still asks you bef
 
 ### Update or remove
 
-- **Update:** paste the install line again. Your settings, keys and chats stay. If the update fails, the version you have keeps working.
+- **Update:** type `update yourself` in Dom's chat, or paste the install line again. Your settings, keys and chats stay. If the update fails, the version you have keeps working.
 - **Remove the app, keep your data:**
 
 ```bash

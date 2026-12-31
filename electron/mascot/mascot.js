@@ -938,6 +938,7 @@ $("shot-x").addEventListener("click", () => {
 
 // ---------- voice: record, Gemini writes it down, then it is asked like a typed question ----------
 let recorder = null;
+const MIC_ASKING = "macOS is asking whether Dom may use the microphone: choose Allow in its window.\nNo window? Turn Dom on in System Settings > Privacy & Security > Microphone, then quit and open Dom.";
 let micStarting = false; // reserved before the microphone is asked for: a second click cannot start a second recorder
 micBtn.addEventListener("click", async () => {
   if (micStarting || (busy && !recorder)) return;
@@ -945,7 +946,10 @@ micBtn.addEventListener("click", async () => {
   if (recorder) return recorder.stop();
   micStarting = true;
   let stream;
+  const asking = setTimeout(() => say(MIC_ASKING), 1500); // still no answer: say what Dom is waiting for, a dead button explains nothing
   const acc = await window.companion.micAccess().catch(() => ({})); // macOS: ask once, or say how to allow it
+  clearTimeout(asking);
+  if (acc?.ok && bubble.textContent === MIC_ASKING) say("Listening. Click the microphone again to stop.");
   if (acc?.error) { micStarting = false; say(acc.error, "error"); return wakeEnd(); }
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });

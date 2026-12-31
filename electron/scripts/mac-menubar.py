@@ -1,5 +1,7 @@
-"""Test helper: click an app's menu-bar icon and then one item of the menu it opens, with real mouse clicks.
-mac-menubar.py <pid> <item title>    prints the menu's titles as JSON; exit 1 and a reason when the icon, menu or item is not there.
+"""Test helper: what a Mac says about an app's windows and menu-bar icon, and real mouse clicks on them.
+mac-menubar.py <pid> <item title>       clicks the menu-bar icon, then that item of its menu; prints the menu's titles as JSON; exit 1 and a reason when the icon, menu or item is not there
+mac-menubar.py <pid> --names            every control of every window as JSON [[window, role, name], ...]: the names VoiceOver reads
+mac-menubar.py <pid> --press <button>   clicks the button with that title in one of its windows; prints the windows' texts
 macOS says where things are (Accessibility); the clicks are ordinary ones at those places. Needs the Accessibility permission."""
 import ctypes as C
 import json
@@ -58,9 +60,46 @@ def click(mac, el):
         time.sleep(0.15)
 
 
+CONTROLS = {"AXButton", "AXTextField", "AXTextArea", "AXCheckBox", "AXPopUpButton", "AXRadioButton", "AXLink", "AXSlider", "AXMenuButton", "AXComboBox", "AXDisclosureTriangle"}
+FRAME = {"AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"}  # macOS's own window buttons
+
+
+def walk(el, depth=60):
+    yield el
+    for c in children(el) if depth else []:
+        yield from walk(c, depth - 1)
+
+
+def name(el):  # as VoiceOver takes it: its own title, then its description, then the label that points at it
+    label = attr(el, "AXTitleUIElement")
+    return text(el, "AXTitle") or text(el, "AXDescription") or (label and (text(label, "AXValue") or text(label, "AXTitle"))) or ""
+
+
+def windows(app):
+    a = attr(app, "AXWindows")
+    return [cf.CFArrayGetValueAtIndex(a, i) for i in range(cf.CFArrayGetCount(a))] if a else []
+
+
 mac, why = m.connect()
 if not mac:
     sys.exit(why)
+if sys.argv[2] in ("--names", "--press"):
+    app = ax.AXUIElementCreateApplication(int(sys.argv[1]))
+    ax.AXUIElementSetMessagingTimeout(app, 5.0)
+    if sys.argv[2] == "--press":
+        els = [e for w in windows(app) for e in walk(w, 12)]
+        print(json.dumps([t for e in els for t in [text(e, "AXValue") or text(e, "AXTitle")] if t]))
+        hit = next((e for e in els if text(e, "AXRole") == "AXButton" and name(e).replace("\u2019", "'") == sys.argv[3]), None)
+        if not hit:
+            sys.exit("no such button")
+        click(mac, hit)
+        sys.exit(0)
+    # Chromium builds this tree only when asked; VoiceOver asks by itself, this is the documented way for others (Electron)
+    ax.AXUIElementSetAttributeValue.argtypes = [vp, vp, vp]
+    ax.AXUIElementSetAttributeValue(app, cf.CFStringCreateWithCString(None, b"AXManualAccessibility", UTF8), vp.in_dll(cf, "kCFBooleanTrue"))
+    time.sleep(4)
+    print(json.dumps([[text(w, "AXTitle"), text(e, "AXRole"), name(e)] for w in windows(app) for e in walk(w) if text(e, "AXRole") in CONTROLS and text(e, "AXSubrole") not in FRAME]))
+    sys.exit(0)
 app = ax.AXUIElementCreateApplication(int(sys.argv[1]))
 ax.AXUIElementSetMessagingTimeout(app, 5.0)
 bar = attr(app, "AXExtrasMenuBar")
