@@ -2,7 +2,7 @@
 import { OS, PY, accessPlan, features, listenerHow, shortcutsText, type Access } from "./platform.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, nativeTheme, powerMonitor, globalShortcut, screen, shell, systemPreferences, desktopCapturer, Tray, type NativeImage } from "electron";
 import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statfsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, statfsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { watchClaude } from "./claude-watch.js";
@@ -17,6 +17,7 @@ import { allowedFolder, startBatch, BATCH_TASKS, type BatchTask } from "./compan
 import { doTidy, downloadsDir, findFiles, parseFind, parseTidy, planTidy, sayPlan, undoTidy } from "./companion-files.js";
 import { findInside, hasIndex, parseInside } from "./companion-inside.js";
 import { isCheck, sayCheck, type Line } from "./companion-check.js";
+import { installLine, lookForUpdate, parseUpdate, sayNews, updateCommand } from "./companion-update.js";
 import { parsePs, parseWatch, watcher } from "./companion-watch.js";
 import { dayEngine } from "./companion-day-run.js";
 import { dayFile, parseDay, recentFiles, sayWhen } from "./companion-day.js";
@@ -341,6 +342,7 @@ const day = dayEngine({
   run: sh,
   notify: (title, body) => { new Notification({ title, body }).show(); win?.webContents.send("command", "cheer"); },
   downloads: myDownloads,
+  approve: async (text) => (await askApproval(win, text)) !== "no",
   changed: () => { sendPrefs(); buildMenu(); dashWin?.webContents.send("dash-day"); },
   ask: (prompt) => request({ question: prompt, ephemeral: true, rid: (lastRid = newRid()) }) as Promise<{ answer?: string; error?: string }>,
   extra: () => { // "where was I": the last chat's first words (kept with placeholders) and file names from GNOME's own recent list
@@ -619,7 +621,41 @@ async function checkSelf(): Promise<string> {
   return sayCheck(lines) + `\n\nDom ${appVersion || "(version unknown)"} on ${OS === "darwin" ? "macOS" : OS === "win32" ? "Windows" : "Linux"} ${process.getSystemVersion()}, Electron ${process.versions.electron}.`;
 }
 
+// ---------- "check for updates", "update yourself" (companion-update.ts): only when you type it ----------
+const root = join(import.meta.dirname, "..", ".."); // <install folder>/app, or a checkout
+const installedVersion = () => { try { return readFileSync(join(root, ".version"), "utf8").trim(); } catch { return ""; } }; // written by the installer; read again each time: it may be newer than this running Dom
+let updating = false;
+async function update(kind: "check" | "update"): Promise<string> {
+  if (updating) return "The update is on its way. I close and open again by myself when it is ready.";
+  const canSelf = OS !== "win32" && basename(root) === "app" && Boolean(installedVersion()); // Windows locks a running program's files
+  const news = await lookForUpdate(appVersion, installedVersion() || appVersion, async (url, accept) => {
+    const r = await fetch(url, { headers: { Accept: accept }, signal: AbortSignal.timeout(20_000), redirect: "error" });
+    return { status: r.status, text: (await r.text()).slice(0, 20_000_000) };
+  }).catch((e: Error) => e);
+  writeLog("main", "update", { kind, state: news instanceof Error ? "error" : news.state });
+  if (news instanceof Error) return `I could not ask GitHub: ${news.name === "TimeoutError" ? "no answer in 20 seconds" : news.message}. Check the internet connection, or run the install line yourself:\n\n\`\`\`\n${installLine(OS)}\n\`\`\``;
+  if (kind === "check" || news.state !== "behind" || !canSelf) return sayNews(news, appVersion, OS, canSelf);
+  if ((await askApproval(win, `Update Dom from ${appVersion} to ${news.sha.slice(0, 7)}: download the install script from GitHub and run it. It takes a few minutes; then Dom closes and opens again. Chats, settings and keys stay.`)) === "no") return "Left as it is."; // always asked, in every permission mode
+  if (updating) return "The update is on its way.";
+  updating = true;
+  const c = updateCommand(news.sha, dirname(root)), logFile = join(LOGS_DIR, "update.log");
+  mkdirSync(LOGS_DIR, { recursive: true, mode: 0o700 });
+  const out = openSync(logFile, "w", 0o600);
+  const child = spawn(c.cmd, c.args, { env: { ...process.env, ...c.env }, cwd: homedir(), detached: true, stdio: ["ignore", out, out] }); // on its own: on a Mac the installer closes this Dom
+  closeSync(out);
+  const failed = (why: string) => { updating = false; writeLog("main", "update-failed", { why }); new Notification({ title: "The update did not finish", body: `Your Dom works as before. ${why}`.slice(0, 250) }).show(); };
+  child.on("error", (e) => failed(e.message));
+  child.on("exit", (code) => {
+    if (code === 0 && news.sha.startsWith(installedVersion() || "-")) { app.relaunch(); app.quit(); } // Linux; on a Mac the installer has already opened the new one
+    else failed(readFileSync(logFile, "utf8").trim().split("\n").pop() || `The installer ended with code ${code}.`);
+  });
+  child.unref();
+  return "Updating. You can go on working; I close and open again by myself when it is ready (a few minutes).";
+}
+
 async function tryFiles(text: string): Promise<{ say: string; desc: string; files?: string[] } | null> {
+  const up = parseUpdate(text);
+  if (up) return { say: await update(up), desc: up === "check" ? "Check for updates" : "Update Dom" };
   if (isCheck(text)) { writeLog("main", "check", {}); return { say: await checkSelf(), desc: "Check yourself" }; }
   const inside = parseInside(text); // before the search by name: "the pdf that mentions X" is about its text
   if (inside) {
@@ -823,7 +859,7 @@ listenHooks(
   async () => { // the name was heard
     if (!on || !win || busy) return resumeListening();
     // a name is not proof of a person: a video, a call or another phone can say it. Not while sound is playing or nobody is here.
-    const v = wakeVerdict({ strict: settings.wakeStrict, playing: settings.wakeStrict ? await soundPlaying() : false, idleS: settings.wakeStrict ? powerMonitor.getSystemIdleTime() : 0 });
+    const v = wakeVerdict({ strict: settings.wakeStrict, playing: settings.wakeStrict ? await soundPlaying(app.getAppMetrics().map((p) => p.pid)) : false, idleS: settings.wakeStrict ? powerMonitor.getSystemIdleTime() : 0 });
     if (!v.ok) { writeLog("main", "wake-ignored", { why: v.why }); return resumeListening(); }
     if (!on || !win || busy || !settings.wake) return resumeListening(); // things can change while the sound was checked (wake switched off, asleep)
     win.show(); // focused: Escape (the 3 s cancel) must reach the page, not the app you were in
@@ -1224,7 +1260,7 @@ function registerIpc() {
   // My day in the panel: the strip over an empty chat, and the review cards
   handleMascot("companion:day", () => day.strip());
   handleMascot("companion:quiz", (_event, id: unknown, g: unknown) => (id === undefined ? day.quiz() : day.grade(id, g)));
-  handleMascot("companion:is-command", (_event, text: unknown) => typeof text === "string" && Boolean(isCheck(text) || parseInside(text) || parseDay(text) || parseFind(text) || parseTidy(text) || parseWatch(text) || parseLocal(text, settings.name.split(" ")[0])));
+  handleMascot("companion:is-command", (_event, text: unknown) => typeof text === "string" && Boolean(isCheck(text) || parseUpdate(text) || parseInside(text) || parseDay(text) || parseFind(text) || parseTidy(text) || parseWatch(text) || parseLocal(text, settings.name.split(" ")[0])));
   handleMascot("companion:screenshot", async () => (busy ? { error: "Still thinking." } : takeScreenshot()));
   onMascot("companion:clear-shot", () => (shot = null));
   // an image pasted into the box (Ctrl+V): it becomes the pending screenshot, the same as one from the picker

@@ -1,9 +1,10 @@
 // The running side of My day (companion-day.ts holds the rules): the focus timer, the deadline reminders, and quiet
 // notifications during a focus session. One timer at most, set for the next thing that happens; nothing polls.
 // Everything outside (clock, notifications, system commands) is passed in, so the tests run it with stand-ins.
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as D from "./companion-day.js";
+import { secretPath } from "./companion-files.js";
 import type { OS } from "./platform.js";
 
 export type Hooks = {
@@ -13,7 +14,8 @@ export type Hooks = {
   changed: () => void; // focus started or ended: the mascot and the menu follow
   ask: (prompt: string) => Promise<{ answer?: string; error?: string }>; // one-off question to the brain, nothing saved
   extra?: () => { chat?: string; files?: string[] };
-  downloads?: () => string; // where the calendar file goes
+  downloads?: () => string; // where the calendar file goes, and where one to import is looked for
+  approve?: (text: string) => Promise<boolean>; // the card: nothing is imported without it
 };
 export type Reply = { say: string; quiz?: boolean; file?: string };
 
@@ -119,6 +121,29 @@ export function dayEngine(h: Hooks) {
           return { file: path, say: `${plural(list.length, "deadline")} saved as a calendar file in your Downloads folder. Click it below to add ${list.length === 1 ? "it" : "them"} to your calendar, or send it to your phone and open it there.\n\nExport again after changes: most calendars then update the same entries instead of doubling them.` };
         } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") return no; }
         return { say: "There are already a hundred of these files in Downloads. Delete the old ones first." };
+      }
+      case "import": {
+        const dir = h.downloads?.() ?? "", want = c.name.replace(/\.ics$/, "").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+        let files: { name: string; path: string; t: number }[] = [];
+        try {
+          if (dir && !secretPath(dir)) files = readdirSync(dir).filter((n) => /\.ics$/i.test(n) && want.every((w) => n.toLowerCase().includes(w)) && (want.length || !/^dom-deadlines/.test(n)))
+            .map((name) => ({ name, path: join(dir, name), st: lstatSync(join(dir, name)) })).filter((f) => f.st.isFile() && f.st.size < 5_000_000).map(({ name, path, st }) => ({ name, path, t: st.mtimeMs })).sort((a, b) => b.t - a.t);
+        } catch {}
+        const f = files[0];
+        if (!f) return { say: `I see no ${want.length ? `calendar file with “${c.name}” in its name` : "calendar file (.ics)"} in your Downloads folder. In Moodle: Calendar > Export calendar. Save the file there, then ask again.` };
+        let got: ReturnType<typeof D.parseIcs> = null;
+        try { got = D.parseIcs(readFileSync(f.path, "utf8")); } catch {}
+        const file = f.name.replace(/[*_`[\]<>\u0000-\u001f]/g, " ").slice(0, 80);
+        if (!got) return { say: `${file} is not a calendar file I can read.` };
+        const plan = D.planIcs(s, got.events, t), n = plan.add.length, m = plan.move.length;
+        const left = [got.weekly ? `${plural(got.weekly, "repeating entry").replace("entrys", "entries")} left out: My day keeps deadlines, not a timetable.` : "", got.guessed ? `${plural(got.guessed, "time")} in a time zone I don't know, read as this computer's own.` : ""].filter(Boolean).join(" ");
+        if (!n && !m) return { say: `Nothing new in ${file}: everything in it is past or already in My day.${left ? " " + left : ""}` };
+        const show = [...plan.add.map((e) => `${e.what}: ${D.sayWhen(e.at, e.timed)}`), ...plan.move.map((x) => `${x.d.what}: now ${x.to.what === x.d.what ? "" : x.to.what + ", "}${D.sayWhen(x.to.at, x.to.timed)}`)];
+        const ask = `${n ? `Add ${plural(n, "deadline")}` : ""}${n && m ? " and " : ""}${m ? `${n ? "c" : "C"}hange ${m}` : ""} from ${file}:\n${show.slice(0, 6).join("\n")}${show.length > 6 ? `\n…and ${show.length - 6} more` : ""}${left ? "\n\n" + left : ""}`;
+        if (!h.approve || !(await h.approve(ask))) return { say: "Left as it is." };
+        const now2 = now(), ok = D.applyIcs(s, D.planIcs(s, got.events, now2), now2, "calendar: " + file); // planned again: the list may have changed while the card was open
+        save();
+        return { say: `${plural(ok, "deadline")} from ${file} ${n ? "in My day" : "updated"}. I'll remind you before each. Type *what's due* to see them; importing a newer export later updates them instead of doubling them.` + (ok < n + m ? ` ${n + m - ok} did not fit: the list holds ${D.MAX_DEADLINES}.` : "") };
       }
       case "add": {
         const d = D.addDeadline(s, c.what, c.at, c.timed, t);

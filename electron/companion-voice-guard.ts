@@ -15,11 +15,15 @@ export function parseSinks(text: string): boolean {
   return /^\s*State:\s*RUNNING\s*$/m.test(text);
 }
 
-/** True when `pmset -g assertions` (macOS) shows the audio system holding the Mac awake for playing sound. */
-export function parsePmset(text: string): boolean {
+/** True when `pmset -g assertions` (macOS) shows the audio system holding the Mac awake for playing sound. `own`: Dom's own processes.
+ *  Each program has an entry of its own, but it names what the DEVICE can do: on a headset that is one device for both directions,
+ *  Dom listening reads "audio-in audio-out", and every real voice would be ignored (found on a real Mac with mac-mic-e2e.mjs). */
+export function parsePmset(text: string, own: number[] = []): boolean {
   // one entry per "pid" line, with an optional "Resources:" line after it. Listening on the microphone (Dom's own wake listening)
   // holds the same audio assertion with audio-in, which is not playback: with a Resources line only audio-out counts.
   for (const entry of text.split(/^\s*pid \d+/m).slice(1)) {
+    const by = entry.match(/Created for PID:\s*(\d+)/i);
+    if (by && own.includes(Number(by[1]))) continue;
     const res = entry.match(/Resources:\s*([^\n]*)/i);
     if (res) { if (/audio-out/i.test(res[1]!)) return true; continue; }
     if (/com\.apple\.audio\.[^"\n]*context\.preventuseridlesleep/i.test(entry)) return true;
@@ -52,12 +56,12 @@ catch { if ($_.Exception.ToString() -match "80070490|Element not found|0x8007049
 
 /** Is this computer playing sound? Linux: PulseAudio or PipeWire through pactl. macOS: the audio system's sleep assertion
  *  (`pmset`). Windows: not known, counts as no (the "away" check still applies). */
-export function soundPlaying(): Promise<boolean> {
+export function soundPlaying(own: number[] = []): Promise<boolean> {
   const run = (cmd: string, args: string[], parse: (t: string) => boolean) =>
     new Promise<boolean>((resolve) => // the locale is fixed: "State: RUNNING" is English only in the C locale
       execFile(cmd, args, { timeout: 1500, env: { ...process.env, LC_ALL: "C" } }, (err, out) => resolve(!err && parse(String(out)))));
   if (OS === "linux") return run("pactl", ["list", "sinks"], parseSinks);
-  if (OS === "darwin") return run("pmset", ["-g", "assertions"], parsePmset);
+  if (OS === "darwin") return run("pmset", ["-g", "assertions"], (t) => parsePmset(t, own));
   if (OS === "win32") return run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WIN_PEAK_SCRIPT], parsePeak);
   return Promise.resolve(false);
 }
@@ -76,6 +80,8 @@ export function selftest() {
   const aud = (res: string) => `   pid 412(coreaudiod): [0x000b0001] 00:00:09 PreventUserIdleSystemSleep named: "com.apple.audio.Built-in.context.preventuseridlesleep"\n${res}`;
   ok(parsePmset(aud("")) && parsePmset(aud("\tResources: audio-out\n")) && parsePmset(aud("\tResources: audio-in audio-out\n")), "pmset playing");
   ok(!parsePmset(aud("\tResources: audio-in\n")), "listening on the microphone is not playback (Dom's own wake listening)");
+  const both = aud("\tCreated for PID: 2803. \n\tResources: audio-in audio-out Headset_UID \n");
+  ok(!parsePmset(both, [2803]) && parsePmset(both, [99]) && parsePmset(both + both.replace("2803", "3057"), [2803]), "a headset: Dom listening is not playback, another program beside it is");
   ok(!parsePmset("Assertion status system-wide:\n   PreventUserIdleSystemSleep    0\n   pid 5(powerd): PreventSystemSleep named: charging\n"), "pmset quiet");
   ok(parsePeak("peak=0.0420\r\n") && !parsePeak("peak=0\n") && !parsePeak("nodevice") && !parsePeak("error=boom") && !parsePeak(""), "windows peak");
   ok(parseSinks("Sink #0\n\tState: RUNNING\n\tName: alsa_output") && !parseSinks("Sink #0\n\tState: SUSPENDED\n") && !parseSinks("Sink #0\n\tState: IDLE\n"), "sink states");

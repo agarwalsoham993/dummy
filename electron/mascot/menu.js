@@ -3,12 +3,12 @@
 // "…" in the first part means: finish the sentence yourself (it is put in the box, not sent).
 (function (root) {
   const GROUPS = [
-    ["Your day", [["today", "what is due, cards to review, where you were"], ["… due friday 5pm", "remember a deadline and remind you"], ["what's due", "all deadlines"], ["done with …", "tick one off"], ["my week", "focus, cards, what slipped, what comes"], ["export my deadlines", "a calendar file for your phone"], ["focus 25", "work together, notifications quiet"]]],
+    ["Your day", [["today", "what is due, cards to review, where you were"], ["… due friday 5pm", "remember a deadline and remind you"], ["what's due", "all deadlines"], ["done with …", "tick one off"], ["my week", "focus, cards, what slipped, what comes"], ["import my calendar", "deadlines from an .ics file in Downloads (Moodle)"], ["export my deadlines", "a calendar file for your phone"], ["focus 25", "work together, notifications quiet"]]],
     ["Learn", [["quiz me", "review the flashcards that are due"], ["make cards from that", "turn the last answer into flashcards"], ["card: … = …", "write one yourself"], ["/batch", "summaries, flashcards or deadlines from a whole folder"]]],
     ["Files", [["find the pdf about …", "by name and date, on this computer"], ["find the document that mentions …", "searches inside, with the computer's own index"], ["find my latest screenshot", "the same, for pictures"], ["tidy my downloads", "sort them into folders; shows it first, can be undone"], ["undo tidy", "put them back"]]],
     ["Watch for me", [["tell me when … finishes", "a program that is running"], ["tell me when my download is done", "a download"], ["watch https://… for …", "a word on a web page"], ["what are you watching", "the list"]]],
     ["Quick", [["remind me in 20 minutes to …", "a reminder"], ["volume 30", "or louder, mute"], ["pause", "or play, next, what's playing"], ["dark mode", "or light mode"], ["summarize my clipboard", "or explain, translate, proofread"]]],
-    ["Dom's own pages", [["/day", "deadlines, focus, decks"], ["/dashboard", "usage and providers"], ["/chats", "past chats"], ["/storage", "what takes space"], ["/settings", "settings"], ["/check", "is everything working here?"]]],
+    ["Dom's own pages", [["/day", "deadlines, focus, decks"], ["/dashboard", "usage and providers"], ["/chats", "past chats"], ["/storage", "what takes space"], ["/settings", "settings"], ["/check", "is everything working here?"], ["check for updates", "asks GitHub, only when you type it"], ["update yourself", "installs the newest Dom"]]],
   ];
   const ALL = GROUPS.flatMap(([, items]) => items);
   /** The entries that fit what follows the slash: every word must start a word of the entry. */

@@ -3,7 +3,8 @@
 (async () => {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    const ctx = new AudioContext({ sampleRate: 16000 });
+    // sinkId none: an ordinary AudioContext also opens the speaker, which listening does not need
+    const ctx = new AudioContext({ sampleRate: 16000, sinkId: { type: "none" } });
     await ctx.audioWorklet.addModule("tap-worklet.js");
     const node = new AudioWorkletNode(ctx, "tap", { numberOfOutputs: 0 });
     node.port.onmessage = (e) => window.tap.pcm(e.data);

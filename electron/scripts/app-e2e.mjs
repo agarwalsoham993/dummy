@@ -97,6 +97,14 @@ try {
   }
   const ics = await say("export my deadlines"), icsFile = join(home, "Downloads", "dom-deadlines.ics");
   check("deadlines are saved as a calendar file and offered as a chip", ics.startsWith("1 deadline saved") && existsSync(icsFile) && readFileSync(icsFile, "utf8").includes("SUMMARY:Due: essay") && (await p.js(`document.getElementById('files').innerText`)).includes("dom-deadlines.ics"), ics);
+  // a calendar file in: a card first, then it is in My day (and out again, so the counts below stay)
+  writeFileSync(join(home, "Downloads", "moodle.ics"), "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1@m\r\nSUMMARY:Robotics lab is due\r\nDTSTART:20990112T182900Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+  await p.js(`input.value = 'import my calendar'; form.requestSubmit()`);
+  const ic = await card(); await wait(900); await p.shot("10-import"); /* Approve is locked for a moment against a stray click */ await p.js(`document.getElementById('act-yes').click()`); await wait(900);
+  check("a calendar file is shown first, and imported after Approve", ic.includes("Robotics lab") && (await p.js(`bubble.innerText`)).includes("1 deadline from moodle.ics") && (await say("what's due")).includes("Robotics lab"), ic);
+  await say("done with robotics lab");
+  const upd = await say("check for updates"), ask = await p.js(`document.getElementById('act').hidden`);
+  check("the update check answers in words, and a copy that was not installed never offers to replace itself", /newest Dom|could not ask GitHub/.test(upd) && !upd.includes("update yourself") && ask, upd);
   const week = await say("how was my week?");
   check("the week in review counts the card and names what is due", week.includes("1 review") && week.includes("essay"), week);
   const self = await say("check yourself"); await p.shot("9-check");
@@ -118,7 +126,7 @@ try {
   console.log(`       (the dashboard was ready after ${Date.now() - t0} ms)`);
   await d.shot("5-dashboard");
   const file = JSON.parse(readFileSync(join(data, "day.json"), "utf8"));
-  check("all of it is in the one local file", file.deadlines.length === 1 && file.cards[0].box === 1 && file.focus === null);
+  check("all of it is in the one local file", file.deadlines.filter((x) => !x.done).length === 1 && file.cards[0].box === 1 && file.focus === null);
   check("nothing was written into the throwaway home's real data folder", !existsSync(join(home, ".local", "share", "claude-companion", "day.json")));
 } catch (e) { check("ran without throwing", false, e.stack + "\n" + out.slice(-1500)); }
 try { process.kill(-app.pid, "SIGTERM"); } catch {}

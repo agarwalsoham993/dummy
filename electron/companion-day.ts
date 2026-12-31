@@ -4,12 +4,12 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CHATS_DIR } from "./companion-log.js";
 
-export type Deadline = { id: string; what: string; at: number; timed: boolean; nudged: number; done?: number; src?: string };
+export type Deadline = { id: string; what: string; at: number; timed: boolean; nudged: number; done?: number; src?: string; uid?: string }; // uid: its name in the calendar file it came from
 export type Card = { id: string; q: string; a: string; box: number; due: number; first?: string; lapses: number; src?: string };
 export type Focus = { start: number; end: number; on: string; quiet?: boolean }; // quiet: this session turned notification banners off
 export type Store = { deadlines: Deadline[]; cards: Card[]; focus: Focus | null; log: { day: string; mins: number; on: string }[]; reviews: Record<string, number>; timers: { at: number; note: string }[] }; // timers: "remind me in 20 minutes" on macOS and Windows (Linux: systemd)
 export type DayCommand =
-  | { kind: "focus"; mins: number; on: string } | { kind: "unfocus" } | { kind: "today" } | { kind: "quiz" } | { kind: "learn" } | { kind: "due" } | { kind: "week" } | { kind: "calendar" }
+  | { kind: "focus"; mins: number; on: string } | { kind: "unfocus" } | { kind: "today" } | { kind: "quiz" } | { kind: "learn" } | { kind: "due" } | { kind: "week" } | { kind: "calendar" } | { kind: "import"; name: string }
   | { kind: "add"; what: string; at: number; timed: boolean } | { kind: "done"; what: string } | { kind: "card"; q: string; a: string };
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -107,6 +107,7 @@ export function parseDay(raw: string, now = Date.now()): DayCommand | null {
   if (/^(?:deadlines|my deadlines|what'?s due|what is due|show (?:me )?(?:my )?deadlines)$/.test(t)) return { kind: "due" };
   if (/^(?:week|my week|week in review|weekly review|how was my week|what did i do this week)$/.test(t)) return { kind: "week" };
   if (/^(?:(?:export|save) (?:my )?deadlines(?: (?:to|as) (?:a |my )?calendar(?: file)?)?|(?:add|put|send) (?:my )?deadlines (?:in|on|to|into) my calendar|calendar file)$/.test(t)) return { kind: "calendar" };
+  if ((m = t.match(/^(?:import|load|read in) (?:(.{1,80}\.ics)|(?:(?:my |the )?deadlines from )?(?:my |the |a )?(?:(.{2,40}?) )?(?:calendar(?: file)?|\.?ics file))$/))) return { kind: "import", name: m[1] ?? m[2] ?? "" };
   if (/^(?:quiz me|quiz|\/quiz|review(?: my)? (?:flash)?cards|study(?: my)? (?:flash)?cards)$/.test(t)) return { kind: "quiz" };
   if (/^(?:make|create) (?:flash)?cards(?: from (?:that|this|it|the (?:last )?answer|your answer))?$/.test(t)) return { kind: "learn" };
   if ((m = text.match(/^(?:new |add )?(?:flash)?card: ?(.{2,200}?) ?= ?(.{1,300})$/i))) return { kind: "card", q: clean(m[1]!, 200), a: clean(m[2]!, 300) };
@@ -310,6 +311,75 @@ export function toIcs(list: Deadline[], now: number): string {
       "TRANSP:TRANSPARENT", "END:VEVENT"]; }),
     "END:VCALENDAR"].map(fold).join("\r\n") + "\r\n";
 }
+// ---------- a calendar file in (RFC 5545: Moodle, a university, Google, Outlook) ----------
+export type IcsEvent = { uid: string; what: string; at: number; timed: boolean };
+const offsetAt = (zone: string, t: number) => { // minutes the zone is ahead of UTC at the instant t
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }).formatToParts(t).map((x) => [x.type, Number(x.value)]));
+  return Math.round((Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!) - t) / MIN);
+};
+/** The entries that are one thing at one time. `weekly`: repeating ones, left out (a timetable is not a list of deadlines); `guessed`: times in a zone nobody knows, read as this computer's. */
+export function parseIcs(text: string): { events: IcsEvent[]; weekly: number; guessed: number } | null {
+  if (!/^\uFEFF?\s*BEGIN:VCALENDAR/i.test(text)) return null;
+  const lines = text.replace(/\r?\n[ \t]/g, "").split(/\r?\n/), events: IcsEvent[] = [], fixed = new Map<string, Set<number>>();
+  let weekly = 0, guessed = 0, zone = "", cur: Map<string, { v: string; par: string }> | null = null, inside = "", skip = "";
+  const when = (f: { v: string; par: string }): { at: number; timed: boolean } | null => {
+    const m = f.v.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/);
+    if (!m) return null;
+    const [y, mo, d, h, mi] = [1, 2, 3, 4, 5].map((i) => Number(m[i] ?? 0)) as [number, number, number, number, number];
+    if (mo < 1 || mo > 12 || d < 1 || d > new Date(y, mo, 0).getDate() || h > 23 || mi > 59) return null;
+    if (!m[4]) return { at: new Date(y, mo - 1, d, 23, 59).getTime(), timed: false }; // a whole day: its end, like a typed date
+    const utc = Date.UTC(y, mo - 1, d, h, mi), id = f.par.match(/;TZID=(?:"([^"]+)"|([^;:]+))/i), tz = id?.[1] ?? id?.[2];
+    if (m[7]) return { at: utc, timed: true };
+    if (tz) {
+      try { const first = utc - offsetAt(tz, utc) * MIN; return { at: utc - offsetAt(tz, first) * MIN, timed: true }; } catch {} // twice: the first try can be on the other side of a clock change
+      const only = fixed.get(tz); // a name of its own ("India Standard Time"): the file says how far from UTC it is, which settles it when that never changes
+      if (only?.size === 1) return { at: utc - [...only][0]! * MIN, timed: true };
+      guessed++;
+    }
+    return { at: new Date(y, mo - 1, d, h, mi).getTime(), timed: true };
+  };
+  for (const l of lines) {
+    const m = l.match(/^([A-Za-z-]+)((?:;[^:;"=]+=(?:"[^"]*"|[^:;"]*))*):(.*)$/);
+    if (!m) continue;
+    const key = m[1]!.toUpperCase(), v = m[3]!.trim();
+    if (key === "TZID" && !cur) zone = v;
+    else if (key === "TZOFFSETTO" && !cur) { const o = v.match(/^([+-])(\d{2})(\d{2})/); if (o) (fixed.get(zone) ?? fixed.set(zone, new Set()).get(zone)!).add((o[1] === "-" ? -1 : 1) * (Number(o[2]) * 60 + Number(o[3]))); }
+    else if (key === "BEGIN" && !cur && /^V(EVENT|TODO)$/i.test(v)) { cur = new Map(); inside = v.toUpperCase(); }
+    else if (key === "BEGIN" && cur) skip ||= v.toUpperCase(); // an alarm inside an event has its own fields
+    else if (key === "END" && skip) { if (v.toUpperCase() === skip) skip = ""; }
+    else if (key === "END" && cur && v.toUpperCase() === inside) {
+      const at = cur.get(inside === "VTODO" ? "DUE" : "DTSTART"), name = cur.get("SUMMARY")?.v ?? "";
+      const what = clean(name.replace(/\\n/gi, " ").replace(/\\([\\;,])/g, "$1").replace(/^due: /i, "").replace(/ (?:is )?due$/i, ""), 120);
+      if (cur.has("RRULE") || cur.has("RDATE") || cur.has("RECURRENCE-ID")) weekly++;
+      else if (at && what && !/^(cancelled|completed)$/i.test(cur.get("STATUS")?.v ?? "")) {
+        const w = when(at);
+        if (w) events.push({ uid: clean(cur.get("UID")?.v ?? "", 200), what, ...w });
+      }
+      cur = null;
+    } else if (cur && !skip && !cur.has(key)) cur.set(key, { v, par: m[2]! });
+  }
+  return { events, weekly, guessed };
+}
+/** What an import would do: new ones, and ones from an earlier import whose day, time or name changed. Past, known and own exported entries are left alone. */
+export function planIcs(s: Store, events: IcsEvent[], now: number): { add: IcsEvent[]; move: { d: Deadline; to: IcsEvent }[] } {
+  const add: IcsEvent[] = [], move: { d: Deadline; to: IcsEvent }[] = [], seen = new Set(s.deadlines.map((d) => d.id)), byUid = new Map(s.deadlines.filter((d) => d.uid).map((d) => [d.uid!, d]));
+  for (const e of [...events].sort((a, b) => a.at - b.at)) {
+    const old = e.uid ? byUid.get(e.uid) : undefined;
+    if (old) { if (!old.done && e.at > now && (old.at !== e.at || old.what !== e.what || old.timed !== e.timed) && !move.some((x) => x.d === old)) move.push({ d: old, to: e }); continue; }
+    const key = id(e.what.toLowerCase() + dayKey(e.at));
+    if (e.at <= now || seen.has(key) || seen.has(e.uid.replace(/@dom-companion$/, ""))) continue;
+    seen.add(key);
+    add.push(e);
+  }
+  return { add, move };
+}
+export function applyIcs(s: Store, p: ReturnType<typeof planIcs>, now: number, src: string): number {
+  let n = 0;
+  for (const { d, to } of p.move) { d.at = to.at; d.what = to.what; d.timed = to.timed; d.nudged = passed(d, now); n++; }
+  for (const e of p.add) { const d = addDeadline(s, e.what, e.at, e.timed, now, src); if (d) { if (e.uid) d.uid = e.uid; n++; } }
+  return n;
+}
+
 /** File names out of GNOME's recently-used list, newest first. Anything under a Confidential folder is left out before it is looked at. */
 export function recentFiles(xbel: string, n = 4): string[] {
   const rows = [...xbel.matchAll(/<bookmark href="file:\/\/([^"]+)"[^>]*?modified="([^"]+)"/g)].map((m) => ({ path: m[1]!, t: m[2]! }))
