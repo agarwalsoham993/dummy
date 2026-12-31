@@ -91,6 +91,7 @@ try {
   if ($LASTEXITCODE -ne 0) { Fail 'Electron could not be downloaded. Check your connection and run the line again.' }
   npm.cmd run --silent build
   if ($LASTEXITCODE -ne 0) { Fail 'the build failed.' }
+  node scripts/slim.mjs $El                                                        # only what Dom itself uses stays
 } finally { Pop-Location }
 [IO.File]::WriteAllText((Join-Path $El '.python'), $Python, (New-Object Text.UTF8Encoding $false))  # UTF-8 without a BOM: the app reads it as UTF-8
 

@@ -68,7 +68,7 @@ export async function runOther(os: OS, a: Local, o: Opts): Promise<{ say: string
       }
       return { say: a.dark ? "Dark mode is on." : "Light mode is on." };
     case "timer":
-      // shortcut: lives in Dom's own memory, so it needs Dom to stay running (it starts at login) and is lost on quit; upgrade to a saved list if that bites
+      // kept on disk by My day; shown while Dom runs, and at the next start when it came due meanwhile
       if (!o.remind) return { say: "I cannot set reminders here." };
       o.remind(a.seconds, a.note);
       return { say: `I'll tell you in ${MINS(a.seconds)}: ${a.note}` };

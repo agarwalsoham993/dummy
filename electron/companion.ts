@@ -1,8 +1,8 @@
 // Floating mascot + tray + setup. Talks only to pii/brain.py, which does the redaction and the sandboxing.
-import { OS, PY, accessPlan, features, listenerHow, shortcutsText } from "./platform.js";
+import { OS, PY, accessPlan, features, listenerHow, shortcutsText, type Access } from "./platform.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, nativeTheme, powerMonitor, globalShortcut, screen, shell, systemPreferences, desktopCapturer, Tray, type NativeImage } from "electron";
 import { execFile, execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statfsSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { watchClaude } from "./claude-watch.js";
@@ -15,6 +15,8 @@ import { describeLocal, parseLocal, runLocal } from "./companion-local.js";
 import { listGrants, revoke } from "./companion-grants.js";
 import { allowedFolder, startBatch, BATCH_TASKS, type BatchTask } from "./companion-batch.js";
 import { doTidy, downloadsDir, findFiles, parseFind, parseTidy, planTidy, sayPlan, undoTidy } from "./companion-files.js";
+import { findInside, hasIndex, parseInside } from "./companion-inside.js";
+import { isCheck, sayCheck, type Line } from "./companion-check.js";
 import { parsePs, parseWatch, watcher } from "./companion-watch.js";
 import { dayEngine } from "./companion-day-run.js";
 import { dayFile, parseDay, recentFiles, sayWhen } from "./companion-day.js";
@@ -22,7 +24,7 @@ import { soundPlaying, wakeVerdict } from "./companion-voice-guard.js";
 import { setPointerEnabled } from "./companion-pointer.js";
 import { abortAct, act, askApproval, askScreen, controlCard, registerAct, screenModeOn, setPermission, setScreenMode, urlIn } from "./companion-act.js";
 import {
-  addKey, fetchModels, hasSecret, isFirstRun, listKeys, loadSettings, readKey, readSecret, removeKey, renameKey, saveSecret,
+  addKey, fetchModels, hasSecret, isFirstRun, keyringOk, listKeys, loadSettings, readKey, readSecret, removeKey, renameKey, saveSecret,
   saveSettings, TEXT_SCALE, updateKey, type Backend, type Settings,
   cleanProviders, hasProviderKey, readProviderKey, saveProviderKey,
 } from "./companion-settings.js";
@@ -338,6 +340,7 @@ const day = dayEngine({
   os: OS,
   run: sh,
   notify: (title, body) => { new Notification({ title, body }).show(); win?.webContents.send("command", "cheer"); },
+  downloads: myDownloads,
   changed: () => { sendPrefs(); buildMenu(); dashWin?.webContents.send("dash-day"); },
   ask: (prompt) => request({ question: prompt, ephemeral: true, rid: (lastRid = newRid()) }) as Promise<{ answer?: string; error?: string }>,
   extra: () => { // "where was I": the last chat's first words (kept with placeholders) and file names from GNOME's own recent list
@@ -587,15 +590,54 @@ async function setFiles(paths: string[]) {
   return files.map((f) => basename(f.path));
 }
 // find a file, tidy Downloads (companion-files.ts): names and dates only, nothing leaves the computer
+const shortPath = (p: string) => (p.startsWith(homedir() + sep) ? "~" + p.slice(homedir().length) : p);
+const fileRows = (hits: { path: string; name: string; at: number }[]) => hits.map((h) => `- **${h.name.replace(/[*_`[\]]/g, " ")}**: ${shortPath(dirname(h.path))}, ${sayWhen(h.at, false)}`).join("\n") + "\n\nClick a file below to open it, or drag it into another app.";
+/** "check yourself": looks at what is set up and allowed here. Nothing is sent, asked for or changed. */
+async function checkSelf(): Promise<string> {
+  const lines: Line[] = [], mac = OS === "darwin", add = (ok: boolean | null, what: string, fix?: string) => lines.push({ ok, what, ...(fix ? { fix } : {}) });
+  const runs = (cmd: string, args: string[]) => sh(cmd, args).then(() => true, () => false);
+  add(await runs(PY, ["-c", "import json, sqlite3, ssl"]), "Python, which runs Dom's brain", "run Dom's install line again");
+  const free = Number(statfsSync(homedir()).bavail) * statfsSync(homedir()).bsize;
+  add(free > 1e9, "free disk space", `only ${(free / 1e9).toFixed(1)} GB is left`);
+  add(keyringOk(), "encrypted storage for your keys", OS === "linux" ? "unlock or install a keyring (GNOME Keyring), or Dom cannot save a key" : "unlock the Keychain, then open Dom again");
+  const ready = settings.backend === "multi" ? settings.providers.filter((p) => p.enabled && (["agy", "codex", "ollama"].includes(p.id) || Boolean(providerKey(p.id)))).map((p) => p.id) : settings.backend === "agy" || hasSecret(settings.backend) || listKeys().length ? [settings.backend] : [];
+  add(ready.length > 0, ready.length ? `an AI provider is set up (${ready.join(", ")}; the Test button in Settings asks it something)` : "No AI provider is set up", "Settings > Use the free setup, then add a free Gemini key");
+  add(Notification.isSupported(), "notifications", "reminders cannot be shown on this desktop");
+  if (OS !== "linux") add(globalShortcut.isRegistered("CommandOrControl+Alt+C"), "keyboard shortcuts", "another app uses the same keys; the menu-bar or tray icon does the same things");
+  if (mac) {
+    const state = (kind: "screen" | "microphone") => systemPreferences.getMediaAccessStatus(kind) as Access;
+    // the screen never says "not asked yet", so a missing permission is only "not allowed yet"; asking happens at the first use
+    add(state("microphone") === "granted" ? true : state("microphone") === "not-determined" ? null : false, "Microphone permission", state("microphone") === "not-determined" ? "macOS asks when you first speak" : accessPlan(OS, "microphone", state("microphone")).message);
+    add(state("screen") === "granted" ? true : null, "Screen Recording permission", "not allowed yet; needed for screenshots and Control screen");
+    add(systemPreferences.isTrustedAccessibilityClient(false) ? true : null, "Accessibility permission", "not allowed yet; needed only for Control screen"); // false: no prompt
+  }
+  if (features().wakeWord) add(listenInstalled() ? (settings.wake ? listenState() === "listening" || listenState() === "paused" || listenState() === "starting" : true) : null, "calling Dom by name", listenInstalled() ? `it is switched on but ${listenState()}; switch it off and on in Settings` : `not installed; ${listenerHow()}`);
+  if (settings.useNotes) add(existsSync(settings.vault) ? true : null, "your notes folder", `${shortPath(settings.vault)} does not exist; choose another in Settings if you want answers from your notes`);
+  add((await runs("pdftotext", ["-v"])) || (await runs(PY, ["-c", "import pypdf"])) ? true : null, "reading PDFs in /batch", "add pdftotext (package poppler-utils, or poppler with Homebrew)");
+  add((await hasIndex(OS, sh)) ? true : null, "searching inside documents", OS === "win32" ? "not on Windows yet" : "this computer keeps no file index Dom can ask (GNOME's LocalSearch or Spotlight)");
+  if (OS === "linux") add((await runs("systemctl", ["--user", "show-environment"])) && existsSync("/usr/bin/notify-send") ? true : false, "reminders", "they need a systemd user session and notify-send (package libnotify-bin)");
+  return sayCheck(lines) + `\n\nDom ${appVersion || "(version unknown)"} on ${OS === "darwin" ? "macOS" : OS === "win32" ? "Windows" : "Linux"} ${process.getSystemVersion()}, Electron ${process.versions.electron}.`;
+}
+
 async function tryFiles(text: string): Promise<{ say: string; desc: string; files?: string[] } | null> {
+  if (isCheck(text)) { writeLog("main", "check", {}); return { say: await checkSelf(), desc: "Check yourself" }; }
+  const inside = parseInside(text); // before the search by name: "the pdf that mentions X" is about its text
+  if (inside) {
+    const hits = await findInside(inside, OS, homedir(), sh);
+    writeLog("main", "inside", { hits: hits?.length ?? -1 });
+    const what = inside.words.join(" ");
+    if (!hits) return { desc: "Search inside documents", say: OS === "win32" ? "Searching inside documents does not work on Windows yet. *find the pdf about …* searches file names." : "This computer keeps no index of its documents that I can ask. *find the pdf about …* searches file names instead." };
+    return { desc: "Search inside documents", files: await setFiles(hits.map((h) => h.path)), say: hits.length ? fileRows(hits)
+      : `I found no such document with “${what}” in it. Only files your ${OS === "darwin" ? "Mac's Spotlight" : "desktop's own search"} has indexed can be found; a scanned page has no text to search.` };
+  }
   const dir = (n: Parameters<typeof app.getPath>[0]) => { try { return app.getPath(n); } catch { return ""; } };
   const find = parseFind(text), tidy = find ? null : parseTidy(text), home = homedir(), downloads = myDownloads();
   if (find) {
     const { hits, cut } = await findFiles(find, find.where ? [downloads] : [downloads, dir("documents"), dir("desktop"), dir("pictures"), dir("videos"), dir("music")].filter((d) => d && d !== home), find.where ? {} : { then: [home] });
     writeLog("main", "find", { hits: hits.length, cut });
-    const names = await setFiles(hits.map((h) => h.path)), short = (p: string) => (p.startsWith(home + sep) ? "~" + p.slice(home.length) : p);
+    const names = await setFiles(hits.map((h) => h.path));
     return { desc: "Find a file", files: names, say: hits.length
-      ? hits.map((h) => `- **${h.name.replace(/[*_`[\]]/g, " ")}**: ${short(dirname(h.path))}, ${sayWhen(h.at, false)}`).join("\n") + "\n\nClick a file below to open it, or drag it into another app."
+      ? fileRows(hits)
       : "I found no file like that by its name and date." + (cut ? " I stopped early because there are very many files." : "") + " Try one word from its name, or a different time." };
   }
   if (tidy === "undo") {
@@ -632,7 +674,7 @@ async function tryLocal(text: string): Promise<{ say: string; ai?: string; desc:
     writeLog("main", "day", { kind: c.kind, ok: Boolean(r) });
     if (r) {
       if (r.quiz) win?.webContents.send("command", "quiz");
-      return { say: r.say, desc: "My day" };
+      return { say: r.say, desc: "My day", ...(r.file ? { files: await setFiles([r.file]) } : {}) };
     }
   }
   const a = parseLocal(text, settings.name.split(" ")[0]);
@@ -643,7 +685,7 @@ async function tryLocal(text: string): Promise<{ say: string; ai?: string; desc:
     const r = await runLocal(a, {
       clipboard: () => clipboard.readText(),
       open: async (t) => { if (/^https?:\/\//.test(t)) return shell.openExternal(t); const e = await shell.openPath(t); if (e) throw new Error(e); }, // a link or a folder, never a program (macOS, Windows)
-      remind: (sec, note) => { setTimeout(() => new Notification({ title: settings.name, body: note }).show(), sec * 1000).unref(); }, // macOS, Windows
+      remind: (sec, note) => day.remind(sec, note), // macOS, Windows: kept in day.json, so it survives quitting and updating
     });
     writeLog("main", "local", { kind: a.kind, ok: true }, rid);
     return { ...r, desc };
@@ -1001,6 +1043,7 @@ function startCompanion() {
       ...(features().screenControl ? [["X", () => void toggleScreenMode()] as [string, () => void]] : [])];
     for (const [k, fn] of keys) globalShortcut.register(`CommandOrControl+Alt+${k}`, () => (on ? fn() : void 0));
   }
+  powerMonitor.on("resume", () => void day.tick()); // what came due while the computer slept is said at once
   setOn(true);
   win?.webContents.once("did-finish-load", () => runFlagsAtStart(process.argv));
   if (!atLogin() && !process.argv.some((a) => /^--(toggle-talk|speak|screen|control)$/.test(a))) openHome();
@@ -1181,7 +1224,7 @@ function registerIpc() {
   // My day in the panel: the strip over an empty chat, and the review cards
   handleMascot("companion:day", () => day.strip());
   handleMascot("companion:quiz", (_event, id: unknown, g: unknown) => (id === undefined ? day.quiz() : day.grade(id, g)));
-  handleMascot("companion:is-command", (_event, text: unknown) => typeof text === "string" && Boolean(parseDay(text) || parseFind(text) || parseTidy(text) || parseWatch(text) || parseLocal(text, settings.name.split(" ")[0])));
+  handleMascot("companion:is-command", (_event, text: unknown) => typeof text === "string" && Boolean(isCheck(text) || parseInside(text) || parseDay(text) || parseFind(text) || parseTidy(text) || parseWatch(text) || parseLocal(text, settings.name.split(" ")[0])));
   handleMascot("companion:screenshot", async () => (busy ? { error: "Still thinking." } : takeScreenshot()));
   onMascot("companion:clear-shot", () => (shot = null));
   // an image pasted into the box (Ctrl+V): it becomes the pending screenshot, the same as one from the picker

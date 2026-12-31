@@ -169,23 +169,30 @@ else
     exit 1
   fi
   mkdir -p "$BASE"
-  if [ -d "$APP/.git" ]; then
-    say "Updating Dom…"
-    git -C "$APP" fetch --quiet --depth 1 origin "$REF" || die "could not fetch $REF"
-    git -C "$APP" checkout --quiet --force FETCH_HEAD
-  else
-    say "Getting Dom…"
-    rm -rf "$BASE/app/"
-    git clone --quiet --depth 1 --branch "$REF" "$REPO" "$APP"
-  fi
-  command -v python3 > "$EL/.python"
-  SRC=$EL
+  if command -v flock >/dev/null 2>&1; then exec 9>"$BASE/installing.lock"; flock -n 9 || die "another install of Dom is still running. Wait for it to finish, then run the line again."; fi
+  if [ ! -d "$APP" ] && [ -d "$BASE/staging/old-app" ]; then mv "$BASE/staging/old-app" "$APP"; fi # the last install was cut off during the swap
+  rm -rf "$BASE/staging/"; ST=$BASE/staging; mkdir -p "$ST/app"
+  # The new version is built beside the installed one and swapped in at the end: a failed update leaves the working Dom alone.
+  say "Getting Dom…"
+  git -C "$ST/app" init --quiet
+  git -C "$ST/app" fetch --quiet --depth 1 "$REPO" "$REF" || die "could not get $REF from $REPO. Check the internet connection and run the same line again."
+  git -C "$ST/app" checkout --quiet FETCH_HEAD
+  git -C "$ST/app" rev-parse --short=7 HEAD > "$ST/app/.version"
+  command -v python3 > "$ST/app/electron/.python"
+  SRC=$ST/app/electron
 fi
 say "Installing packages (a few minutes the first time)…"
 cd "$SRC"
 npm ci --ignore-scripts --no-audit --no-fund --prefer-offline --loglevel=error  # scripts off: the terminal feature's native module is not needed here
 node node_modules/electron/install.js                                           # …but Electron itself needs its one download step
 npm run --silent build
+node scripts/slim.mjs "$SRC"
+if [ "$OS" = Linux ]; then # everything worked: swap it in
+  cd "$BASE"
+  if [ -d "$APP" ]; then mv "$APP" "$ST/old-app"; fi
+  mv "$ST/app" "$APP" || { mv "$ST/old-app" "$APP" 2>/dev/null || true; die "could not put the new version in place; the old one is back."; }
+  rm -rf "$BASE/staging/"
+fi
 
 # ---- Dom as an app ----
 rm -f "$OLD_DESKTOP"; rm -rf "$OLD_BUNDLE"
@@ -218,7 +225,8 @@ DESK
     fi
   fi
   say ""
-  say "Dom is installed. Open it from your app grid (search for Dom)."
+  if pgrep -u "$(id -u)" -f "$EL/dist/companion.js" >/dev/null 2>&1; then say "Dom is updated. It is still running the old version: choose Quit in its tray menu, then open it again."
+  else say "Dom is installed. Open it from your app grid (search for Dom)."; fi
 else
   mkdir -p "$HOME/Applications"
   ELECTRON_APP=$SRC/node_modules/electron/dist/Electron.app

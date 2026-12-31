@@ -1,7 +1,7 @@
 // The running side of My day (companion-day.ts holds the rules): the focus timer, the deadline reminders, and quiet
 // notifications during a focus session. One timer at most, set for the next thing that happens; nothing polls.
 // Everything outside (clock, notifications, system commands) is passed in, so the tests run it with stand-ins.
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as D from "./companion-day.js";
 import type { OS } from "./platform.js";
@@ -13,8 +13,9 @@ export type Hooks = {
   changed: () => void; // focus started or ended: the mascot and the menu follow
   ask: (prompt: string) => Promise<{ answer?: string; error?: string }>; // one-off question to the brain, nothing saved
   extra?: () => { chat?: string; files?: string[] };
+  downloads?: () => string; // where the calendar file goes
 };
-export type Reply = { say: string; quiz?: boolean };
+export type Reply = { say: string; quiz?: boolean; file?: string };
 
 const BANNERS = ["org.gnome.desktop.notifications", "show-banners"];
 const UNIT = "dom-focus-end";
@@ -34,13 +35,20 @@ export function dayEngine(h: Hooks) {
   function arm() {
     if (timer) clearTimeout(timer);
     timer = null;
-    if (!running) return;
-    const next = Math.min(s.focus?.end ?? Infinity, holdUntil > now() ? holdUntil : Infinity, D.nextNudge(s, now()) ?? Infinity);
+    const own = Math.min(Infinity, ...s.timers.map((x) => x.at)); // a reminder you set yourself comes while Dom sleeps in the tray too
+    const next = Math.min(own, ...(running ? [s.focus?.end ?? Infinity, holdUntil > now() ? holdUntil : Infinity, D.nextNudge(s, now()) ?? Infinity] : []));
     if (next === Infinity) return;
     timer = setTimeout(() => void tick(), Math.max(250, Math.min(next - now(), 6 * 3600_000))); // at most 6 h: a sleeping laptop or a changed clock is noticed
     timer.unref?.();
   }
   async function tick() {
+    const t = now(), rung = s.timers.filter((x) => x.at <= t);
+    if (rung.length) {
+      s.timers = s.timers.filter((x) => x.at > t);
+      D.saveDay(s, file); // before it is shown: never twice
+      for (const x of rung) h.notify(t - x.at > 120_000 ? `Reminder from ${D.sayWhen(x.at, true)}` : "Reminder", x.note); // late: the computer was off or asleep, or Dom was closed
+    }
+    if (!running) return arm();
     if (s.focus && now() >= s.focus.end) await finish(); // the banners are back before anything else is said
     if (!s.focus && now() >= holdUntil) for (const text of D.takeNudges(s, now())) h.notify("Due soon", text); // held back during a session (a deadline inside it was named at the start)
     save();
@@ -98,6 +106,19 @@ export function dayEngine(h: Hooks) {
       }
       case "today": return { say: D.brief(s, t, h.extra?.() ?? {}) };
       case "due": return { say: D.sayDue(s, t) };
+      case "week": return { say: D.sayWeek(s, t) };
+      case "calendar": {
+        const list = D.open(s).filter((d) => d.at > t), dir = h.downloads?.();
+        if (!list.length) return { say: "There are no upcoming deadlines to export. Add one like this: *essay due friday 5pm*." };
+        if (!dir) return null;
+        mkdirSync(dir, { recursive: true });
+        for (let i = 0; i < 100; i++) try {
+          const path = join(dir, `dom-deadlines${i ? ` (${i})` : ""}.ics`);
+          writeFileSync(path, D.toIcs(list, t), { flag: "wx" }); // a new file, never over another one
+          return { file: path, say: `${plural(list.length, "deadline")} saved as a calendar file in your Downloads folder. Click it below to add ${list.length === 1 ? "it" : "them"} to your calendar, or send it to your phone and open it there.\n\nExport again after changes: most calendars then update the same entries instead of doubling them.` };
+        } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") return { say: "I could not write into your Downloads folder." }; }
+        return { say: "There are already a hundred of these files in Downloads. Delete the old ones first." };
+      }
       case "add": {
         const d = D.addDeadline(s, c.what, c.at, c.timed, t);
         if (!d) return { say: "That is more deadlines than I can keep. Finish or delete some in the dashboard (My day)." };
@@ -149,9 +170,12 @@ export function dayEngine(h: Hooks) {
       if (timer) clearTimeout(timer);
       timer = null;
       if (s.focus) { D.endFocus(s, now()); D.saveDay(s, file); h.changed(); }
+      arm(); // only for reminders you set yourself
       return unhush();
     },
     tick,
+    /** "remind me in 20 minutes to …" where the system has no timer of its own: on disk, so quitting, updating or a restart does not lose it. */
+    remind(secs: number, note: string) { s.timers = [...s.timers, { at: now() + secs * 1000, note }].slice(-100); save(); },
     focus: () => s.focus,
     strip() { // the few words shown when the panel opens empty
       const d = D.open(s)[0], t = now();

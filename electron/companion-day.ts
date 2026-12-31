@@ -7,9 +7,9 @@ import { CHATS_DIR } from "./companion-log.js";
 export type Deadline = { id: string; what: string; at: number; timed: boolean; nudged: number; done?: number; src?: string };
 export type Card = { id: string; q: string; a: string; box: number; due: number; first?: string; lapses: number; src?: string };
 export type Focus = { start: number; end: number; on: string; quiet?: boolean }; // quiet: this session turned notification banners off
-export type Store = { deadlines: Deadline[]; cards: Card[]; focus: Focus | null; log: { day: string; mins: number; on: string }[]; reviews: Record<string, number> };
+export type Store = { deadlines: Deadline[]; cards: Card[]; focus: Focus | null; log: { day: string; mins: number; on: string }[]; reviews: Record<string, number>; timers: { at: number; note: string }[] }; // timers: "remind me in 20 minutes" on macOS and Windows (Linux: systemd)
 export type DayCommand =
-  | { kind: "focus"; mins: number; on: string } | { kind: "unfocus" } | { kind: "today" } | { kind: "quiz" } | { kind: "learn" } | { kind: "due" }
+  | { kind: "focus"; mins: number; on: string } | { kind: "unfocus" } | { kind: "today" } | { kind: "quiz" } | { kind: "learn" } | { kind: "due" } | { kind: "week" } | { kind: "calendar" }
   | { kind: "add"; what: string; at: number; timed: boolean } | { kind: "done"; what: string } | { kind: "card"; q: string; a: string };
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -105,6 +105,8 @@ export function parseDay(raw: string, now = Date.now()): DayCommand | null {
   if (/^(?:stop|end|cancel|finish) (?:the |my )?focus(?: session| mode)?$/.test(t)) return { kind: "unfocus" };
   if (/^(?:today|my day|what'?s (?:on )?(?:today|my day)|brief me|daily brief|where was i)$/.test(t)) return { kind: "today" };
   if (/^(?:deadlines|my deadlines|what'?s due|what is due|show (?:me )?(?:my )?deadlines)$/.test(t)) return { kind: "due" };
+  if (/^(?:week|my week|week in review|weekly review|how was my week|what did i do this week)$/.test(t)) return { kind: "week" };
+  if (/^(?:(?:export|save) (?:my )?deadlines(?: (?:to|as) (?:a |my )?calendar(?: file)?)?|(?:add|put|send) (?:my )?deadlines (?:in|on|to|into) my calendar|calendar file)$/.test(t)) return { kind: "calendar" };
   if (/^(?:quiz me|quiz|\/quiz|review(?: my)? (?:flash)?cards|study(?: my)? (?:flash)?cards)$/.test(t)) return { kind: "quiz" };
   if (/^(?:make|create) (?:flash)?cards(?: from (?:that|this|it|the (?:last )?answer|your answer))?$/.test(t)) return { kind: "learn" };
   if ((m = text.match(/^(?:new |add )?(?:flash)?card: ?(.{2,200}?) ?= ?(.{1,300})$/i))) return { kind: "card", q: clean(m[1]!, 200), a: clean(m[2]!, 300) };
@@ -121,7 +123,7 @@ export function parseDay(raw: string, now = Date.now()): DayCommand | null {
 
 // ---------- the store ----------
 export const dayFile = () => join(CHATS_DIR, "..", "day.json");
-const empty = (): Store => ({ deadlines: [], cards: [], focus: null, log: [], reviews: {} });
+const empty = (): Store => ({ deadlines: [], cards: [], focus: null, log: [], reviews: {}, timers: [] });
 export function loadDay(file = dayFile()): Store {
   let d: Partial<Store>;
   try { d = JSON.parse(readFileSync(file, "utf8")) as Partial<Store>; } catch (e) {
@@ -135,6 +137,7 @@ export function loadDay(file = dayFile()): Store {
     focus: d?.focus && Number.isFinite(d.focus.end) ? d.focus : null,
     log: list<Store["log"][0]>(d?.log, (v) => typeof v.day === "string" && Number.isFinite(v.mins)),
     reviews: d?.reviews && typeof d.reviews === "object" ? d.reviews : {},
+    timers: list<{ at: number; note: string }>(d?.timers, (v) => Number.isFinite(v.at) && typeof v.note === "string"),
   };
 }
 export function saveDay(s: Store, file = dayFile()) {
@@ -272,6 +275,40 @@ export function brief(s: Store, now: number, extra: { chat?: string; files?: str
   out.push((mins ? `Focused ${mins} min today.` : "No focus session yet today. Type *focus 25*.") + (run > 1 ? ` ${run} days in a row.` : ""));
   if (extra.chat || extra.files?.length) out.push("**Where you were**" + (extra.chat ? `\n- Last chat: ${extra.chat}` : "") + (extra.files?.length ? `\n- Files: ${extra.files.join(", ")}` : ""));
   return out.join("\n\n");
+}
+/** The last 7 days (today included) next to the 7 before, and what comes: a few lines from day.json, no AI. */
+export function sayWeek(s: Store, now: number): string {
+  const days = (back: number) => Array.from({ length: 7 }, (_, i) => dayKey(midnight(now, -back - i)));
+  const mins = (ks: string[]) => ks.reduce((n, k) => n + focusMins(s, k), 0), hm = (n: number) => (n < 60 ? `${n} min` : `${Math.floor(n / 60)} h ${n % 60} min`);
+  const these = days(0), m = mins(these), was = mins(days(7)), cards = these.reduce((n, k) => n + (s.reviews[k] ?? 0), 0), from = midnight(now, -6);
+  const best = these.map((k, i) => ({ n: focusMins(s, k), at: midnight(now, -i) })).sort((a, b) => b.n - a.n)[0]!;
+  const learned = s.cards.filter((c) => c.first && these.includes(c.first)).length;
+  const done = s.deadlines.filter((d) => d.done && d.done >= from), late = open(s).filter((d) => d.at < now), next = open(s).filter((d) => d.at >= now && d.at < now + 7 * DAY);
+  const names = (l: Deadline[]) => l.slice(0, 5).map((d) => d.what).join(", ") + (l.length > 5 ? ` and ${l.length - 5} more` : "");
+  return [`### ${sayWhen(from, false)} to ${sayWhen(now, false)}`,
+    m ? `- **Focus:** ${hm(m)}, most on ${WEEK[new Date(best.at).getDay()]![0]!.toUpperCase() + WEEK[new Date(best.at).getDay()]!.slice(1)} (${hm(best.n)}). The week before: ${was ? hm(was) : "none"}.` : `- **Focus:** none${was ? `; the week before: ${hm(was)}` : ""}. *focus 25* starts one.`,
+    `- **Cards:** ${cards} review${cards === 1 ? "" : "s"}, ${learned} new.`,
+    `- **Finished:** ${done.length ? names(done) : "nothing ticked off"}.`,
+    ...(late.length ? [`- **Slipped:** ${names(late)}. *done with …* ticks one off.`] : []),
+    `- **Next 7 days:** ${next.length ? next.slice(0, 5).map((d) => `${d.what} (${sayWhen(d.at, d.timed)})`).join(", ") + (next.length > 5 ? ` and ${next.length - 5} more` : "") : "nothing due"}.`].join("\n");
+}
+/** Open deadlines as a calendar file (RFC 5545). The same deadline keeps the same UID, so importing a newer file updates it instead of doubling it. */
+export function toIcs(list: Deadline[], now: number): string {
+  const p2 = (n: number) => String(n).padStart(2, "0"), utc = (t: number) => new Date(t).toISOString().replace(/[-:]|\.\d+/g, "");
+  const date = (t: number, n = 0) => { const d = new Date(midnight(t, n)); return `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}`; };
+  const esc = (x: string) => x.replace(/\\/g, "\\\\").replace(/([;,])/g, "\\$1").replace(/\r?\n/g, "\\n");
+  const fold = (l: string) => { // at most 75 bytes a line, never in the middle of a character
+    const out: string[] = []; let cur = "";
+    for (const ch of l) { if (Buffer.byteLength(cur + ch) > 74) { out.push(cur); cur = " "; } cur += ch; }
+    return [...out, cur].join("\r\n");
+  };
+  const alarm = (trigger: string, what: string) => ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:" + what, "TRIGGER:" + trigger, "END:VALARM"];
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Dom//Deadlines//EN", "CALSCALE:GREGORIAN",
+    ...list.flatMap((d) => { const what = esc("Due: " + d.what); return ["BEGIN:VEVENT", `UID:${d.id}@dom-companion`, "DTSTAMP:" + utc(now), "SUMMARY:" + what,
+      ...(d.timed ? ["DTSTART:" + utc(d.at), "DTEND:" + utc(d.at + 15 * MIN), ...alarm("-P1D", what), ...alarm("-PT2H", what)]
+        : ["DTSTART;VALUE=DATE:" + date(d.at), "DTEND;VALUE=DATE:" + date(d.at, 1), ...alarm("-PT15H", what), ...alarm("PT9H", what)]), // 9:00 the day before and that morning
+      "TRANSP:TRANSPARENT", "END:VEVENT"]; }),
+    "END:VCALENDAR"].map(fold).join("\r\n") + "\r\n";
 }
 /** File names out of GNOME's recently-used list, newest first. Anything under a Confidential folder is left out before it is looked at. */
 export function recentFiles(xbel: string, n = 4): string[] {

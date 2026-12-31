@@ -135,7 +135,7 @@ function storeKeys(keys: StoredKey[]) {
   writeSecrets(all);
 }
 
-const keyringOk = () => safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== "basic_text";
+export const keyringOk = () => safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== "basic_text";
 const decrypt = (enc: string) => { try { return safeStorage.decryptString(Buffer.from(enc, "base64")); } catch { return ""; } };
 const cleanName = (n: unknown) => (typeof n === "string" ? n.trim().slice(0, 40) : "");
 

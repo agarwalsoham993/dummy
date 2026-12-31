@@ -1,3 +1,20 @@
+# Third-party software and ideas
+
+What Dom uses when it runs. Each is downloaded from its own source by the installer; none is copied into this repository.
+
+| Part | Licence | Used for |
+|---|---|---|
+| [Electron](https://www.electronjs.org) (with Chromium and Node.js) | MIT; the parts inside have their own, listed in `LICENSES.chromium.html` in its folder | the app itself |
+| [GSAP](https://gsap.com) | [GreenSock's standard "no charge" licence](https://gsap.com/standard-license) (not open source) | the mascot's movements |
+| [Vosk](https://alphacephei.com/vosk/) and its small English model | not stated in the installed package; Apache 2.0 according to its project page | hearing Dom's name, on the computer |
+| [pypdf](https://github.com/py-pdf/pypdf) (Mac) | BSD | reading PDFs in `/batch` |
+| [Node.js](https://nodejs.org) and [Python](https://github.com/astral-sh/python-build-standalone) (Mac) | MIT; PSF | building and running Dom |
+
+The older chat app's libraries are in `electron/package.json`.
+
+**The mascot** in `electron/mascot/claude` is a fan-made drawing after Anthropic's Claude mascot. Anthropic did not make or approve it. `electron/mascot/art.js` holds
+Sprout, an original one that needs no such note.
+
 # Third-party ideas
 
 ## Freefall (MIT)

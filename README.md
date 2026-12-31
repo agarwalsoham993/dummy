@@ -21,12 +21,12 @@ A local-first AI assistant for macOS, Linux & Windows — push-to-talk dictation
 ![macOS](https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black)
 ![Windows](https://img.shields.io/badge/Windows-0078D6?logo=windows&logoColor=white)
-![Electron 44](https://img.shields.io/badge/Electron-44.3.0-47848F?logo=electron&logoColor=white)
+![Electron 44](https://img.shields.io/badge/Electron-44.13.4-47848F?logo=electron&logoColor=white)
 ![AI SDK 7](https://img.shields.io/badge/AI%20SDK-7.0.114-000000?logo=vercel&logoColor=white)
 ![Next.js 16](https://img.shields.io/badge/Next.js-16.3.5-000000?logo=nextdotjs&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-libsql%20%2B%20Drizzle-003B57?logo=sqlite&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-passing-2EA043)
+[![Linux tests](https://github.com/agarwalsoham993/dummy/actions/workflows/linux.yml/badge.svg?branch=mac)](https://github.com/agarwalsoham993/dummy/actions/workflows/linux.yml)
 ![License](https://img.shields.io/badge/license-ISC-2EA043)
 
 </div>
@@ -45,7 +45,7 @@ Open **Terminal** (Cmd+Space, type `Terminal`, Enter), paste this line and press
 curl -fsSL https://raw.githubusercontent.com/agarwalsoham993/dummy/mac/install.sh | sh
 ```
 
-It takes a few minutes, asks for no password, and needs about 3 GB of free space. When it is done, Dom opens by itself and its icon is in the
+It takes a few minutes, asks for no password, and needs about 3 GB of free space while it installs. When it is done, Dom opens by itself and its icon is in the
 **menu bar** at the top right of the screen (there is no Dock icon). You can close Terminal and never need it again.
 
 ### First start
@@ -104,6 +104,7 @@ Your notes folder is never touched. Afterwards you can remove Dom from **System 
 | A permission is on, but Dom says it isn't | Remove Dom from that list with the minus button, quit Dom, open it and allow it again. This can happen after an update that changes the app itself |
 | Screenshots fail right after allowing them | Quit Dom (menu-bar icon > **Quit**) and open it again |
 | "could not download ..." during install | Check the internet connection and paste the same line again |
+| Something else, or you are not sure | Type `check yourself` in Dom's chat box: it lists what works on your Mac and how to fix what does not |
 | "Listen for my name" is greyed out | The recogniser did not download. Paste the install line again |
 | Control screen clicks the wrong place with a second display | Dom works on the main display only: move the window there |
 
@@ -324,4 +325,6 @@ PRs welcome. The feature plan and todo ledger in [`docs/feat_plans_todos.md`](do
 
 ## License
 
-ISC — see [`electron/package.json`](electron/package.json) (a standalone `LICENSE` file is upcoming).
+ISC, see [LICENSE](LICENSE). What is built on, and its licences: [THIRD_PARTY.md](THIRD_PARTY.md). What leaves your computer: [PRIVACY.md](PRIVACY.md). Reporting a security problem: [SECURITY.md](SECURITY.md).
+
+An independent project: not made by, affiliated with or endorsed by Anthropic, Google, OpenAI, Apple or any other company named here. Their names and marks belong to them.

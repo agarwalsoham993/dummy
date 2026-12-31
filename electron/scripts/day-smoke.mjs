@@ -67,7 +67,7 @@ assert.match(D.brief(s, now, { chat: "PID", files: ["a.pdf"] }), /Essay[\s\S]*to
 const f = join(mkdtempSync(join(tmpdir(), "day-")), "day.json");
 D.saveDay(s, f); assert.deepEqual(D.loadDay(f), JSON.parse(JSON.stringify(s))); if (process.platform !== "win32") assert.equal(statSync(f).mode & 0o777, 0o600);
 writeFileSync(f, "{broken"); assert.equal(D.loadDay(f).cards.length, 0); assert.ok(existsSync(f + ".broken")); assert.equal(readFileSync(f + ".broken", "utf8"), "{broken");
-writeFileSync(f, '{"cards":[null,{"q":1}],"deadlines":"x","reviews":4}'); assert.deepEqual(D.loadDay(f), { deadlines: [], cards: [], focus: null, log: [], reviews: {} });
+writeFileSync(f, '{"cards":[null,{"q":1}],"deadlines":"x","reviews":4}'); assert.deepEqual(D.loadDay(f), { deadlines: [], cards: [], focus: null, log: [], reviews: {}, timers: [] });
 
 // recent files: names only, newest first, nothing from a Confidential folder
 const x = (p, m) => `<bookmark href="file://${p}" added="x" modified="${m}" visited="y">`;
@@ -111,6 +111,35 @@ const say = async (o, text, last) => o.e.command(D.parseDay(text, o.clock), last
   assert.equal(o.banners, "true"); assert.equal(again.focus(), null); await again.stop(); await o.e.stop();
   const own = mk(); own.banners = "false"; own.e.start(); assert.doesNotMatch((await say(own, "focus 5")).say, /quiet/); await own.e.stop(); assert.equal(own.banners, "false");
   const bare = mk({ run: async () => { throw new Error("no gsettings"); } }); bare.e.start(); assert.match((await say(bare, "focus 5")).say, /Focusing/); await bare.e.stop();
+}
+{ // "remind me in 20 minutes" where the system has no timer: kept on disk, said once, also after a restart, and while Dom sleeps in the tray
+  const o = mk({ os: "darwin" }); await o.e.start(); o.e.remind(600, "stretch"); o.e.remind(1200, "tea");
+  o.clock += 601e3; await o.e.tick(); await o.e.tick(); assert.deepEqual(o.told.map((x) => x.slice(0, 2)), [["Reminder", "stretch"]]);
+  await o.e.stop(); o.clock += 3600e3; const again = dayEngine(o.hooks); await again.start(); await settle(); // closed when "tea" came due
+  assert.equal(o.told.length, 2); assert.match(o.told[1][0], /^Reminder from Wed 23 Dec 2026, 10:20$/); assert.equal(o.told[1][1], "tea"); assert.deepEqual(D.loadDay(o.file).timers, []);
+  again.remind(60, "asleep"); await again.stop(); o.clock += 61e3; await again.tick(); assert.equal(o.told[2][1], "asleep");
+  const real = mk({ now: () => Date.now() }); real.e.remind(0.3, "real"); await new Promise((r) => setTimeout(r, 900)); assert.equal(real.told.length, 1); // the timer itself, never started = asleep
+}
+{ // the calendar file: what a calendar app needs, and never over another file
+  const dir = mkdtempSync(join(tmpdir(), "ics-")), o = mk({ downloads: () => dir }); await o.e.start();
+  assert.match((await say(o, "export my deadlines")).say, /no upcoming deadlines/);
+  await say(o, "essay, part 2; draft due 25 dec 5pm"); await say(o, "Prüfung über Regelungstechnik und Zustandsraumdarstellung mit Beobachter due 12 jan");
+  const r = await say(o, "export my deadlines to my calendar"), text = readFileSync(r.file, "utf8");
+  assert.ok(r.file.endsWith("dom-deadlines.ics") && /^2 deadlines saved/.test(r.say));
+  assert.ok((await say(o, "calendar file")).file.endsWith("dom-deadlines (1).ics")); assert.equal(readFileSync(r.file, "utf8"), text);
+  assert.ok(text.endsWith("END:VCALENDAR\r\n") && !/[^\r]\n/.test(text)); for (const l of text.split("\r\n")) assert.ok(Buffer.byteLength(l) <= 75, l);
+  const whole = text.replace(/\r\n /g, "");
+  assert.ok(whole.includes("SUMMARY:Due: essay\\, part 2\\; draft") && whole.includes("DTSTART:" + new Date(at(2026, 11, 25, 17)).toISOString().replace(/[-:]|\.000/g, "")));
+  assert.ok(whole.includes("DTSTART;VALUE=DATE:20270112") && whole.includes("DTEND;VALUE=DATE:20270113") && whole.includes("Prüfung über Regelungstechnik und Zustandsraumdarstellung mit Beobachter"));
+  const uid = (t) => [...t.matchAll(/UID:(\S+)/g)].map((m) => m[1]); assert.equal(new Set(uid(text)).size, 2); o.clock += 6e4; assert.deepEqual(uid(readFileSync((await say(o, "calendar file")).file, "utf8")), uid(text));
+  await o.e.stop();
+}
+{ // the week: the last 7 days next to the 7 before
+  const o = mk(); writeFileSync(o.file, JSON.stringify({ log: [{ day: "2026-12-23", mins: 50, on: "" }, { day: "2026-12-21", mins: 90, on: "" }, { day: "2026-12-16", mins: 30, on: "" }, { day: "2026-12-01", mins: 500, on: "" }], reviews: { "2026-12-22": 12, "2026-12-10": 9 },
+    deadlines: [{ id: "a", what: "lab", at: at(2026, 11, 20), timed: false, nudged: 2, done: at(2026, 11, 19) }, { id: "b", what: "essay", at: at(2026, 11, 22), timed: false, nudged: 2 }, { id: "c", what: "viva", at: at(2026, 11, 28), timed: false, nudged: 0 }, { id: "d", what: "far", at: at(2027, 2, 1), timed: false, nudged: 0 }], cards: [] }));
+  const w = (await dayEngine(o.hooks).command(D.parseDay("how was my week?", now))).say;
+  for (const x of ["Thu 17 Dec 2026 to Wed 23 Dec 2026", "2 h 20 min, most on Monday (1 h 30 min). The week before: 30 min", "12 reviews", "**Finished:** lab", "**Slipped:** essay", "viva (Mon 28 Dec 2026)"]) assert.ok(w.includes(x), x + "\n" + w);
+  assert.ok(!w.includes("far")); assert.match((await say(mk(), "my week")).say, /Focus:\*\* none[\s\S]*nothing ticked off[\s\S]*nothing due/);
 }
 { // stopped while the banners were still being turned off: they are on at the end, whatever the order
   const slow = mk(); const run = slow.hooks.run; slow.hooks.run = async (...a) => { await new Promise((r) => setTimeout(r, 15)); return run(...a); };

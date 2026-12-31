@@ -19,23 +19,21 @@ const WORDS: [RegExp, string[]][] = [ // how people name a kind of file
   [/^(photos?|pictures?|images?|pics?|screenshots?)$/, KINDS.Images!.split(" ")], [/^videos?$/, KINDS.Videos!.split(" ")], [/^(songs?|audio|recordings?)$/, KINDS.Audio!.split(" ")], [/^(zips?|archives?)$/, KINDS.Archives!.split(" ")], [/^(files?|downloads?)$/, []],
 ];
 const RUNS = /\.(desktop|sh|bash|exe|bat|cmd|ps1|msi|appimage|run|deb|rpm|jar|app|pkg|dmg|scr|vbs|vbe|js|jse|wsf|wsh|hta|reg|com|pif|cpl|pyw|lnk|url)$/i; // a click opens what was found: never something that runs
-const SKIP = new Set(["node_modules", "__pycache__", "venv", "site-packages", "dist", "build", "target", "snap", "vendor"]);
+export const SKIP = new Set(["node_modules", "__pycache__", "venv", "site-packages", "dist", "build", "target", "snap", "vendor"]);
+/** The endings behind a word for a kind of file ("pdf", "slides"); [] = any file; null = not such a word. */
+export const kindOf = (w: string): string[] | null => WORDS.find(([re]) => re.test(w))?.[1] ?? null;
 const secret = (name: string) => name.toLowerCase() === "confidential";
-const secretPath = (p: string) => p.split(/[\\/]/).some(secret);
-const runs = (n: string) => RUNS.test(n) || (process.platform === "win32" && /\.py$/i.test(n)); // a double click runs it there; elsewhere it opens in an editor
-const ext = (n: string) => extname(n).slice(1).toLowerCase();
+export const secretPath = (p: string) => p.split(/[\\/]/).some(secret);
+export const runs = (n: string) => RUNS.test(n) || (process.platform === "win32" && /\.py$/i.test(n)); // a double click runs it there; elsewhere it opens in an editor
+export const ext = (n: string) => extname(n).slice(1).toLowerCase();
 
 // ---------- find ----------
 export type Find = { words: string[]; exts: string[]; from: number; to: number; latest: boolean; shots: boolean; where?: "downloads" };
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 const FILLER = new Set("the a an my that this i of about on for with from in to called named and it was is some any had have got downloaded saved made wrote opened edited took".split(" "));
 
-/** "find the pdf about thermodynamics from last week", "where is my latest screenshot". Needs a word for a kind of file, else it is not ours. */
-export function parseFind(raw: string, now = Date.now()): Find | null {
-  let t = raw.toLowerCase().trim().replace(/[?.!,"']+/g, " ").replace(/\s+/g, " ").trim();
-  let m = t.match(/^(?:please |can you |could you )?(?:find|look for|locate|where(?: is|'?s| are)|show me) (?:me )?(.{3,150})$/);
-  if (!m || /^(how|what|why|when|who|if|whether)\b/.test(m[1]!) || /\bhttps?:|\b(on|in) (the |this |my )?(page|screen|site|website|internet|web|email|inbox|browser|repo|code)\b/.test(t)) return null;
-  t = m[1]!;
+/** Takes "from last week", "yesterday", "in march" out of a sentence: what is left, and the span it named (from 0 = any time). */
+export function takeTime(t: string, now: number): { t: string; from: number; to: number } {
   const d = new Date(now), midnight = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(), monday = midnight - ((d.getDay() + 6) % 7) * DAY;
   let from = 0, to = Infinity;
   const cut = (re: RegExp, f: (m: RegExpMatchArray) => [number, number]) => { const x = t.match(re); if (x && !from) { [from, to] = f(x); t = t.replace(x[0], " "); } };
@@ -47,6 +45,17 @@ export function parseFind(raw: string, now = Date.now()): Find | null {
   cut(/\b(?:from |in )?this month\b/, () => [new Date(d.getFullYear(), d.getMonth(), 1).getTime(), Infinity]);
   cut(/\b(?:from |in )?last month\b/, () => [new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime(), new Date(d.getFullYear(), d.getMonth(), 1).getTime()]);
   cut(new RegExp(`\\b(?:from|in) (${MONTHS.join("|")})\\b`), (x) => { const i = MONTHS.indexOf(x[1]!), y = d.getFullYear() - (i > d.getMonth() ? 1 : 0); return [new Date(y, i, 1).getTime(), new Date(y, i + 1, 1).getTime()]; });
+  return { t, from, to };
+}
+
+/** "find the pdf about thermodynamics from last week", "where is my latest screenshot". Needs a word for a kind of file, else it is not ours. */
+export function parseFind(raw: string, now = Date.now()): Find | null {
+  let t = raw.toLowerCase().trim().replace(/[?.!,"']+/g, " ").replace(/\s+/g, " ").trim();
+  let m = t.match(/^(?:please |can you |could you )?(?:find|look for|locate|where(?: is|'?s| are)|show me) (?:me )?(.{3,150})$/);
+  if (!m || /^(how|what|why|when|who|if|whether)\b/.test(m[1]!) || /\bhttps?:|\b(on|in) (the |this |my )?(page|screen|site|website|internet|web|email|inbox|browser|repo|code)\b/.test(t)) return null;
+  t = m[1]!;
+  let from: number, to: number;
+  ({ t, from, to } = takeTime(t, now));
   const latest = /\b(latest|newest|most recent|last|recent)\b/.test(t);
   t = t.replace(/\b(latest|newest|most recent|last|recent)\b/g, " ");
   let exts: string[] | null = null, shots = false, where: "downloads" | undefined;

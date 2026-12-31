@@ -1,0 +1,92 @@
+# Dom's checks on Ubuntu: every test suite on a virtual screen, and the one-line install as a new user would run it.
+name: linux
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: electron
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: What the tests need (a virtual screen, the sandbox tool, GNOME's Python bindings)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq xvfb bubblewrap poppler-utils libnotify-bin python3-gi gir1.2-glib-2.0 dbus-x11
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 # this throwaway machine only: on yours, allow-sandbox.sh allows one program
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node node_modules/electron/install.js
+      - run: npm run build
+      - name: Engine, files, My day, watch, search, menu, voice, providers, folder runs, privacy filter
+        run: npm run test:act
+      - name: Settings window
+        if: ${{ !cancelled() }}
+        run: npm run test:setup
+      - name: Chat panel
+        if: ${{ !cancelled() }}
+        run: npm run test:panel
+      - name: Dashboard
+        if: ${{ !cancelled() }}
+        run: npm run test:dash
+      - name: Home panel
+        if: ${{ !cancelled() }}
+        run: npm run test:home
+      - name: Speaking, with a stand-in microphone
+        if: ${{ !cancelled() }}
+        run: npm run test:voice
+      - name: The whole app, driven like a person would
+        if: ${{ !cancelled() }}
+        run: npm run test:app
+      - name: No known security hole in what Dom keeps after an install
+        if: ${{ !cancelled() }}
+        run: node scripts/audit-dom.mjs
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RAW: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}/install.sh
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq xvfb
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The one line installs it
+        run: curl -fsSL "$RAW" | CLAWD_REF=$SHA sh
+      - name: Only what Dom uses is kept, and it starts
+        run: |
+          A="$HOME/.clawd/app"; ls "$A/electron/node_modules"; du -sh "$A"
+          test "$(ls "$A/electron/node_modules" | tr '\n' ' ')" = "electron gsap "
+          test "$(cat "$A/.version")" = "$(printf %.7s "$SHA")"
+          test ! -e "$HOME/.clawd/staging"
+          grep -q "$A/electron/scripts/companion.sh" "$HOME/.local/share/applications/dom.desktop"
+          sh "$A/electron/scripts/headless.sh" "$A/electron/node_modules/electron/dist/electron" "$A/electron/dist/companion.js" --remote-debugging-port=9377 > /tmp/dom.log 2>&1 &
+          for i in $(seq 1 60); do curl -s http://127.0.0.1:9377/json | grep -q 'mascot/setup.html' && echo "Settings opened" && exit 0; sleep 0.5; done
+          cat /tmp/dom.log; exit 1
+      - name: A failed update leaves the working Dom alone, a good one replaces it
+        run: |
+          A="$HOME/.clawd/app"; echo mark > "$A/mark"
+          if curl -fsSL "$RAW" | CLAWD_REF=no-such-branch sh; then echo "should have failed"; exit 1; fi
+          test -f "$A/mark" && test -f "$A/electron/dist/companion.js"
+          curl -fsSL "$RAW" | CLAWD_REF=$SHA sh | tee /tmp/up.log
+          grep -q "still running the old version" /tmp/up.log
+          test ! -e "$A/mark" && test -f "$A/electron/dist/companion.js"
+      - name: Purge removes everything
+        run: |
+          pkill -f "$HOME/.clawd/app/electron/dist/companion.js" || true; sleep 2
+          curl -fsSL "$RAW" | sh -s -- --purge
+          for d in .clawd .config/desktop-companion .local/share/claude-companion .cache/claude-companion .local/share/applications/dom.desktop; do test ! -e "$HOME/$d" || { echo "left: $d"; exit 1; }; done

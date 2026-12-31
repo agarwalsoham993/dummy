@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run this on a real Mac (yours or a friend's) to check everything about Dom that a computer can check, in one go.
 #   sh ~/.clawd/app/electron/scripts/mac-selftest.sh      (installed Dom; in a checkout: sh electron/scripts/mac-selftest.sh)
-# It changes nothing outside this folder's temp files. It posts a few real clicks and keys into a small test window it opens
+# It changes nothing outside Dom's own folder and temp files. It posts a few real clicks and keys into a small test window it opens
 # itself (needs the Accessibility permission for Terminal; macOS asks the first time). Then it prints what only a person can check.
 [ "$(uname -s)" = "Darwin" ] || { echo "This is for a Mac."; exit 1; }
 cd "$(dirname "$0")/.." || exit 1
@@ -11,7 +11,12 @@ pass=0; fail=0
 step() { printf '\n== %s\n' "$1"; shift; if "$@"; then pass=$((pass+1)); echo "-> ok"; else fail=$((fail+1)); echo "-> FAILED"; fi; }
 sw_vers; uname -m
 export COMPANION_DATA_DIR="$(mktemp -d)" PII_STORE="$(mktemp -d)/none.json"
-[ -d node_modules/electron ] || (npm ci --no-audit --no-fund >/dev/null 2>&1 && node node_modules/electron/install.js)
+# the installer keeps only what Dom itself uses: fetch the tools the tests need, and remove them again at the end
+if [ ! -d node_modules/typescript ]; then
+  echo "Getting the test tools (a few minutes)…"
+  { npm ci --ignore-scripts --no-audit --no-fund >/dev/null 2>&1 && node node_modules/electron/install.js; } || { echo "could not get the test tools: check the internet connection and run this again"; exit 1; }
+  trap 'node scripts/slim.mjs "$PWD"' EXIT
+fi
 npm run build >/dev/null 2>&1 || { echo "build failed"; exit 1; }
 step "Control screen helper (CoreGraphics, Accessibility check, Retina scaling)" python3 -B scripts/remote_mac.py selftest
 step "CLI sandbox (sandbox-exec)" python3 -B ../pii/macbox.py selftest

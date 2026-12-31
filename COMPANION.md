@@ -12,7 +12,8 @@ A Mac needs nothing first: the installer brings its own Node and Python into `~/
 Apple's developer tools. Linux needs git, Node 22.12+ and Python 3.9+ (the installer tells you what is missing); Windows needs git, Node 20+ and Python 3.9+ (winget adds them).
 It puts everything in `~/.clawd` (Windows: `%LOCALAPPDATA%\Dom`), builds the app there, and adds **Dom** to your apps: Applications on a Mac,
 the Start menu on Windows, the app grid on Linux. Nothing is installed system-wide and nothing needs sudo, except one optional step on Ubuntu 24.04+
-(the installer asks first). Run the same line again to update. To remove it, see **Removing Dom** below.
+(the installer asks first). Run the same line again to update: on Linux and a Mac the new version is built beside the one you have and swapped in at the end, so a failed update leaves the old one working.
+Only what Dom itself uses is kept afterwards (Electron and the animation library; `electron/scripts/slim.mjs`). To remove it, see **Removing Dom** below.
 Change the branch name in the address to `main` once this is merged.
 
 ## Removing Dom
@@ -46,11 +47,11 @@ To bring the panel back: click the tray icon (Windows), choose **Show the panel*
 | Pause / next / what's playing | any MPRIS player | Spotify, Music | one play/pause key (it toggles), next, previous; no "what's playing" |
 | Volume, mute | yes | yes | steps of 2% by key press; mute toggles |
 | Dark / light mode | GNOME | yes | yes |
-| Timers and reminders | work even if Dom is closed | only while Dom runs (it can start at sign-in) | same as Mac |
+| Timers and reminders | work even if Dom is closed | shown while Dom runs; one that came due while it was closed is shown at the next start, with its time | same as Mac |
 | Speak answers | speech-dispatcher | `say` | built-in Windows voice |
 | Global keys | GNOME shortcuts: Super+Shift+C / V / S / X | Cmd+Option+C / V / S / X | Ctrl+Alt+C / V / S |
 
-The Mac column is checked on a real Mac runner on every push (`.github/workflows/mac.yml`, see the macOS section for exactly what that proves and what it cannot). Windows was written against its documented commands and is checked by tests that assert which command would run; it has not been run on a real PC yet. Feedback from there is welcome (use the Feedback button).
+The Mac column is checked on a real Mac runner on every push (`.github/workflows/mac.yml`, see the macOS section for exactly what that proves and what it cannot). The Linux column is checked on Ubuntu on every push (`.github/workflows/linux.yml`: all test suites on a virtual screen, and the one-line install, a failed update, an update and the removal). Windows was written against its documented commands and is checked by tests that assert which command would run; it has not been run on a real PC yet. Feedback from there is welcome (use the Feedback button).
 
 
 A small mascot that floats on the desktop and answers questions from your Obsidian vault.
@@ -226,7 +227,8 @@ a question that needs 4 of 6 long notes and a 10-turn chat: prompt **15,375 -> 1
 ## Finding out what Dom can do
 
 Type `/` in the chat box for a menu of everything Dom does itself; keep typing to filter (`/tidy`, `/quiz`), arrows and Enter choose, Escape closes it. An entry with `…` goes into the box for you to finish.
-`help` or `what can you do` lists it all. A test (`scripts/menu-smoke.mjs`) checks that every command in that list is really understood.
+`help` or `what can you do` lists it all. **`check yourself`** (or `/check`) goes through what Dom needs on this computer (Python, encrypted key storage, a provider, notifications, shortcuts,
+the Mac permissions, the name recogniser, the document index) and says how to fix what is missing. It sends nothing and asks for no permission. Code: `electron/companion-check.ts`. A test (`scripts/menu-smoke.mjs`) checks that every command in that list is really understood.
 
 ## My day: deadlines, focus, flashcards
 
@@ -242,6 +244,9 @@ Type them as they are; anything longer goes to the AI as before.
 - **Flashcards with spaced repetition.** Click **Cards** under an answer (or type `make cards from that`): the AI turns that answer into cards (one request, the same privacy rules as a question).
   Or type `card: question = answer`. `quiz me` shows a question; you check yourself: **Again** (1), **Got it** (2) or **Easy** (3), Escape stops. A card you know comes back after 1, 3, 7, 16, 35, 90 and
   180 days, a missed one the same round and again tomorrow. At most 15 new cards a day, so a big import does not bury you.
+- **`my week`**: focus time next to the week before, cards, what you finished, what slipped and what is due in the next 7 days.
+- **`export my deadlines`** saves `dom-deadlines.ics` in Downloads. Click the chip to add them to your calendar, or send the file to your phone. Each deadline keeps its own
+  number, so calendars that follow the standard update it when you import a newer file. The reminders are in it too.
 - **`today`** (or `where was I`): what is due this week, cards waiting, focus minutes, your last chat and recent file names (from GNOME's own recent list; nothing under a `Confidential` folder).
 - **It feeds itself.** A `/batch` run with **Flashcards** puts its cards in your deck, one with **Deadlines** adds the dates that are still ahead: point it at a course folder once and Dom has the term.
 
@@ -263,6 +268,10 @@ Tests: `node scripts/day-smoke.mjs` (rules and engine, no window) and `npm run t
 - **Find by what you remember**: `find the pdf about thermodynamics from last week`, `where is my resume document`, `find my latest screenshot`, `find photos from march`. Name a kind of file (pdf, document, slides,
   spreadsheet, photo, screenshot, video, zip, file, download) and a word from its name or a time. Dom looks at **names and dates only**, never inside a file, for at most 4 seconds, and shows up to 5 as chips:
   click to open, or drag one into another app. Hidden folders, code dependencies, links and `Confidential` folders are never entered, and files that run (scripts, installers) are never offered.
+- **Find by what is written inside**: `find the pdf that mentions Lyapunov`, `search my documents for state space`, `find my slides that mention PID from last week`. Dom asks the index your computer
+  already keeps for its own search (GNOME's LocalSearch, Spotlight on a Mac) and gets file names back; it reads no file, keeps no index and sends nothing. All the words must be in the file (for LocalSearch the name counts too).
+  Only what the system has indexed can be found: on Ubuntu that is PDF, Word, PowerPoint and text, not LibreOffice files; scans have no text. `Confidential` folders are left out: on Linux already in the
+  question, on a Mac from Spotlight's answer before anything is shown. Not on Windows. Code: `electron/companion-inside.ts`, tests: `node scripts/inside-smoke.mjs`.
 - **`tidy my downloads`**: a card first shows what would move where (Documents, Slides, Spreadsheets, Images, Videos, Audio, Archives, Installers), in every permission mode. Exact copies (same size and same content) go to
   `Duplicates` for you to delete. Files from the last hour, unfinished downloads, folders and unknown kinds stay. A move can never replace a file, and nothing is ever deleted.
 - **`undo tidy`** puts the last tidy back, also after a crash half way or days later. Files you moved or deleted since stay as you left them; one whose old name is in use again stays in its new folder.
@@ -616,10 +625,9 @@ Measured idle on one laptop:
 ## Ideas for later, best first
 
 1. **Answers checked for you**: type your answer in a review and let the model on this computer (Ollama) say what was missing. Needs a local model to stay free and private.
-2. **A week in review**: every Sunday, focus minutes, cards learned, what slipped, in five lines from `day.json` (no AI).
-3. **Search inside your documents**: `find the pdf that mentions Lyapunov`, with a small index on this computer. Costs disk space and a first run over your files, so it should be asked for, not on by default.
+2. **Bring a calendar in**: read a course calendar (`.ics` from Moodle or the university) into My day.
+3. **Is there a newer Dom?**: `check for updates` asks GitHub, only when you type it.
 4. **Watch a program's result**: start it through Dom (`run train.py and tell me`), so success or failure is known, not only that it ended.
-5. **Calendar file out**: export deadlines as `.ics`, so a phone can remind you too.
 
 ## Limits
 
