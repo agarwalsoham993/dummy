@@ -646,7 +646,12 @@ async function update(kind: "check" | "update"): Promise<string> {
   const failed = (why: string) => { updating = false; writeLog("main", "update-failed", { why }); new Notification({ title: "The update did not finish", body: `Your Dom works as before. ${why}`.slice(0, 250) }).show(); };
   child.on("error", (e) => failed(e.message));
   child.on("exit", (code) => {
-    if (code === 0 && news.sha.startsWith(installedVersion() || "-")) { app.relaunch(); app.quit(); } // Linux; on a Mac the installer has already opened the new one
+    if (code === 0 && news.sha.startsWith(installedVersion() || "-")) { // Linux; on a Mac the installer has already closed this one and opened the new one
+      // not app.relaunch(): it starts from this program's own file, which the update has just replaced
+      spawn("/bin/sh", ["-c", 'p=$1; shift; while kill -0 "$p" 2>/dev/null; do sleep 0.2; done; exec "$@"', "sh", String(process.pid), join(root, "electron", "node_modules", "electron", "dist", "electron"), ...process.argv.slice(1)],
+        { cwd: homedir(), detached: true, stdio: "ignore" }).unref();
+      app.quit();
+    }
     else failed(readFileSync(logFile, "utf8").trim().split("\n").pop() || `The installer ended with code ${code}.`);
   });
   child.unref();
