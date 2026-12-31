@@ -19,7 +19,13 @@ assert.equal((await U.lookForUpdate("aaaaaaa", "aaaaaaa", github(ahead))).state,
 n = await U.lookForUpdate(old, "aaaaaaa", github(ahead)); assert.equal(n.state, "restart"); assert.ok(U.sayNews(n, old, "linux", true).includes("Quit Dom and open it again"));
 for (const c of [{ status: 404, text: "" }, { status: 200, text: '{"status":"diverged"}' }, { status: 200, text: "not json" }]) assert.equal((await U.lookForUpdate(old, old, github(c))).state, "other");
 assert.equal((await U.lookForUpdate("", "", github(ahead))).state, "other");
-await assert.rejects(U.lookForUpdate(old, old, github(ahead, 403)), /pause/); await assert.rejects(U.lookForUpdate(old, old, async () => ({ status: 200, text: "<html>" })));
+await assert.rejects(U.lookForUpdate(old, old, github(ahead, 403)), /pause/);
+// too many questions from this network: the public feed answers instead
+const entry = (sha, title) => `<entry><id>tag:github.com,2008:Grit::Commit/${sha}</id><title>\n  ${title}\n </title></entry>`, feed = `<feed><id>x</id><title>Recent</title>${entry(head, "Dom&#39;s &lt;b&gt;new&lt;/b&gt; thing")}${entry("c".repeat(40), "Docs: y")}${entry(old + "0".repeat(33), "Old")}</feed>`;
+const limited = (which) => async (url, accept) => (url.endsWith(".atom") ? { status: 200, text: feed } : accept.endsWith("sha") && which === "compare" ? { status: 200, text: head } : { status: 403, text: "" });
+for (const w of ["both", "compare"]) { n = await U.lookForUpdate(old, old, limited(w)); assert.deepEqual([n.state, n.sha, n.count, n.changes.length], ["behind", head, 2, 1], w); assert.match(n.changes[0], /^Dom's\s+b\s+new/); }
+assert.equal((await U.lookForUpdate("aaaaaaa", "aaaaaaa", limited("both"))).state, "newest"); assert.equal((await U.lookForUpdate(old, "aaaaaaa", limited("both"))).state, "restart"); assert.equal((await U.lookForUpdate("ddddddd", "ddddddd", limited("both"))).state, "other");
+ await assert.rejects(U.lookForUpdate(old, old, async () => ({ status: 200, text: "<html>" })));
 // the command: a stand-in curl shows what it fetches, and a failed download runs nothing and is reported
 if (process.platform !== "win32") {
   const c = U.updateCommand(head, "/tmp/some where/.clawd"), bin = mkdtempSync(join(tmpdir(), "upd-")), env = { ...process.env, ...c.env, PATH: bin + ":" + process.env.PATH };

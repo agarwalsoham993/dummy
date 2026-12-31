@@ -15,19 +15,33 @@ export function parseUpdate(raw: string): "check" | "update" | null {
 
 export type News = { state: "newest" | "restart" | "behind" | "other"; sha: string; changes: string[]; count: number };
 type Get = (url: string, accept: string) => Promise<{ status: number; text: string }>;
+const BUSY = (status: number) => status === 403 || status === 429; // 60 questions an hour for one network address: a university or an office shares it
+const subject = (m: string) => m.split("\n")[0]!.replace(/\s*\[skip ci\]/g, "").replace(/[\u0000-\u001f*_`[\]<>]/g, " ").trim().slice(0, 160);
+const listed = (l: string) => l && !/^docs\b/i.test(l);
+/** The same answer from the branch's public feed (its last 20 changes), which has no such limit. */
+async function fromFeed(running: string, onDisk: string, get: Get): Promise<News> {
+  const r = await get(`https://github.com/${REPO}/commits/${BRANCH}.atom`, "application/atom+xml");
+  const text = (x: string) => x.replace(/&(lt|gt|quot|#39|amp);/g, (_, k: string) => ({ lt: "<", gt: ">", quot: '"', "#39": "'", amp: "&" })[k]!);
+  const all = r.status === 200 ? [...r.text.matchAll(/<id>[^<]*Commit\/([0-9a-f]{40})<\/id>[\s\S]*?<title>\s*([\s\S]*?)\s*<\/title>/g)].map((m) => ({ sha: m[1]!, line: subject(text(m[2]!)) })) : [];
+  if (!all.length) throw new Error("GitHub wants a pause (too many questions from this network). Try again in an hour");
+  const at = (v: string) => (/^[0-9a-f]{7,40}$/.test(v) ? all.findIndex((c) => c.sha.startsWith(v)) : -1), sha = all[0]!.sha, n = at(onDisk);
+  return { sha, state: at(running) === 0 ? "newest" : n === 0 ? "restart" : n > 0 ? "behind" : "other", count: Math.max(n, 0), changes: all.slice(0, Math.max(n, 0)).map((c) => c.line).filter(listed).slice(0, 6) };
+}
 /** What GitHub says about `running`. `onDisk` is the installed version, which is newer than the running one after an update that was not followed by a restart. */
 export async function lookForUpdate(running: string, onDisk: string, get: Get): Promise<News> {
   const api = `https://api.github.com/repos/${REPO}`, head = await get(`${api}/commits/${encodeURIComponent(BRANCH)}`, "application/vnd.github.sha"), sha = head.text.trim();
-  if (head.status !== 200 || !/^[0-9a-f]{40}$/.test(sha)) throw new Error(head.status === 403 || head.status === 429 ? "GitHub wants a pause (too many questions from this network). Try again in an hour" : `GitHub answered ${head.status}`);
+  if (BUSY(head.status)) return fromFeed(running, onDisk, get);
+  if (head.status !== 200 || !/^[0-9a-f]{40}$/.test(sha)) throw new Error(`GitHub answered ${head.status}`);
   const is = (v: string) => /^[0-9a-f]{7,40}$/.test(v) && sha.startsWith(v);
   if (is(running)) return { state: "newest", sha, changes: [], count: 0 };
   if (is(onDisk)) return { state: "restart", sha, changes: [], count: 0 };
   if (!/^[0-9a-f]{7,40}$/.test(onDisk)) return { state: "other", sha, changes: [], count: 0 };
   const r = await get(`${api}/compare/${onDisk}...${sha}`, "application/vnd.github+json");
+  if (BUSY(r.status)) return fromFeed(running, onDisk, get);
   let d: { status?: string; ahead_by?: number; commits?: { commit?: { message?: string } }[] } = {};
   if (r.status === 200) try { d = JSON.parse(r.text); } catch {}
   if (d.status !== "ahead") return { state: "other", sha, changes: [], count: 0 }; // a version of your own, or one GitHub does not know
-  const lines = (d.commits ?? []).map((c) => String(c.commit?.message ?? "").split("\n")[0]!.replace(/\s*\[skip ci\]/g, "").replace(/[\u0000-\u001f*_`[\]<>]/g, " ").trim().slice(0, 160)).filter((l) => l && !/^docs\b/i.test(l));
+  const lines = (d.commits ?? []).map((c) => subject(String(c.commit?.message ?? ""))).filter(listed);
   return { state: "behind", sha, changes: lines.reverse().slice(0, 6), count: Number(d.ahead_by) || lines.length };
 }
 
